@@ -1,10 +1,21 @@
 """Feature engineering package: Black-76 pricing, IV solver, Greeks, and chain features."""
 
 from features.chain_features import (
+    DEFAULT_CONSTANT_MATURITY_DAYS,
+    DEFAULT_MAX_CALENDAR_GAP_DAYS,
+    LiquidityFilterConfig,
+    build_daily_features_with_report,
     build_daily_market_features,
+    check_trading_day_gaps_pure,
+    compute_expiry_surface_metrics,
+    compute_rolling_iv_percentile_pure,
     compute_rolling_iv_rank_pure,
     compute_trailing_rv_pure,
     enrich_chain_with_black76,
+    filter_liquid_options,
+    interpolate_constant_maturity_total_variance,
+    query_daily_features_duckdb,
+    write_daily_features_parquet,
 )
 from features.pricing import (
     Black76Greeks,
@@ -17,15 +28,26 @@ from features.pricing import (
 )
 
 __all__ = [
+    "DEFAULT_CONSTANT_MATURITY_DAYS",
+    "DEFAULT_MAX_CALENDAR_GAP_DAYS",
     "Black76Greeks",
+    "LiquidityFilterConfig",
     "SpotVsBlack76Divergence",
     "black76_greeks",
     "black76_price",
+    "build_daily_features_with_report",
     "build_daily_market_features",
+    "check_trading_day_gaps_pure",
     "compare_black76_vs_spot_bs",
+    "compute_expiry_surface_metrics",
+    "compute_rolling_iv_percentile_pure",
     "compute_rolling_iv_rank_pure",
     "compute_trailing_rv_pure",
     "enrich_chain_with_black76",
+    "filter_liquid_options",
     "implied_volatility_black76",
     "implied_volatility_from_config",
+    "interpolate_constant_maturity_total_variance",
+    "query_daily_features_duckdb",
+    "write_daily_features_parquet",
 ]
