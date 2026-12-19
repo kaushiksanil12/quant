@@ -1,0 +1,119 @@
+# ==============================================================================
+# NSE F&O BHAVCOPY INGESTION, SPOT/VIX JOIN, & DATA QUALITY CONFIGURATION
+# ==============================================================================
+# IMPORTANT NOTICE:
+#   THE FORMAT CUTOVER DATE, UNITS FLAGS, AND PROXY SPREAD DEFAULTS BELOW ARE
+#   PLACEHOLDER CONFIGURATION VALUES.
+#   TODO (USER ACTION REQUIRED):
+#     1. Verify exact column headers in your archived OLD and UDiFF NSE files.
+#     2. Verify exact `udiff_cutover_date` for your downloaded archive.
+#     3. Verify whether UDiFF `TtlTradgVol` and `OpnIntrst` in your archive are in
+#        contract lots or share/index units (set `volume_in_units` / `oi_in_units`).
+#     4. Verify `index_spot` and `india_vix` CSV column names against your files.
+# ==============================================================================
+
+schema_version: "1.0.0"
+
+symbols:
+  - "NIFTY"
+
+# PLACEHOLDER - TODO: Verify exact date when your archive switches from old to UDiFF format
+udiff_cutover_date: 2024-07-08
+
+# Reference price for EOD valuation/spread proxy ("SETTLE" or "CLOSE")
+reference_price_mode: "SETTLE"
+
+old_format:
+  columns:
+    - "INSTRUMENT"
+    - "SYMBOL"
+    - "EXPIRY_DT"
+    - "STRIKE_PR"
+    - "OPTION_TYP"
+    - "OPEN"
+    - "HIGH"
+    - "LOW"
+    - "CLOSE"
+    - "SETTLE_PR"
+    - "CONTRACTS"
+    - "VAL_INLAKH"
+    - "OPEN_INT"
+    - "CHG_IN_OI"
+    - "TIMESTAMP"
+  date_formats:
+    - "%d-%b-%Y"
+    - "%d-%B-%Y"
+    - "%Y-%m-%d"
+    - "%d-%m-%Y"
+  instrument_map:
+    FUTIDX: "FUTIDX"
+    OPTIDX: "OPTIDX"
+  turnover_multiplier_to_inr: 100000.0   # VAL_INLAKH -> INR
+  volume_in_units: false                 # PLACEHOLDER - TODO: verify CONTRACTS units
+  oi_in_units: false                     # PLACEHOLDER - TODO: verify OPEN_INT units
+
+new_format:
+  columns:
+    - "TradDt"
+    - "TckrSymb"
+    - "FinInstrmTp"
+    - "XpryDt"
+    - "StrkPric"
+    - "OptnTp"
+    - "OpnPric"
+    - "HghPric"
+    - "LwPric"
+    - "ClsPric"
+    - "LastPric"
+    - "PrvsClsgPric"
+    - "UndrlygPric"
+    - "SttlmPric"
+    - "OpnIntrst"
+    - "ChngInOpnIntrst"
+    - "TtlTradgVol"
+    - "TtlTrfVal"
+    - "NewBrdLotQty"
+  date_formats:
+    - "%Y-%m-%d"
+    - "%d-%b-%Y"
+    - "%d-%m-%Y"
+  instrument_map:
+    IDF: "FUTIDX"
+    IDO: "OPTIDX"
+    FUTIDX: "FUTIDX"
+    OPTIDX: "OPTIDX"
+  turnover_multiplier_to_inr: 1.0        # TtlTrfVal -> INR
+  volume_in_units: false                 # PLACEHOLDER - TODO: verify TtlTradgVol lots vs units
+  oi_in_units: false                     # PLACEHOLDER - TODO: verify OpnIntrst lots vs units
+
+index_spot:
+  date_col: "Date"
+  close_col: "Close"
+  symbol_col: null
+  default_symbol: "NIFTY"
+  date_formats:
+    - "%Y-%m-%d"
+    - "%d-%b-%Y"
+    - "%d-%m-%Y"
+
+india_vix:
+  date_col: "Date"
+  close_col: "Close"
+  date_formats:
+    - "%Y-%m-%d"
+    - "%d-%b-%Y"
+    - "%d-%m-%Y"
+
+quality:
+  max_iv_solver_failure_rate: 0.25       # Stop run if any trading day exceeds this failure rate
+  max_settle_vs_close_pct_diff: 0.15     # Flag |settle - close| / close > 15%
+  max_oi_jump_multiple: 5.0              # Flag |chg_in_oi| / prev_oi > 5x
+  min_oi_base_contracts: 1000
+  parity_violation_pct_tol: 0.03         # Flag parity residual > max(50 INR, 3% of spot)
+  parity_violation_abs_inr_tol: 50.0
+  quarantine_schema_anomalies: true      # Log & exclude malformed OHLC/duplicates instead of silent drop
+
+proxy_quotes:
+  spread_bps: 15.0                       # EOD bid/ask proxy since bhavcopy lacks order-book quotes
+  min_spread_inr: 0.50
+  tick_size: 0.05

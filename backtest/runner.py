@@ -5,22 +5,28 @@ from __future__ import annotations
 import argparse
 import logging
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 import polars as pl
 
 from backtest.analytics.metrics import metrics_summary_to_polars
 from backtest.engine import BacktestResult, BacktestRunConfig, FillPriceMode, run_eod_backtest
+from backtest.portfolio.positions import LotSizeEffectiveRule
 from configs.loader import (
+    DEFAULT_BHAVCOPY_CONFIG_PATH,
     DEFAULT_COSTS_CONFIG_PATH,
     DEFAULT_STRATEGY_CONFIG_PATH,
+    load_bhavcopy_config,
     load_cost_config,
     load_strategy_config,
 )
 from configs.schemas import CostConfig, StrategyConfig
+from data.bhavcopy.loader import BhavcopyLoader
 from data.loaders import MarketDataLoader, SyntheticDataLoader
+from data.reference_tables import DEFAULT_REFERENCE_DIR
 from data.synthetic import SYNTHETIC_DATA_WARNING_MESSAGE, SyntheticDataWarning
 from features.chain_features import build_daily_features_with_report, enrich_chain_with_black76
 from models.evaluate import (
@@ -226,11 +232,33 @@ def run_backtest_pipeline(
     q_start = start_date if start_date is not None else avail_start
     q_end = end_date if end_date is not None else avail_end
 
+    if isinstance(eff_loader, BhavcopyLoader):
+        if not eff_run.lot_size_schedule:
+            sym_u = eff_strat.universe.symbol.upper()
+            pit_lots = tuple(
+                LotSizeEffectiveRule(
+                    effective_from=row.effective_from,
+                    effective_to=row.effective_to,
+                    lot_size=row.lot_size,
+                )
+                for row in sorted(
+                    eff_loader.reference_tables.lot_sizes, key=lambda r: r.effective_from
+                )
+                if row.symbol == sym_u
+            )
+            eff_run = replace(eff_run, lot_size_schedule=pit_lots)
+        if not eff_run.holidays:
+            eff_run = replace(eff_run, holidays=eff_loader.reference_tables.holidays)
+
     raw_chain = eff_loader.load_eod_chain(
         start_date=q_start,
         end_date=q_end,
         symbol=eff_strat.universe.symbol,
     )
+    if isinstance(eff_loader, BhavcopyLoader) and eff_loader.last_coverage_summary is not None:
+        cov_banner = eff_loader.last_coverage_summary.format_banner()
+        logger.info(cov_banner)
+        print(cov_banner)
     enriched_chain = enrich_chain_with_black76(raw_chain, eff_strat)
     daily_features, quality_report = build_daily_features_with_report(
         enriched_chain, eff_strat
@@ -302,13 +330,49 @@ def run_backtest_pipeline(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint for executing the end-to-end synthetic EOD backtest pipeline."""
+    """CLI entrypoint for executing the end-to-end synthetic or bhavcopy EOD backtest."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     )
     parser = argparse.ArgumentParser(
         description="Run end-to-end NIFTY short straddle backtest pipeline."
+    )
+    parser.add_argument(
+        "--data-source",
+        choices=["synthetic", "bhavcopy"],
+        default="synthetic",
+        help="Input EOD chain source ('synthetic' or 'bhavcopy').",
+    )
+    parser.add_argument(
+        "--bhavcopy-dir",
+        type=Path,
+        default=None,
+        help="Directory containing daily NSE F&O .csv/.zip bhavcopy files (required for bhavcopy).",
+    )
+    parser.add_argument(
+        "--spot-csv",
+        type=Path,
+        default=None,
+        help="Path to index spot close CSV (required for legacy bhavcopy without spot).",
+    )
+    parser.add_argument(
+        "--bhavcopy-config",
+        type=Path,
+        default=DEFAULT_BHAVCOPY_CONFIG_PATH,
+        help="Path to bhavcopy ingestion & quality YAML config.",
+    )
+    parser.add_argument(
+        "--reference-dir",
+        type=Path,
+        default=DEFAULT_REFERENCE_DIR,
+        help="Directory containing point-in-time CSV reference tables.",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="Optional year-partitioned Parquet cache directory for bhavcopy mode.",
     )
     parser.add_argument(
         "--strategy-config",
@@ -337,19 +401,48 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fill-price-mode",
         choices=[m.value for m in FillPriceMode],
-        default=FillPriceMode.SETTLE.value,
-        help="Day-(t+1) fill reference price mode.",
+        default=None,
+        help="Day-(t+1) fill reference price mode (defaults to bhavcopy reference mode or settle).",
     )
     args = parser.parse_args(argv)
 
     strat_cfg = load_strategy_config(args.strategy_config)
     cost_cfg = load_cost_config(args.costs_config)
-    loader = SyntheticDataLoader(strat_cfg)
-    run_cfg = BacktestRunConfig(fill_price_mode=FillPriceMode(args.fill_price_mode))
 
-    if loader.is_synthetic:
-        # Explicit stdout/warning output so every synthetic CLI run flags non-evidence of edge
+    loader: MarketDataLoader
+    if args.data_source == "bhavcopy":
+        if args.bhavcopy_dir is None:
+            parser.error("--bhavcopy-dir is required when --data-source bhavcopy.")
+        bhav_cfg = load_bhavcopy_config(args.bhavcopy_config)
+        ref_mode: Literal["SETTLE", "CLOSE"] = bhav_cfg.reference_price_mode
+        default_fill = (
+            FillPriceMode.SETTLE if ref_mode == "SETTLE" else FillPriceMode.CLOSE
+        )
+        eff_fill = (
+            FillPriceMode(args.fill_price_mode)
+            if args.fill_price_mode is not None
+            else default_fill
+        )
+        loader = BhavcopyLoader(
+            bhavcopy_dir=args.bhavcopy_dir,
+            spot_csv_path=args.spot_csv,
+            bhavcopy_config=bhav_cfg,
+            strategy_config=strat_cfg,
+            reference_dir=args.reference_dir,
+            cache_dir=args.cache_dir,
+            reference_price_mode=ref_mode,
+        )
+    else:
+        eff_fill = (
+            FillPriceMode(args.fill_price_mode)
+            if args.fill_price_mode is not None
+            else FillPriceMode.SETTLE
+        )
+        loader = SyntheticDataLoader(strat_cfg)
+        # Explicit stdout message strictly reserved for synthetic data runs
         print(SYNTHETIC_DATA_WARNING_MESSAGE)
+
+    run_cfg = BacktestRunConfig(fill_price_mode=eff_fill)
 
     out = run_backtest_pipeline(
         loader=loader,

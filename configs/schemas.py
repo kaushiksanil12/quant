@@ -314,3 +314,99 @@ class CostConfig(BaseModel):
                     f"(ends {curr.effective_to}) and {nxt.version!r} (starts {nxt.effective_from})."
                 )
         return self
+
+
+class BhavcopyReferencePriceMode(StrEnum):
+    """Reference EOD price selected for valuation and proxy quotes."""
+
+    SETTLE = "SETTLE"
+    CLOSE = "CLOSE"
+
+
+class BhavcopyOldFormatConfig(BaseModel):
+    """Column list, date formats, and unit rules for legacy NSE F&O bhavcopy CSVs."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    columns: tuple[str, ...] = Field(min_length=10)
+    date_formats: tuple[str, ...] = Field(min_length=1)
+    instrument_map: dict[str, str]
+    turnover_multiplier_to_inr: float = Field(gt=0.0)
+    volume_in_units: bool = False
+    oi_in_units: bool = False
+
+
+class BhavcopyNewFormatConfig(BaseModel):
+    """Column list, date formats, and unit rules for NSE UDiFF harmonized bhavcopy CSVs."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    columns: tuple[str, ...] = Field(min_length=10)
+    date_formats: tuple[str, ...] = Field(min_length=1)
+    instrument_map: dict[str, str]
+    turnover_multiplier_to_inr: float = Field(gt=0.0)
+    volume_in_units: bool = False
+    oi_in_units: bool = False
+
+
+class IndexSeriesCsvConfig(BaseModel):
+    """Documented CSV column mapping for external index spot files."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    date_col: str = Field(min_length=1)
+    close_col: str = Field(min_length=1)
+    symbol_col: str | None = None
+    default_symbol: str = Field(default="NIFTY", min_length=1)
+    date_formats: tuple[str, ...] = Field(min_length=1)
+
+
+class IndiaVixCsvConfig(BaseModel):
+    """Documented CSV column mapping for external India VIX close series."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    date_col: str = Field(min_length=1)
+    close_col: str = Field(min_length=1)
+    date_formats: tuple[str, ...] = Field(min_length=1)
+
+
+class BhavcopyQualityConfig(BaseModel):
+    """Thresholds governing the per-load bhavcopy data-quality gate."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_iv_solver_failure_rate: float = Field(gt=0.0, le=1.0)
+    max_settle_vs_close_pct_diff: float = Field(gt=0.0, le=5.0)
+    max_oi_jump_multiple: float = Field(gt=0.0)
+    min_oi_base_contracts: int = Field(ge=1)
+    parity_violation_pct_tol: float = Field(gt=0.0, le=1.0)
+    parity_violation_abs_inr_tol: float = Field(gt=0.0)
+    quarantine_schema_anomalies: bool = True
+
+
+class ProxyQuoteConfig(BaseModel):
+    """Synthetic EOD bid/ask spread proxy config (bhavcopy omits L1 bid/ask quotes)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    spread_bps: float = Field(ge=0.0, le=5000.0)
+    min_spread_inr: float = Field(ge=0.0)
+    tick_size: float = Field(gt=0.0)
+
+
+class BhavcopyConfig(BaseModel):
+    """Top-level configuration for dual-format NSE F&O bhavcopy ingestion."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: str = Field(min_length=1)
+    symbols: tuple[str, ...] = Field(min_length=1)
+    udiff_cutover_date: date
+    reference_price_mode: Literal["SETTLE", "CLOSE"] = "SETTLE"
+    old_format: BhavcopyOldFormatConfig
+    new_format: BhavcopyNewFormatConfig
+    index_spot: IndexSeriesCsvConfig
+    india_vix: IndiaVixCsvConfig
+    quality: BhavcopyQualityConfig
+    proxy_quotes: ProxyQuoteConfig

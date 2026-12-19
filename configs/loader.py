@@ -10,13 +10,14 @@ from typing import Any
 
 import yaml
 
-from configs.schemas import CostConfig, CostScheduleVersion, StrategyConfig
+from configs.schemas import BhavcopyConfig, CostConfig, CostScheduleVersion, StrategyConfig
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIGS_DIR = Path(__file__).resolve().parent
 DEFAULT_STRATEGY_CONFIG_PATH = DEFAULT_CONFIGS_DIR / "strategy.yaml"
 DEFAULT_COSTS_CONFIG_PATH = DEFAULT_CONFIGS_DIR / "costs.yaml"
+DEFAULT_BHAVCOPY_CONFIG_PATH = DEFAULT_CONFIGS_DIR / "bhavcopy.yaml"
 
 
 class ConfigLoadError(RuntimeError):
@@ -90,3 +91,19 @@ def resolve_cost_schedule(cost_config: CostConfig, as_of_date: date) -> CostSche
             f"Multiple cost schedule versions match {as_of_date.isoformat()}: {names}"
         )
     return matches[0]
+
+
+def load_bhavcopy_config(path: Path = DEFAULT_BHAVCOPY_CONFIG_PATH) -> BhavcopyConfig:
+    """Load and validate the NSE bhavcopy ingestion and quality configuration YAML."""
+    raw = _read_yaml_mapping(path)
+    try:
+        cfg = BhavcopyConfig.model_validate(raw)
+    except Exception as exc:
+        raise ConfigLoadError(f"Invalid bhavcopy configuration in {path}: {exc}") from exc
+    logger.info(
+        "Loaded bhavcopy config v%s (symbols=%s, cutover=%s)",
+        cfg.schema_version,
+        cfg.symbols,
+        cfg.udiff_cutover_date.isoformat(),
+    )
+    return cfg

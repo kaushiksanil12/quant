@@ -2,14 +2,14 @@
 
 Stage 1 uses an abstract [`MarketDataLoader`](../data/loaders.py) interface so research, pricing, walk-forward forecasting, and backtesting code remain decoupled from raw vendor file formats.
 
-- Implemented in Stage 1: [`SyntheticDataLoader`](../data/loaders.py) (pipeline mechanics only) and [`ParquetDataLoader`](../data/loaders.py) (reads normalized [`DERIVATIVE_TICK_POLARS_SCHEMA`](../data/schemas.py) Parquet stores).
-- Deferred interface stub: [`NSEBhavcopyLoader`](../data/loaders.py) (`bhavcopy_format: Literal["legacy", "udiff"] = "udiff"`), which currently raises `NotImplementedError` until historical NSE CSV/ZIP archives are provided and raw header spellings are verified.
+- Implemented in Stage 1: [`SyntheticDataLoader`](../data/loaders.py) (pipeline mechanics only), [`ParquetDataLoader`](../data/loaders.py) (reads normalized [`DERIVATIVE_TICK_POLARS_SCHEMA`](../data/schemas.py) Parquet stores), and [`BhavcopyLoader`](../data/bhavcopy/loader.py) (dual-format `OLD` + `UDiFF` NSE F&O CSV/ZIP ingestion with [`IndexSpotLoader`](../data/bhavcopy/spot.py), point-in-time [`data/reference/`](../data/reference/), [`data/quality.py`](../data/quality.py) audit gate, and year-partitioned DuckDB-queryable Parquet cache).
+- Legacy interface stub [`NSEBhavcopyLoader`](../data/loaders.py) remains in place for backward-compatible interface references.
 
 ---
 
 ## 1. NSE F&O Bhavcopy Format Differences (`legacy` vs `udiff`)
 
-SEBI mandated migration across Indian exchanges from legacy F&O bhavcopy files (`foDDMMMYYYYbhav.csv`) to the **UDiFF (Unified Distilled File Formats)** schema (`BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv`) in mid-2024. The table below documents structural mapping targets that must be verified against your archive files when implementing [`NSEBhavcopyLoader`](../data/loaders.py):
+SEBI mandated migration across Indian exchanges from legacy F&O bhavcopy files (`foDDMMMYYYYbhav.csv`) to the **UDiFF (Unified Distilled File Formats)** schema (`BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv`). Cutover date, exact column headers, unit flags (`volume_in_units`, `oi_in_units`), and reference price mode (`SETTLE` vs `CLOSE`) are configured in [`configs/bhavcopy.yaml`](../configs/bhavcopy.yaml) and enforced strictly by [`detect_bhavcopy_format`](../data/bhavcopy/formats.py):
 
 | Normalized Column (`DERIVATIVE_TICK_POLARS_SCHEMA`) | Legacy F&O Bhavcopy (`legacy`) | Harmonized UDiFF Bhavcopy (`udiff`) | Mapping & Unit Notes |
 |---|---|---|---|
@@ -35,7 +35,7 @@ SEBI mandated migration across Indian exchanges from legacy F&O bhavcopy files (
 
 ### 2.1 NIFTY Contract Lot Sizes
 
-NSE periodically revises NIFTY index derivative lot sizes (for example `75` -> `50` -> `25` -> `75` across different SEBI/NSE circulars over 2015–2025).
+Point-in-time contract multipliers are configured in [`data/reference/nifty_lot_sizes.csv`](../data/reference/nifty_lot_sizes.csv) (currently pre-populated with explicit `PLACEHOLDER` / `TODO` rows) and resolved per `(trade_date, symbol)` via [`resolve_lot_size_on_date`](../data/reference_tables.py).
 
 1. **Never forward-fill today's lot size into historical trades.** Doing so distorts contract turnover, flat per-order brokerage impact, SPAN margin utilization, and discrete whole-lot delta-hedge rounding.
 2. **Use `LotSizeEffectiveRule` ([`backtest/portfolio/positions.py`](../backtest/portfolio/positions.py))**:

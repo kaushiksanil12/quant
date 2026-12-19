@@ -39,9 +39,14 @@ uv run --no-sync pytest -v
 ### End-to-End EOD Strategy Backtest
 
 ```powershell
-uv run --no-sync python scripts/run_backtest.py --output-dir artifacts/backtest --fill-price-mode SETTLE
-# Equivalent module invocation:
-# uv run --no-sync python -m backtest.runner --output-dir artifacts/backtest --fill-price-mode SETTLE
+# Synthetic baseline run
+uv run --no-sync python scripts/run_backtest.py --data-source synthetic --output-dir artifacts/backtest --fill-price-mode SETTLE
+
+# Real NSE F&O bhavcopy run (after populating raw CSV/ZIP files, spot CSV, configs/bhavcopy.yaml & data/reference/)
+uv run --no-sync python scripts/run_backtest.py --data-source bhavcopy --bhavcopy-dir data/raw/fo --spot-csv data/raw/nifty_spot.csv --output-dir artifacts/bhavcopy_bt
+
+# Real-data validation (ATM IV vs India VIX, stress coverage, & forward_source mix)
+uv run --no-sync python scripts/validate_real_data.py --bhavcopy-dir data/raw/fo --spot-csv data/raw/nifty_spot.csv --vix-csv data/raw/india_vix.csv
 ```
 
 When `--oos-forecasts` is omitted, `backtest.runner` computes purged walk-forward HAR-RV out-of-sample forecasts first, runs the EOD event loop (signals generated at close of day `t`, filled at day `t+1` settlement or OHLC reference price adjusted for spread/size slippage), and writes Parquet + Markdown artifacts into `artifacts/backtest/`:
@@ -75,8 +80,12 @@ uv run --no-sync pytest tests/stress -v
 
 ```text
 quat/
-├── configs/                  # Config schemas, YAML loader, strategy.yaml & costs.yaml
-├── data/                     # Abstract MarketDataLoader, schemas, synthetic & Parquet loaders
+├── configs/                  # Config schemas, YAML loader, strategy.yaml, costs.yaml & bhavcopy.yaml
+├── data/
+│   ├── bhavcopy/             # OLD & UDiFF parsers, BhavcopyLoader, IndexSpotLoader & IndiaVixLoader
+│   ├── reference/            # Point-in-time CSV tables (lot sizes, expiry rules, holidays, RF rates)
+│   ├── quality.py            # Per-load bhavcopy quality gate & Parquet anomaly reports
+│   └── ...                   # MarketDataLoader interface, schemas, synthetic & Parquet loaders
 ├── features/                 # Vectorized Black-76 pricing, Greeks, IV solver & chain features
 ├── models/                   # Daily OHLC RV, purged walk-forward HAR-RV, baselines & evaluation
 ├── execution_interface/      # Stateless TradingSignal / OrderIntent / Risk & Router ports
@@ -86,7 +95,7 @@ quat/
 │   ├── portfolio/            # positions.py, hedging.py, expiry.py
 │   ├── risk_costs/           # margin.py, costs.py
 │   └── analytics/            # metrics.py, attribution.py, statistics.py, stress.py
-├── scripts/                  # CLI entrypoints: check.py, run_backtest.py, run_synthetic_rv.py
+├── scripts/                  # CLI entrypoints: check.py, run_backtest.py, run_synthetic_rv.py, validate_real_data.py
 ├── tests/
 │   ├── unit/                 # Schemas, configs, pricing extremes, synthetic generator
 │   ├── integration/          # Feature causality, walk-forward, end-to-end backtester
@@ -118,7 +127,7 @@ quat/
   MarketDataLoader (data/loaders.py)
      ├─ SyntheticDataLoader (data/synthetic.py)  [Stage 1 default + runtime warning]
      ├─ ParquetDataLoader                        [Historical normalized Parquet]
-     └─ NSEBhavcopyLoader (stub)                 [Future legacy / UDiFF CSV ingestion]
+     └─ BhavcopyLoader (data/bhavcopy/)          [Dual OLD + UDiFF CSV/ZIP + IndexSpotLoader + quality.py]
             │
             ▼  DERIVATIVE_TICK_POLARS_SCHEMA / ARROW_SCHEMA (data/schemas.py)
   Pricing & Chain Features (features/pricing.py, features/chain_features.py)
@@ -152,7 +161,7 @@ quat/
 2. **Approximate SPAN + Exposure Margin**: [`backtest/risk_costs/margin.py`](backtest/risk_costs/margin.py) approximates exchange SPAN + exposure with percentage scans, OTM credit reduction, straddle offset, and wing capping — it does not replay NSE PRISMA/SPAN risk arrays or extreme short-option stress add-ons.
 3. **Synthetic Data Caveat**: [`data/synthetic.py`](data/synthetic.py) simulates Black-76 chains with a stylized stochastic vol regime. Backtest Sharpe ratios, win rates, or drawdowns produced on synthetic data validate code causality and accounting conservation only and **cannot be interpreted as live market profitability**.
 4. **Placeholder Fee Schedules**: All statutory taxes, NSE exchange fees, SEBI turnover fees, stamp duties, brokerage caps, and slippage coefficients in [`configs/costs.yaml`](configs/costs.yaml) are unverified placeholders.
-5. **Bhavcopy Stub**: [`NSEBhavcopyLoader`](data/loaders.py) defines the constructor interface (`legacy` and `udiff`) and currently raises `NotImplementedError` until archival NSE bhavcopy files are supplied.
+5. **Placeholder Reference & Unverified Archive Headers**: Point-in-time CSV tables in [`data/reference/`](data/reference/) and raw format rules in [`configs/bhavcopy.yaml`](configs/bhavcopy.yaml) carry explicit `PLACEHOLDER` / `TODO` markers and must be verified against official NSE/RBI circulars and sample CSVs before running production research.
 
 ---
 
