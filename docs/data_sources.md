@@ -1,0 +1,63 @@
+# NSE Data Sources & Point-in-Time Ingestion Rules
+
+Stage 1 uses an abstract [`MarketDataLoader`](../data/loaders.py) interface so research, pricing, walk-forward forecasting, and backtesting code remain decoupled from raw vendor file formats.
+
+- Implemented in Stage 1: [`SyntheticDataLoader`](../data/loaders.py) (pipeline mechanics only) and [`ParquetDataLoader`](../data/loaders.py) (reads normalized [`DERIVATIVE_TICK_POLARS_SCHEMA`](../data/schemas.py) Parquet stores).
+- Deferred interface stub: [`NSEBhavcopyLoader`](../data/loaders.py) (`bhavcopy_format: Literal["legacy", "udiff"] = "udiff"`), which currently raises `NotImplementedError` until historical NSE CSV/ZIP archives are provided and raw header spellings are verified.
+
+---
+
+## 1. NSE F&O Bhavcopy Format Differences (`legacy` vs `udiff`)
+
+SEBI mandated migration across Indian exchanges from legacy F&O bhavcopy files (`foDDMMMYYYYbhav.csv`) to the **UDiFF (Unified Distilled File Formats)** schema (`BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv`) in mid-2024. The table below documents structural mapping targets that must be verified against your archive files when implementing [`NSEBhavcopyLoader`](../data/loaders.py):
+
+| Normalized Column (`DERIVATIVE_TICK_POLARS_SCHEMA`) | Legacy F&O Bhavcopy (`legacy`) | Harmonized UDiFF Bhavcopy (`udiff`) | Mapping & Unit Notes |
+|---|---|---|---|
+| `trade_date` | `TIMESTAMP` (`DD-MMM-YYYY`) | `TradDt` / `BizDt` (`YYYY-MM-DD`) | Prefer ISO `TradDt`; handle month-abbreviation parsing cleanly on legacy files. |
+| `symbol` | `SYMBOL` | `TckrSymb` | Strip whitespace and uppercase (`NIFTY`). |
+| `instrument_type` | `INSTRUMENT` (`FUTIDX`, `OPTIDX`) | `FinInstrmTp` (`IDF`, `IDO`) | Normalize UDiFF `IDF` -> `FUTIDX` and `IDO` -> `OPTIDX`. Filter out stock/currency derivatives if mixed files appear. |
+| `expiry_date` | `EXPIRY_DT` (`DD-MMM-YYYY`) | `XpryDt` (`YYYY-MM-DD`) | Parse strictly as `pl.Date`. Compute `dte = (expiry_date - trade_date).days`. |
+| `expiry_type` | Derived | Derived | Classify via [`classify_expiry_type`](../backtest/expiry.py): `MONTHLY` if contract is the final expiry in its calendar month, else `WEEKLY`. |
+| `strike_price` | `STRIKE_PR` (`0` for futures) | `StrkPric` (null/0 for futures) | Store `None` (`null`) for `FUTIDX` rows, strictly `> 0.0` for `OPTIDX` rows (`DerivativeTick` constraint). |
+| `option_type` | `OPTION_TYP` (`CE`, `PE`, `XX`) | `OptnTp` (`CE`, `PE`, empty) | Store `None` (`null`) when `XX` or empty on `FUTIDX`. |
+| `open`, `high`, `low`, `close` | `OPEN`, `HIGH`, `LOW`, `CLOSE` | `OpnPric`, `HghPric`, `LwPric`, `ClsPric` | Enforce `low <= min(open, close)` and `high >= max(open, close)` in [`validate_tick_batch_arrays`](../data/schemas.py); log/sanitize stale illiquid OHLC discrepancies explicitly if found in raw exchange data. |
+| `settle_price` | `SETTLE_PR` | `SttlmPric` | Fallback check needed on UDiFF if `ClsPric` vs `SttlmPric` differs on zero-volume strikes. |
+| `bid`, `ask` | *Not present in EOD bhavcopy* | *Not present in EOD bhavcopy* | Bhavcopy files do **not** include EOD closing bid/ask quotes! Synthetic or proxy spread rules must be configured explicitly (and validated before trusting slippage). |
+| `volume_contracts` | `CONTRACTS` (contracts/lots) | `TtlTradgVol` | **CRITICAL CHECK**: Legacy `CONTRACTS` counts lots, whereas UDiFF `TtlTradgVol` must be checked per archive release (units vs lots) so dividing/multiplying by `lot_size` never double-counts volume! |
+| `turnover_inr` | `VAL_INLAKH * 100_000` | `TtlTrfVal` | **CRITICAL CHECK**: Legacy `VAL_INLAKH` is in INR Lakhs (`1e5`), whereas UDiFF `TtlTrfVal` is reported in INR rupees! Verify sample totals against `sum(close * units)`. |
+| `open_interest_contracts`, `oi_change_contracts` | `OPEN_INT`, `CHG_IN_OI` | `OpnIntrst`, `ChngInOpnIntrst` | Legacy reports share/index units vs contracts depending on period; normalize cleanly to contract-lot count matching `volume_contracts`. |
+| `lot_size` | *Not in legacy bhavcopy* | `NewBrdLotQty` (where present) | Legacy files omit market lot size, requiring a verified point-in-time `LotSizeEffectiveRule` lookup! |
+| `underlying_spot` | *Not in F&O bhavcopy* | `UndrlygPric` (if populated) | Join official NSE Nifty 50 TRI/Index EOD closing level by `trade_date` when bhavcopy `UndrlygPric` is missing or null. |
+
+---
+
+## 2. Point-in-Time Rules (No Lookahead)
+
+### 2.1 NIFTY Contract Lot Sizes
+
+NSE periodically revises NIFTY index derivative lot sizes (for example `75` -> `50` -> `25` -> `75` across different SEBI/NSE circulars over 2015–2025).
+
+1. **Never forward-fill today's lot size into historical trades.** Doing so distorts contract turnover, flat per-order brokerage impact, SPAN margin utilization, and discrete whole-lot delta-hedge rounding.
+2. **Use `LotSizeEffectiveRule` ([`backtest/positions.py`](../backtest/positions.py))**:
+   - Configure `BacktestRunConfig.lot_size_schedule` with disjoint `[effective_from, effective_to]` ranges verified against NSE circular dates.
+   - New option positions and daily futures hedge adjustments resolve the multiplier point-in-time on each `trade_date` via [`resolve_point_in_time_lot_size`](../backtest/positions.py).
+   - Previously opened legs preserve their entry lot size until expiry/close (unless an exchange mid-contract lot-size adjustment rule dictates proportional conversion, which must be modeled explicitly if present in that regime).
+
+### 2.2 Expiry Days & Clearing Holidays
+
+1. **Weekday Transitions**: Historical NIFTY weekly and monthly expiries shifted weekdays across SEBI/NSE regime changes (e.g., Thursday expiries historically, Wednesday Bank Nifty/Bankex changes, Tuesday/Thursday shifts). Always derive `expiry_date` directly from actual contract listings in the bhavcopy rather than assuming a hard-coded day-of-week rule over multi-year backtests.
+2. **Exchange Holiday Advancement**: If a nominal expiry falls on an NSE trading/clearing holiday, expiry moves to the **preceding trading session** (see [`adjust_expiry_date_for_holidays`](../backtest/expiry.py)).
+   - Supply a complete verified holiday calendar in `BacktestRunConfig.holidays`.
+   - Note that EOD bar `dte` for that contract drops to `0` on the shifted preceding session, triggering cash settlement at expiry (`ExecutionChannel.EXPIRY_SETTLEMENT`) against final settlement price.
+3. **Futures Hedge Contract Selection & Roll**: Select the nearest active futures contract whose `dte > futures_roll_before_dte` ([`select_hedge_futures_contract`](../backtest/hedging.py)), and roll/close hedges prior to expiry ([`plan_futures_expiry_action`](../backtest/expiry.py)) rather than holding futures through expiry freeze windows.
+
+### 2.3 Corporate Actions, Index Revisions & Data Hygiene
+
+1. **Index Constituents & Dividends**: Nifty 50 constituent rebalances and ordinary dividends are absorbed by the NSE index divisor on ex-dates; **index option strikes are not adjusted** for constituent actions.
+   - Spot vs futures carry shifts across dividend seasons are captured automatically because Stage 1 runs **Black-76 on observed futures/forward prices `F`**, not spot Black-Scholes (`compare_black76_vs_spot_bs` flags where naive spot BS would misprice).
+2. **Biannual/Extraordinary Events & Symbol Continuity**:
+   - Normalize ticker symbols cleanly before joining across pre/post-UDiFF epochs (`NIFTY`).
+   - Do not interpolate missing trading holidays or exchange outage days when building rolling windows (`check_trading_day_gaps_pure` explicitly flags gaps exceeding `max_expected_calendar_gap_days`, and `backtest.engine` skips entries on `low_quality_features`).
+3. **Strict Causality**:
+   - Exclude post-session exchange restatements or end-of-month settlement revisions if unavailable at day `t` close.
+   - Walk-forward HAR-RV training strictly applies purge + embargo (`horizon_days = 21`) so no label overlap `[t, t + h]` leaks across train/test boundaries.

@@ -172,3 +172,93 @@ def test_spot_bs_divergence_diagnostic_flags_differences() -> None:
     assert div.max_abs_price_diff_naive_spot > 1.0
     assert div.max_abs_delta_diff > 1e-3
     assert div.max_abs_theta_diff > 10.0
+
+
+def test_black76_extreme_low_time_to_expiry_and_deep_moneyness() -> None:
+    """Verify numerical stability at ultra-short tenors and deep ITM/OTM strikes."""
+    r = 0.065
+
+    # Ultra-low time to expiry: ITM/OTM at T=1e-6/1e-8 and ATM at T=1e-10/0.0
+    forwards = np.array([25000.0, 23000.0, 24000.0, 24000.0, 25000.0, 23000.0])
+    strikes = np.array([24000.0, 24000.0, 24000.0, 24000.0, 24000.0, 24000.0])
+    tenors = np.array([1e-6, 1e-8, 1e-10, 0.0, 0.0, 0.0])
+    vols = np.full(6, 0.20)
+
+    calls = black76_price(forwards, strikes, tenors, r, vols, True)
+    puts = black76_price(forwards, strikes, tenors, r, vols, False)
+    df = np.exp(-r * tenors)
+    expected_intrinsic_c = df * np.maximum(forwards - strikes, 0.0)
+    expected_intrinsic_p = df * np.maximum(strikes - forwards, 0.0)
+
+    assert np.all(np.isfinite(calls))
+    assert np.all(np.isfinite(puts))
+    np.testing.assert_allclose(calls - puts, df * (forwards - strikes), rtol=0.0, atol=1e-9)
+    # Away from F == K (or at T == 0.0), price collapses strictly to discounted intrinsic
+    np.testing.assert_allclose(
+        np.delete(calls, 2), np.delete(expected_intrinsic_c, 2), rtol=0.0, atol=1e-7
+    )
+    np.testing.assert_allclose(
+        np.delete(puts, 2), np.delete(expected_intrinsic_p, 2), rtol=0.0, atol=1e-7
+    )
+    # At ATM with tiny T=1e-10, O(F * sigma * sqrt(T)) time value remains bounded (< 0.05 pts)
+    assert 0.0 < calls[2] < 0.05
+    assert 0.0 < puts[2] < 0.05
+
+    # Deep ITM and deep OTM moneyness (F/K = 3.0 and F/K = 1/3)
+    deep_f = np.array([24000.0, 24000.0, 24000.0, 24000.0])
+    deep_k = np.array([8000.0, 72000.0, 8000.0, 72000.0])
+    deep_t = np.full(4, 30.0 / 365.0)
+    deep_vol = np.full(4, 0.20)
+    deep_is_call = np.array([True, True, False, False])
+
+    deep_px = black76_price(deep_f, deep_k, deep_t, r, deep_vol, deep_is_call)
+    deep_grk = black76_greeks(deep_f, deep_k, deep_t, r, deep_vol, deep_is_call)
+    df_30 = float(np.exp(-r * (30.0 / 365.0)))
+
+    assert np.all(np.isfinite(deep_px))
+    assert np.all(np.isfinite(deep_grk.delta))
+    assert np.all(np.isfinite(deep_grk.gamma))
+    assert np.all(np.isfinite(deep_grk.vega))
+    assert np.all(np.isfinite(deep_grk.theta))
+    # Deep ITM call and deep ITM put settle very close to discounted intrinsic
+    assert deep_px[0] == pytest.approx(df_30 * 16000.0, abs=1e-6)
+    assert deep_px[3] == pytest.approx(df_30 * 48000.0, abs=1e-6)
+    # Far OTM wings stay tiny and non-negative
+    assert 0.0 <= deep_px[1] < 1e-12
+    assert 0.0 <= deep_px[2] < 1e-12
+    assert deep_grk.delta[0] == pytest.approx(df_30, abs=1e-9)
+    assert deep_grk.delta[3] == pytest.approx(-df_30, abs=1e-9)
+
+
+def test_black76_zero_vol_safety_and_near_zero_vol_limit() -> None:
+    """Verify documented NaN domain handling at vol=0.0 and smooth convergence as vol->0+."""
+    f = np.array([25000.0, 23000.0, 24000.0])
+    k = np.array([24000.0, 24000.0, 24000.0])
+    t = np.full(3, 30.0 / 365.0)
+    r = 0.065
+
+    # Explicit domain rule: vol == 0.0 yields NaN cleanly without division-by-zero errors
+    zero_vol = np.zeros(3)
+    px_zero = black76_price(f, k, t, r, zero_vol, True)
+    grk_zero = black76_greeks(f, k, t, r, zero_vol, True)
+    assert np.all(np.isnan(px_zero))
+    assert np.all(np.isnan(grk_zero.delta))
+    assert np.all(np.isnan(grk_zero.gamma))
+    assert np.all(np.isnan(grk_zero.vega))
+
+    # Near-zero volatility limit converges to discounted intrinsic
+    eps_vol = np.full(3, 1e-5)
+    px_eps_c = black76_price(f, k, t, r, eps_vol, True)
+    px_eps_p = black76_price(f, k, t, r, eps_vol, False)
+    grk_eps_c = black76_greeks(f, k, t, r, eps_vol, True)
+    df = np.exp(-r * t)
+
+    assert np.all(np.isfinite(px_eps_c))
+    assert np.all(np.isfinite(px_eps_p))
+    assert px_eps_c[0] == pytest.approx(float(df[0] * 1000.0), abs=1e-6)
+    assert px_eps_c[1] == pytest.approx(0.0, abs=1e-6)
+    assert px_eps_p[1] == pytest.approx(float(df[1] * 1000.0), abs=1e-6)
+    assert grk_eps_c.delta[0] == pytest.approx(float(df[0]), abs=1e-6)
+    assert grk_eps_c.delta[1] == pytest.approx(0.0, abs=1e-6)
+    assert np.all(grk_eps_c.gamma >= 0.0)
+    assert np.all(grk_eps_c.vega >= 0.0)

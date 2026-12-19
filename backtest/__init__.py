@@ -1,1 +1,222 @@
-"""Backtest engine package (Pass 4: portfolio, margin, cost engine, metrics)."""
+"""Backtest engine package: costs, positions, hedging, expiry, margin, metrics, and runner."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from backtest.attribution import (
+    DailyPnlAttribution,
+    build_daily_pnl_attribution,
+    compute_daily_greek_attribution_pure,
+)
+from backtest.costs import (
+    ExecutionChannel,
+    FillCostBreakdown,
+    compute_brokerage_pure,
+    compute_fill_cost_pure,
+    compute_fill_costs_batch_pure,
+    compute_fill_costs_for_date,
+    compute_slippage_per_unit_pure,
+)
+from backtest.engine import (
+    BacktestResult,
+    BacktestRunConfig,
+    ClosedTradeSummary,
+    DefaultEodFillProvider,
+    ExecutionTimingError,
+    FillExecutionRecord,
+    FillPriceMode,
+    FillProvider,
+    FillQuote,
+    MarginShortfallRecord,
+    RejectedOrderRecord,
+    run_eod_backtest,
+    validate_fill_causality_pure,
+)
+from backtest.expiry import (
+    ExpirySettlementLine,
+    FuturesExpiryAction,
+    adjust_expiry_date_for_holidays,
+    build_expiring_option_settlements,
+    classify_expiry_type,
+    compute_option_expiry_intrinsic_pure,
+    plan_futures_expiry_action,
+    resolve_futures_final_settlement_price,
+    resolve_option_final_settlement_price,
+)
+from backtest.hedging import (
+    HedgeRebalanceDecision,
+    PortfolioGreeks,
+    compute_delta_hedge_target_pure,
+    compute_net_delta_lots_pure,
+    compute_option_book_greeks_pure,
+    evaluate_legs_delta_hedge,
+    select_hedge_futures_contract,
+)
+from backtest.margin import (
+    MarginShortfallRule,
+    compute_position_margin_pure,
+    evaluate_position_margin_pure,
+)
+from backtest.metrics import (
+    BacktestMetricsSummary,
+    ExposureMetrics,
+    PerformanceMetricsSet,
+    TradeMetrics,
+    compute_cagr_pure,
+    compute_calmar_ratio_pure,
+    compute_exposure_metrics_pure,
+    compute_max_drawdown_pure,
+    compute_metrics_for_series_pure,
+    compute_sharpe_ratio_pure,
+    compute_sortino_ratio_pure,
+    compute_trade_metrics_pure,
+    evaluate_backtest_metrics_pure,
+    metrics_summary_to_polars,
+)
+from backtest.positions import (
+    FuturesHedgeLegPosition,
+    LotSizeEffectiveRule,
+    MultiLegPosition,
+    OptionLegPosition,
+    PositionStructureType,
+    build_iron_condor_legs,
+    build_short_straddle_legs,
+    build_short_strangle_legs,
+    compute_cost_to_close_inr,
+    compute_option_legs_mtm_value_inr_pure,
+    mark_option_legs_with_market_data,
+    resolve_forward_for_expiry_day,
+    resolve_point_in_time_lot_size,
+)
+from backtest.statistics import (
+    BlockBootstrapResult,
+    DeflatedSharpeResult,
+    MonteCarloTradeResult,
+    ParameterStabilityReport,
+    block_bootstrap_sharpe_and_drawdown_pure,
+    compute_deflated_sharpe_ratio_pure,
+    evaluate_parameter_stability_pure,
+    format_sensitivity_heatmap_markdown,
+    monte_carlo_trade_reshuffle_pure,
+    run_parameter_sensitivity_grid,
+)
+from backtest.stress import (
+    DEFAULT_STRADDLE_STRESS_SCENARIOS,
+    StressScenarioResult,
+    StressScenarioSpec,
+    evaluate_open_straddle_stress_scenarios,
+    run_cost_sensitivity_sweep,
+    scale_cost_config,
+)
+
+if TYPE_CHECKING:
+    from backtest.runner import (
+        BacktestPipelineOutput,
+        format_backtest_summary_report,
+        run_backtest_pipeline,
+    )
+
+
+def __getattr__(name: str) -> Any:
+    """Lazy-load ``backtest.runner`` symbols to avoid ``python -m backtest.runner`` warnings."""
+    if name in {
+        "BacktestPipelineOutput",
+        "format_backtest_summary_report",
+        "run_backtest_pipeline",
+    }:
+        from backtest import runner
+
+        return getattr(runner, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+__all__ = [
+    "DEFAULT_STRADDLE_STRESS_SCENARIOS",
+    "BacktestMetricsSummary",
+    "BacktestPipelineOutput",
+    "BacktestResult",
+    "BacktestRunConfig",
+    "BlockBootstrapResult",
+    "ClosedTradeSummary",
+    "DailyPnlAttribution",
+    "DefaultEodFillProvider",
+    "DeflatedSharpeResult",
+    "ExecutionChannel",
+    "ExecutionTimingError",
+    "ExpirySettlementLine",
+    "ExposureMetrics",
+    "FillCostBreakdown",
+    "FillExecutionRecord",
+    "FillPriceMode",
+    "FillProvider",
+    "FillQuote",
+    "FuturesExpiryAction",
+    "FuturesHedgeLegPosition",
+    "HedgeRebalanceDecision",
+    "LotSizeEffectiveRule",
+    "MarginShortfallRecord",
+    "MarginShortfallRule",
+    "MonteCarloTradeResult",
+    "MultiLegPosition",
+    "OptionLegPosition",
+    "ParameterStabilityReport",
+    "PerformanceMetricsSet",
+    "PortfolioGreeks",
+    "PositionStructureType",
+    "RejectedOrderRecord",
+    "StressScenarioResult",
+    "StressScenarioSpec",
+    "TradeMetrics",
+    "adjust_expiry_date_for_holidays",
+    "block_bootstrap_sharpe_and_drawdown_pure",
+    "build_daily_pnl_attribution",
+    "build_expiring_option_settlements",
+    "build_iron_condor_legs",
+    "build_short_straddle_legs",
+    "build_short_strangle_legs",
+    "classify_expiry_type",
+    "compute_brokerage_pure",
+    "compute_cagr_pure",
+    "compute_calmar_ratio_pure",
+    "compute_cost_to_close_inr",
+    "compute_daily_greek_attribution_pure",
+    "compute_deflated_sharpe_ratio_pure",
+    "compute_delta_hedge_target_pure",
+    "compute_exposure_metrics_pure",
+    "compute_fill_cost_pure",
+    "compute_fill_costs_batch_pure",
+    "compute_fill_costs_for_date",
+    "compute_max_drawdown_pure",
+    "compute_metrics_for_series_pure",
+    "compute_net_delta_lots_pure",
+    "compute_option_book_greeks_pure",
+    "compute_option_expiry_intrinsic_pure",
+    "compute_option_legs_mtm_value_inr_pure",
+    "compute_position_margin_pure",
+    "compute_sharpe_ratio_pure",
+    "compute_slippage_per_unit_pure",
+    "compute_sortino_ratio_pure",
+    "compute_trade_metrics_pure",
+    "evaluate_backtest_metrics_pure",
+    "evaluate_legs_delta_hedge",
+    "evaluate_open_straddle_stress_scenarios",
+    "evaluate_parameter_stability_pure",
+    "evaluate_position_margin_pure",
+    "format_backtest_summary_report",
+    "format_sensitivity_heatmap_markdown",
+    "mark_option_legs_with_market_data",
+    "metrics_summary_to_polars",
+    "monte_carlo_trade_reshuffle_pure",
+    "plan_futures_expiry_action",
+    "resolve_forward_for_expiry_day",
+    "resolve_futures_final_settlement_price",
+    "resolve_option_final_settlement_price",
+    "resolve_point_in_time_lot_size",
+    "run_backtest_pipeline",
+    "run_cost_sensitivity_sweep",
+    "run_eod_backtest",
+    "run_parameter_sensitivity_grid",
+    "scale_cost_config",
+    "select_hedge_futures_contract",
+    "validate_fill_causality_pure",
+]

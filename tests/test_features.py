@@ -11,7 +11,7 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from configs import StrategyConfig
+from configs import StrategyConfig, load_strategy_config
 from data import (
     DERIVATIVE_TICK_POLARS_SCHEMA,
     ExpiryType,
@@ -532,3 +532,51 @@ def test_liquidity_filter_logging_gap_check_and_partitioned_duckdb(
     )
     assert duck_by_year.get_column("year").to_list() == [2023, 2024]
     assert sum(duck_by_year.get_column("n_days").to_list()) == daily.height
+
+
+def test_feature_layer_detects_full_sample_lookahead_leak() -> None:
+    """Verify deliberate full-sample lookahead leakage in features is caught by prefix audit."""
+    cfg = load_strategy_config()
+    gen = SyntheticNiftyGenerator(cfg)
+    raw = gen.generate(date(2024, 1, 1), date(2024, 6, 28))
+    enriched = enrich_chain_with_black76(raw, cfg)
+
+    clean_full, _ = build_daily_features_with_report(enriched, cfg, min_iv_rank_history_days=10)
+    dates_sorted = clean_full.get_column("trade_date").sort().to_list()
+    cutoff_date = dates_sorted[len(dates_sorted) // 2]
+
+    trunc_raw = raw.filter(pl.col("trade_date") <= cutoff_date)
+    trunc_enriched = enrich_chain_with_black76(trunc_raw, cfg)
+    clean_trunc, _ = build_daily_features_with_report(
+        trunc_enriched, cfg, min_iv_rank_history_days=10
+    )
+
+    # Clean causal pipeline must match prefix recomputation bit-for-bit
+    clean_slice = clean_full.filter(pl.col("trade_date") <= cutoff_date)
+    assert_frame_equal(clean_slice, clean_trunc)
+
+    # Deliberately inject a classic feature-layer lookahead leak:
+    # compute full-sample min/max IV rank using future observations beyond cutoff_date.
+    atm_series = clean_full.get_column("atm_iv").to_numpy()
+    full_min = float(np.nanmin(atm_series))
+    full_max = float(np.nanmax(atm_series))
+    leaked_ivr = 100.0 * (clean_full.get_column("atm_iv") - full_min) / (full_max - full_min)
+    leaked_full = clean_full.with_columns(
+        leaked_ivr.alias("iv_rank"),
+        clean_full.get_column("atm_iv").shift(-1).alias("leaked_next_day_atm_iv"),
+    )
+    leaked_slice = leaked_full.filter(pl.col("trade_date") <= cutoff_date).select(
+        clean_trunc.columns
+    )
+
+    # Prefix truncation comparison must detect the injected future information immediately
+    max_raw = (
+        (leaked_slice.get_column("iv_rank") - clean_trunc.get_column("iv_rank"))
+        .drop_nulls()
+        .abs()
+        .max()
+    )
+    assert isinstance(max_raw, (int, float))
+    assert float(max_raw) > 1e-6
+    with pytest.raises(AssertionError):
+        assert_frame_equal(leaked_slice, clean_trunc)
