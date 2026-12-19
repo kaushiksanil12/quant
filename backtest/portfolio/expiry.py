@@ -18,7 +18,11 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from backtest.positions import FuturesHedgeLegPosition, MultiLegPosition, OptionLegPosition
+from backtest.portfolio.positions import (
+    FuturesHedgeLegPosition,
+    MultiLegPosition,
+    OptionLegPosition,
+)
 from data.schemas import ExpiryType, OptionType
 
 logger = logging.getLogger(__name__)

@@ -8,7 +8,7 @@ import numpy as np
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from backtest.metrics import (
+from backtest.analytics.metrics import (
     compute_max_drawdown_pure,
     compute_sharpe_ratio_pure,
     compute_trade_metrics_pure,

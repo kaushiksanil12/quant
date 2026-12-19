@@ -17,7 +17,7 @@ SEBI mandated migration across Indian exchanges from legacy F&O bhavcopy files (
 | `symbol` | `SYMBOL` | `TckrSymb` | Strip whitespace and uppercase (`NIFTY`). |
 | `instrument_type` | `INSTRUMENT` (`FUTIDX`, `OPTIDX`) | `FinInstrmTp` (`IDF`, `IDO`) | Normalize UDiFF `IDF` -> `FUTIDX` and `IDO` -> `OPTIDX`. Filter out stock/currency derivatives if mixed files appear. |
 | `expiry_date` | `EXPIRY_DT` (`DD-MMM-YYYY`) | `XpryDt` (`YYYY-MM-DD`) | Parse strictly as `pl.Date`. Compute `dte = (expiry_date - trade_date).days`. |
-| `expiry_type` | Derived | Derived | Classify via [`classify_expiry_type`](../backtest/expiry.py): `MONTHLY` if contract is the final expiry in its calendar month, else `WEEKLY`. |
+| `expiry_type` | Derived | Derived | Classify via [`classify_expiry_type`](../backtest/portfolio/expiry.py): `MONTHLY` if contract is the final expiry in its calendar month, else `WEEKLY`. |
 | `strike_price` | `STRIKE_PR` (`0` for futures) | `StrkPric` (null/0 for futures) | Store `None` (`null`) for `FUTIDX` rows, strictly `> 0.0` for `OPTIDX` rows (`DerivativeTick` constraint). |
 | `option_type` | `OPTION_TYP` (`CE`, `PE`, `XX`) | `OptnTp` (`CE`, `PE`, empty) | Store `None` (`null`) when `XX` or empty on `FUTIDX`. |
 | `open`, `high`, `low`, `close` | `OPEN`, `HIGH`, `LOW`, `CLOSE` | `OpnPric`, `HghPric`, `LwPric`, `ClsPric` | Enforce `low <= min(open, close)` and `high >= max(open, close)` in [`validate_tick_batch_arrays`](../data/schemas.py); log/sanitize stale illiquid OHLC discrepancies explicitly if found in raw exchange data. |
@@ -38,18 +38,18 @@ SEBI mandated migration across Indian exchanges from legacy F&O bhavcopy files (
 NSE periodically revises NIFTY index derivative lot sizes (for example `75` -> `50` -> `25` -> `75` across different SEBI/NSE circulars over 2015–2025).
 
 1. **Never forward-fill today's lot size into historical trades.** Doing so distorts contract turnover, flat per-order brokerage impact, SPAN margin utilization, and discrete whole-lot delta-hedge rounding.
-2. **Use `LotSizeEffectiveRule` ([`backtest/positions.py`](../backtest/positions.py))**:
+2. **Use `LotSizeEffectiveRule` ([`backtest/portfolio/positions.py`](../backtest/portfolio/positions.py))**:
    - Configure `BacktestRunConfig.lot_size_schedule` with disjoint `[effective_from, effective_to]` ranges verified against NSE circular dates.
-   - New option positions and daily futures hedge adjustments resolve the multiplier point-in-time on each `trade_date` via [`resolve_point_in_time_lot_size`](../backtest/positions.py).
+   - New option positions and daily futures hedge adjustments resolve the multiplier point-in-time on each `trade_date` via [`resolve_point_in_time_lot_size`](../backtest/portfolio/positions.py).
    - Previously opened legs preserve their entry lot size until expiry/close (unless an exchange mid-contract lot-size adjustment rule dictates proportional conversion, which must be modeled explicitly if present in that regime).
 
 ### 2.2 Expiry Days & Clearing Holidays
 
 1. **Weekday Transitions**: Historical NIFTY weekly and monthly expiries shifted weekdays across SEBI/NSE regime changes (e.g., Thursday expiries historically, Wednesday Bank Nifty/Bankex changes, Tuesday/Thursday shifts). Always derive `expiry_date` directly from actual contract listings in the bhavcopy rather than assuming a hard-coded day-of-week rule over multi-year backtests.
-2. **Exchange Holiday Advancement**: If a nominal expiry falls on an NSE trading/clearing holiday, expiry moves to the **preceding trading session** (see [`adjust_expiry_date_for_holidays`](../backtest/expiry.py)).
+2. **Exchange Holiday Advancement**: If a nominal expiry falls on an NSE trading/clearing holiday, expiry moves to the **preceding trading session** (see [`adjust_expiry_date_for_holidays`](../backtest/portfolio/expiry.py)).
    - Supply a complete verified holiday calendar in `BacktestRunConfig.holidays`.
    - Note that EOD bar `dte` for that contract drops to `0` on the shifted preceding session, triggering cash settlement at expiry (`ExecutionChannel.EXPIRY_SETTLEMENT`) against final settlement price.
-3. **Futures Hedge Contract Selection & Roll**: Select the nearest active futures contract whose `dte > futures_roll_before_dte` ([`select_hedge_futures_contract`](../backtest/hedging.py)), and roll/close hedges prior to expiry ([`plan_futures_expiry_action`](../backtest/expiry.py)) rather than holding futures through expiry freeze windows.
+3. **Futures Hedge Contract Selection & Roll**: Select the nearest active futures contract whose `dte > futures_roll_before_dte` ([`select_hedge_futures_contract`](../backtest/portfolio/hedging.py)), and roll/close hedges prior to expiry ([`plan_futures_expiry_action`](../backtest/portfolio/expiry.py)) rather than holding futures through expiry freeze windows.
 
 ### 2.3 Corporate Actions, Index Revisions & Data Hygiene
 

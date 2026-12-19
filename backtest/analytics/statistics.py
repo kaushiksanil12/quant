@@ -19,8 +19,8 @@ import polars as pl
 from scipy.special import ndtr, ndtri
 from scipy.stats import kurtosis, skew
 
+from backtest.analytics.metrics import compute_max_drawdown_pure, compute_sharpe_ratio_pure
 from backtest.engine import BacktestRunConfig, run_eod_backtest
-from backtest.metrics import compute_max_drawdown_pure, compute_sharpe_ratio_pure
 from configs.schemas import CostConfig, StrategyConfig
 
 _EULER_MASCHERONI: float = 0.5772156649015329

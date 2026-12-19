@@ -1,0 +1,71 @@
+"""Portfolio lifecycle subpackage: multi-leg positions, delta hedging, and expiry settlement."""
+
+from __future__ import annotations
+
+from backtest.portfolio.expiry import (
+    ExpirySettlementLine,
+    FuturesExpiryAction,
+    adjust_expiry_date_for_holidays,
+    build_expiring_option_settlements,
+    classify_expiry_type,
+    compute_option_expiry_intrinsic_pure,
+    plan_futures_expiry_action,
+    resolve_futures_final_settlement_price,
+    resolve_option_final_settlement_price,
+)
+from backtest.portfolio.hedging import (
+    HedgeRebalanceDecision,
+    PortfolioGreeks,
+    compute_delta_hedge_target_pure,
+    compute_net_delta_lots_pure,
+    compute_option_book_greeks_pure,
+    evaluate_legs_delta_hedge,
+    select_hedge_futures_contract,
+)
+from backtest.portfolio.positions import (
+    FuturesHedgeLegPosition,
+    LotSizeEffectiveRule,
+    MultiLegPosition,
+    OptionLegPosition,
+    PositionStructureType,
+    build_iron_condor_legs,
+    build_short_straddle_legs,
+    build_short_strangle_legs,
+    compute_cost_to_close_inr,
+    compute_option_legs_mtm_value_inr_pure,
+    mark_option_legs_with_market_data,
+    resolve_forward_for_expiry_day,
+    resolve_point_in_time_lot_size,
+)
+
+__all__ = [
+    "ExpirySettlementLine",
+    "FuturesExpiryAction",
+    "FuturesHedgeLegPosition",
+    "HedgeRebalanceDecision",
+    "LotSizeEffectiveRule",
+    "MultiLegPosition",
+    "OptionLegPosition",
+    "PortfolioGreeks",
+    "PositionStructureType",
+    "adjust_expiry_date_for_holidays",
+    "build_expiring_option_settlements",
+    "build_iron_condor_legs",
+    "build_short_straddle_legs",
+    "build_short_strangle_legs",
+    "classify_expiry_type",
+    "compute_cost_to_close_inr",
+    "compute_delta_hedge_target_pure",
+    "compute_net_delta_lots_pure",
+    "compute_option_book_greeks_pure",
+    "compute_option_expiry_intrinsic_pure",
+    "compute_option_legs_mtm_value_inr_pure",
+    "evaluate_legs_delta_hedge",
+    "mark_option_legs_with_market_data",
+    "plan_futures_expiry_action",
+    "resolve_forward_for_expiry_day",
+    "resolve_futures_final_settlement_price",
+    "resolve_option_final_settlement_price",
+    "resolve_point_in_time_lot_size",
+    "select_hedge_futures_contract",
+]

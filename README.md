@@ -39,7 +39,9 @@ uv run --no-sync pytest -v
 ### End-to-End EOD Strategy Backtest
 
 ```powershell
-uv run --no-sync python -m backtest.runner --output-dir artifacts/backtest --fill-price-mode SETTLE
+uv run --no-sync python scripts/run_backtest.py --output-dir artifacts/backtest --fill-price-mode SETTLE
+# Equivalent module invocation:
+# uv run --no-sync python -m backtest.runner --output-dir artifacts/backtest --fill-price-mode SETTLE
 ```
 
 When `--oos-forecasts` is omitted, `backtest.runner` computes purged walk-forward HAR-RV out-of-sample forecasts first, runs the EOD event loop (signals generated at close of day `t`, filled at day `t+1` settlement or OHLC reference price adjusted for spread/size slippage), and writes Parquet + Markdown artifacts into `artifacts/backtest/`:
@@ -55,7 +57,42 @@ When `--oos-forecasts` is omitted, `backtest.runner` computes purged walk-forwar
 ### Standalone HAR-RV Purged Walk-Forward Run
 
 ```powershell
-uv run --no-sync python -m models.run_synthetic_rv
+uv run --no-sync python scripts/run_synthetic_rv.py
+```
+
+Targeted test layers:
+
+```powershell
+uv run --no-sync pytest tests/unit -v
+uv run --no-sync pytest tests/integration -v
+uv run --no-sync pytest tests/properties -v
+uv run --no-sync pytest tests/stress -v
+```
+
+---
+
+## Project Structure
+
+```text
+quat/
+├── configs/                  # Config schemas, YAML loader, strategy.yaml & costs.yaml
+├── data/                     # Abstract MarketDataLoader, schemas, synthetic & Parquet loaders
+├── features/                 # Vectorized Black-76 pricing, Greeks, IV solver & chain features
+├── models/                   # Daily OHLC RV, purged walk-forward HAR-RV, baselines & evaluation
+├── execution_interface/      # Stateless TradingSignal / OrderIntent / Risk & Router ports
+├── backtest/
+│   ├── engine.py             # Daily event-driven EOD loop
+│   ├── runner.py             # End-to-end backtest orchestrator
+│   ├── portfolio/            # positions.py, hedging.py, expiry.py
+│   ├── risk_costs/           # margin.py, costs.py
+│   └── analytics/            # metrics.py, attribution.py, statistics.py, stress.py
+├── scripts/                  # CLI entrypoints: check.py, run_backtest.py, run_synthetic_rv.py
+├── tests/
+│   ├── unit/                 # Schemas, configs, pricing extremes, synthetic generator
+│   ├── integration/          # Feature causality, walk-forward, end-to-end backtester
+│   ├── properties/           # Hypothesis invariant suites
+│   └── stress/               # DSR, bootstrap, MC, parameter sensitivity, stress & edge cases
+└── docs/                     # data_sources.md & rust_cpp_port.md
 ```
 
 ---
@@ -101,8 +138,8 @@ uv run --no-sync python -m models.run_synthetic_rv
      ├─ Close(t): mark-to-market -> exit checks -> delta hedge band -> new entry signal
      ├─ Stateless interfaces: TradingSignal -> OrderIntent -> check_margin_pure -> RoutingDecision
      ├─ Execution(t+1): FillProvider (no same-day/future lookahead) + expiry cash settlement
-     ├─ Versioned Cost Engine + Greek PnL Attribution + Gross/Net Metrics
-     └─ Statistical & Stress Suite (statistics.py, stress.py):
+     ├─ Versioned Cost Engine (`risk_costs/`) + Attribution & Metrics (`analytics/`)
+     └─ Statistical & Stress Suite (`analytics/statistics.py`, `analytics/stress.py`):
            Deflated Sharpe, Block Bootstrap CIs, Monte Carlo trade reshuffle,
            Parameter grid fragility detector, Gap/Vol/Liquidity stress & 1x-2x cost sweep
 ```
@@ -112,7 +149,7 @@ uv run --no-sync python -m models.run_synthetic_rv
 ## Known Limitations
 
 1. **EOD Frequency Only**: Bars capture end-of-day OHLC and settlement prices. Intraday gamma spikes, intraday stop-loss breaches, auction prints, and limit-order queue priority are not modeled.
-2. **Approximate SPAN + Exposure Margin**: [`backtest/margin.py`](backtest/margin.py) approximates exchange SPAN + exposure with percentage scans, OTM credit reduction, straddle offset, and wing capping — it does not replay NSE PRISMA/SPAN risk arrays or extreme short-option stress add-ons.
+2. **Approximate SPAN + Exposure Margin**: [`backtest/risk_costs/margin.py`](backtest/risk_costs/margin.py) approximates exchange SPAN + exposure with percentage scans, OTM credit reduction, straddle offset, and wing capping — it does not replay NSE PRISMA/SPAN risk arrays or extreme short-option stress add-ons.
 3. **Synthetic Data Caveat**: [`data/synthetic.py`](data/synthetic.py) simulates Black-76 chains with a stylized stochastic vol regime. Backtest Sharpe ratios, win rates, or drawdowns produced on synthetic data validate code causality and accounting conservation only and **cannot be interpreted as live market profitability**.
 4. **Placeholder Fee Schedules**: All statutory taxes, NSE exchange fees, SEBI turnover fees, stamp duties, brokerage caps, and slippage coefficients in [`configs/costs.yaml`](configs/costs.yaml) are unverified placeholders.
 5. **Bhavcopy Stub**: [`NSEBhavcopyLoader`](data/loaders.py) defines the constructor interface (`legacy` and `udiff`) and currently raises `NotImplementedError` until archival NSE bhavcopy files are supplied.
@@ -125,7 +162,7 @@ uv run --no-sync python -m models.run_synthetic_rv
 - [ ] **Slippage Calibration**: Calibrate `spread_fraction`, `size_impact_coeff`, `reference_liquidity_contracts`, and `min_slippage_ticks` using live or L1 tick depth snapshots for NIFTY weekly/monthly ATM options and near futures.
 - [ ] **Point-in-Time Lot Size Schedule**: Populate `BacktestRunConfig.lot_size_schedule` with exact historical NSE NIFTY lot-size effective dates (`LotSizeEffectiveRule`) so multi-year backtests use true historical contract multipliers on each trade date.
 - [ ] **NSE Trading Holidays & Expiry Calendar**: Supply the full historical and forward NSE clearing holiday set in `BacktestRunConfig.holidays` and verify weekday shifts for NIFTY weekly vs monthly expiries (see [`docs/data_sources.md`](docs/data_sources.md)).
-- [ ] **Real Bhavcopy Ingestion & Corporate Actions**: Implement [`NSEBhavcopyLoader`](data/loaders.py) for `legacy` and `udiff` formats against verified raw headers, run strict unit parity checks, and re-run [`tests/test_backtest.py`](tests/test_backtest.py) causality truncation checks on real data.
+- [ ] **Real Bhavcopy Ingestion & Corporate Actions**: Implement [`NSEBhavcopyLoader`](data/loaders.py) for `legacy` and `udiff` formats against verified raw headers, run strict unit parity checks, and re-run [`tests/integration/test_backtest.py`](tests/integration/test_backtest.py) causality truncation checks on real data.
 - [ ] **Stress & Statistical Fragility Review**: Inspect parameter grid fragility (`depends_on_narrow_cell`), Deflated Sharpe Ratio adjusted for total trials evaluated, and `TAIL_CRASH_-10PCT_VOL+15_ILLIQUID` margin/drawdown impact under realistic leverage limits before moving to paper trading.
 
 ---

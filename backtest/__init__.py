@@ -4,19 +4,46 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from backtest.attribution import (
+from backtest.analytics.attribution import (
     DailyPnlAttribution,
     build_daily_pnl_attribution,
     compute_daily_greek_attribution_pure,
 )
-from backtest.costs import (
-    ExecutionChannel,
-    FillCostBreakdown,
-    compute_brokerage_pure,
-    compute_fill_cost_pure,
-    compute_fill_costs_batch_pure,
-    compute_fill_costs_for_date,
-    compute_slippage_per_unit_pure,
+from backtest.analytics.metrics import (
+    BacktestMetricsSummary,
+    ExposureMetrics,
+    PerformanceMetricsSet,
+    TradeMetrics,
+    compute_cagr_pure,
+    compute_calmar_ratio_pure,
+    compute_exposure_metrics_pure,
+    compute_max_drawdown_pure,
+    compute_metrics_for_series_pure,
+    compute_sharpe_ratio_pure,
+    compute_sortino_ratio_pure,
+    compute_trade_metrics_pure,
+    evaluate_backtest_metrics_pure,
+    metrics_summary_to_polars,
+)
+from backtest.analytics.statistics import (
+    BlockBootstrapResult,
+    DeflatedSharpeResult,
+    MonteCarloTradeResult,
+    ParameterStabilityReport,
+    block_bootstrap_sharpe_and_drawdown_pure,
+    compute_deflated_sharpe_ratio_pure,
+    evaluate_parameter_stability_pure,
+    format_sensitivity_heatmap_markdown,
+    monte_carlo_trade_reshuffle_pure,
+    run_parameter_sensitivity_grid,
+)
+from backtest.analytics.stress import (
+    DEFAULT_STRADDLE_STRESS_SCENARIOS,
+    StressScenarioResult,
+    StressScenarioSpec,
+    evaluate_open_straddle_stress_scenarios,
+    run_cost_sensitivity_sweep,
+    scale_cost_config,
 )
 from backtest.engine import (
     BacktestResult,
@@ -33,7 +60,7 @@ from backtest.engine import (
     run_eod_backtest,
     validate_fill_causality_pure,
 )
-from backtest.expiry import (
+from backtest.portfolio.expiry import (
     ExpirySettlementLine,
     FuturesExpiryAction,
     adjust_expiry_date_for_holidays,
@@ -44,7 +71,7 @@ from backtest.expiry import (
     resolve_futures_final_settlement_price,
     resolve_option_final_settlement_price,
 )
-from backtest.hedging import (
+from backtest.portfolio.hedging import (
     HedgeRebalanceDecision,
     PortfolioGreeks,
     compute_delta_hedge_target_pure,
@@ -53,28 +80,7 @@ from backtest.hedging import (
     evaluate_legs_delta_hedge,
     select_hedge_futures_contract,
 )
-from backtest.margin import (
-    MarginShortfallRule,
-    compute_position_margin_pure,
-    evaluate_position_margin_pure,
-)
-from backtest.metrics import (
-    BacktestMetricsSummary,
-    ExposureMetrics,
-    PerformanceMetricsSet,
-    TradeMetrics,
-    compute_cagr_pure,
-    compute_calmar_ratio_pure,
-    compute_exposure_metrics_pure,
-    compute_max_drawdown_pure,
-    compute_metrics_for_series_pure,
-    compute_sharpe_ratio_pure,
-    compute_sortino_ratio_pure,
-    compute_trade_metrics_pure,
-    evaluate_backtest_metrics_pure,
-    metrics_summary_to_polars,
-)
-from backtest.positions import (
+from backtest.portfolio.positions import (
     FuturesHedgeLegPosition,
     LotSizeEffectiveRule,
     MultiLegPosition,
@@ -89,25 +95,19 @@ from backtest.positions import (
     resolve_forward_for_expiry_day,
     resolve_point_in_time_lot_size,
 )
-from backtest.statistics import (
-    BlockBootstrapResult,
-    DeflatedSharpeResult,
-    MonteCarloTradeResult,
-    ParameterStabilityReport,
-    block_bootstrap_sharpe_and_drawdown_pure,
-    compute_deflated_sharpe_ratio_pure,
-    evaluate_parameter_stability_pure,
-    format_sensitivity_heatmap_markdown,
-    monte_carlo_trade_reshuffle_pure,
-    run_parameter_sensitivity_grid,
+from backtest.risk_costs.costs import (
+    ExecutionChannel,
+    FillCostBreakdown,
+    compute_brokerage_pure,
+    compute_fill_cost_pure,
+    compute_fill_costs_batch_pure,
+    compute_fill_costs_for_date,
+    compute_slippage_per_unit_pure,
 )
-from backtest.stress import (
-    DEFAULT_STRADDLE_STRESS_SCENARIOS,
-    StressScenarioResult,
-    StressScenarioSpec,
-    evaluate_open_straddle_stress_scenarios,
-    run_cost_sensitivity_sweep,
-    scale_cost_config,
+from backtest.risk_costs.margin import (
+    MarginShortfallRule,
+    compute_position_margin_pure,
+    evaluate_position_margin_pure,
 )
 
 if TYPE_CHECKING:

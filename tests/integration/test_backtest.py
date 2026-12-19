@@ -37,7 +37,11 @@ from backtest import (
     run_eod_backtest,
     validate_fill_causality_pure,
 )
-from backtest.positions import FuturesHedgeLegPosition, MultiLegPosition, PositionStructureType
+from backtest.portfolio.positions import (
+    FuturesHedgeLegPosition,
+    MultiLegPosition,
+    PositionStructureType,
+)
 from configs.loader import load_cost_config, load_strategy_config, resolve_cost_schedule
 from configs.schemas import CostConfig, StrategyConfig
 from data.loaders import SyntheticDataLoader, validate_eod_chain_frame

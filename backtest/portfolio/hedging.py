@@ -17,7 +17,7 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from backtest.positions import FuturesHedgeLegPosition, OptionLegPosition
+from backtest.portfolio.positions import FuturesHedgeLegPosition, OptionLegPosition
 from configs.schemas import DeltaHedgeConfig
 
 

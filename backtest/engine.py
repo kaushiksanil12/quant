@@ -24,24 +24,19 @@ from typing import Any, Literal, Protocol
 import numpy as np
 import polars as pl
 
-from backtest.attribution import DailyPnlAttribution, build_daily_pnl_attribution
-from backtest.costs import ExecutionChannel, FillCostBreakdown, compute_fill_cost_pure
-from backtest.expiry import (
+from backtest.analytics.attribution import DailyPnlAttribution, build_daily_pnl_attribution
+from backtest.analytics.metrics import BacktestMetricsSummary, evaluate_backtest_metrics_pure
+from backtest.portfolio.expiry import (
     FuturesExpiryAction,
     build_expiring_option_settlements,
     plan_futures_expiry_action,
     resolve_futures_final_settlement_price,
 )
-from backtest.hedging import (
+from backtest.portfolio.hedging import (
     evaluate_legs_delta_hedge,
     select_hedge_futures_contract,
 )
-from backtest.margin import (
-    MarginShortfallRule,
-    evaluate_position_margin_pure,
-)
-from backtest.metrics import BacktestMetricsSummary, evaluate_backtest_metrics_pure
-from backtest.positions import (
+from backtest.portfolio.positions import (
     FuturesHedgeLegPosition,
     LotSizeEffectiveRule,
     MultiLegPosition,
@@ -53,6 +48,11 @@ from backtest.positions import (
     mark_option_legs_with_market_data,
     resolve_forward_for_expiry_day,
     resolve_point_in_time_lot_size,
+)
+from backtest.risk_costs.costs import ExecutionChannel, FillCostBreakdown, compute_fill_cost_pure
+from backtest.risk_costs.margin import (
+    MarginShortfallRule,
+    evaluate_position_margin_pure,
 )
 from configs.loader import resolve_cost_schedule
 from configs.schemas import CostConfig, StrategyConfig

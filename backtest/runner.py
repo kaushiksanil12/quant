@@ -11,8 +11,8 @@ from pathlib import Path
 
 import polars as pl
 
+from backtest.analytics.metrics import metrics_summary_to_polars
 from backtest.engine import BacktestResult, BacktestRunConfig, FillPriceMode, run_eod_backtest
-from backtest.metrics import metrics_summary_to_polars
 from configs.loader import (
     DEFAULT_COSTS_CONFIG_PATH,
     DEFAULT_STRATEGY_CONFIG_PATH,

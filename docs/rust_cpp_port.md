@@ -261,7 +261,7 @@ void implied_volatility_black76_cpp(
 
 ---
 
-### 2.4 Risk & Margin Checks (`execution_interface/ports.py`, `backtest/margin.py`)
+### 2.4 Risk & Margin Checks (`execution_interface/ports.py`, `backtest/risk_costs/margin.py`)
 
 #### Current Python Signatures
 
@@ -377,7 +377,7 @@ MarginDecision check_margin_cpp(
 
 ---
 
-### 2.5 Cost & Slippage Calculation (`backtest/costs.py`)
+### 2.5 Cost & Slippage Calculation (`backtest/risk_costs/costs.py`)
 
 #### Current Python Signatures
 
@@ -476,7 +476,7 @@ void compute_fill_costs_batch_cpp(
 
 ---
 
-### 2.6 Order Routing & Delta-Hedge Target Kernels (`execution_interface/ports.py`, `backtest/hedging.py`)
+### 2.6 Order Routing & Delta-Hedge Target Kernels (`execution_interface/ports.py`, `backtest/portfolio/hedging.py`)
 
 #### Current Python Signatures
 
@@ -565,7 +565,7 @@ HedgeDecisionCpp compute_delta_hedge_target_cpp(
 
 ## 3. Golden-Reference Parity Test Plan
 
-Before replacing any Stage 1 Python function with its PyO3/C++20 native backend, add a differential parity test suite in `tests/test_native_parity.py` running Python and native implementations side-by-side:
+Before replacing any Stage 1 Python function with its PyO3/C++20 native backend, add a differential parity test suite in `tests/integration/test_native_parity.py` running Python and native implementations side-by-side:
 
 | Kernel | Input Coverage | Required Tolerance Bounds (`atol` / `rtol`) |
 |---|---|---|

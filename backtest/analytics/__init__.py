@@ -1,0 +1,81 @@
+"""Post-trade analytics subpackage: metrics, Greek attribution, stats validation, & stress."""
+
+from __future__ import annotations
+
+from backtest.analytics.attribution import (
+    DailyPnlAttribution,
+    build_daily_pnl_attribution,
+    compute_daily_greek_attribution_pure,
+)
+from backtest.analytics.metrics import (
+    BacktestMetricsSummary,
+    ExposureMetrics,
+    PerformanceMetricsSet,
+    TradeMetrics,
+    compute_cagr_pure,
+    compute_calmar_ratio_pure,
+    compute_exposure_metrics_pure,
+    compute_max_drawdown_pure,
+    compute_metrics_for_series_pure,
+    compute_sharpe_ratio_pure,
+    compute_sortino_ratio_pure,
+    compute_trade_metrics_pure,
+    evaluate_backtest_metrics_pure,
+    metrics_summary_to_polars,
+)
+from backtest.analytics.statistics import (
+    BlockBootstrapResult,
+    DeflatedSharpeResult,
+    MonteCarloTradeResult,
+    ParameterStabilityReport,
+    block_bootstrap_sharpe_and_drawdown_pure,
+    compute_deflated_sharpe_ratio_pure,
+    evaluate_parameter_stability_pure,
+    format_sensitivity_heatmap_markdown,
+    monte_carlo_trade_reshuffle_pure,
+    run_parameter_sensitivity_grid,
+)
+from backtest.analytics.stress import (
+    DEFAULT_STRADDLE_STRESS_SCENARIOS,
+    StressScenarioResult,
+    StressScenarioSpec,
+    evaluate_open_straddle_stress_scenarios,
+    run_cost_sensitivity_sweep,
+    scale_cost_config,
+)
+
+__all__ = [
+    "DEFAULT_STRADDLE_STRESS_SCENARIOS",
+    "BacktestMetricsSummary",
+    "BlockBootstrapResult",
+    "DailyPnlAttribution",
+    "DeflatedSharpeResult",
+    "ExposureMetrics",
+    "MonteCarloTradeResult",
+    "ParameterStabilityReport",
+    "PerformanceMetricsSet",
+    "StressScenarioResult",
+    "StressScenarioSpec",
+    "TradeMetrics",
+    "block_bootstrap_sharpe_and_drawdown_pure",
+    "build_daily_pnl_attribution",
+    "compute_cagr_pure",
+    "compute_calmar_ratio_pure",
+    "compute_daily_greek_attribution_pure",
+    "compute_deflated_sharpe_ratio_pure",
+    "compute_exposure_metrics_pure",
+    "compute_max_drawdown_pure",
+    "compute_metrics_for_series_pure",
+    "compute_sharpe_ratio_pure",
+    "compute_sortino_ratio_pure",
+    "compute_trade_metrics_pure",
+    "evaluate_backtest_metrics_pure",
+    "evaluate_open_straddle_stress_scenarios",
+    "evaluate_parameter_stability_pure",
+    "format_sensitivity_heatmap_markdown",
+    "metrics_summary_to_polars",
+    "monte_carlo_trade_reshuffle_pure",
+    "run_cost_sensitivity_sweep",
+    "run_parameter_sensitivity_grid",
+    "scale_cost_config",
+]

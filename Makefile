@@ -1,4 +1,4 @@
-.PHONY: sync lint typecheck test check backtest
+.PHONY: sync lint typecheck test test-unit test-integration test-properties test-stress check backtest rv-model
 
 UV ?= uv run --no-sync
 
@@ -14,8 +14,23 @@ typecheck:
 test:
 	$(UV) pytest -v
 
+test-unit:
+	$(UV) pytest tests/unit -v
+
+test-integration:
+	$(UV) pytest tests/integration -v
+
+test-properties:
+	$(UV) pytest tests/properties -v
+
+test-stress:
+	$(UV) pytest tests/stress -v
+
 check:
 	$(UV) python scripts/check.py
 
 backtest:
-	$(UV) python -m backtest.runner
+	$(UV) python scripts/run_backtest.py
+
+rv-model:
+	$(UV) python scripts/run_synthetic_rv.py

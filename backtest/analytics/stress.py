@@ -9,9 +9,9 @@ from datetime import date
 import numpy as np
 import polars as pl
 
-from backtest.costs import ExecutionChannel, compute_fill_cost_pure
 from backtest.engine import BacktestRunConfig, run_eod_backtest
-from backtest.margin import evaluate_position_margin_pure
+from backtest.risk_costs.costs import ExecutionChannel, compute_fill_cost_pure
+from backtest.risk_costs.margin import evaluate_position_margin_pure
 from configs.loader import resolve_cost_schedule
 from configs.schemas import CostConfig, CostScheduleVersion, StrategyConfig
 from data.schemas import InstrumentType
