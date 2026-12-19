@@ -1,0 +1,87 @@
+# ==============================================================================
+# NSE NIFTY 50 DERIVATIVES - BASELINE STRATEGY & SYSTEM CONFIGURATION
+# ==============================================================================
+# Strategy hypothesis:
+#   Short delta-hedged ATM straddle on NIFTY when:
+#     1) IV Rank > iv_rank_entry_threshold (default 70)
+#     2) (ATM IV - forecast RV) > iv_rv_spread_entry_threshold
+#   Exits:
+#     - Profit target at 50% of initial credit received
+#     - Time exit at <= 21 calendar DTE
+#     - Stop loss when mark-to-market cost-to-close reaches 2x initial credit
+#   Hedge:
+#     - Daily EOD delta-hedge with index futures when |net delta| exceeds band
+# ==============================================================================
+
+config_version: "1.0.0"
+
+universe:
+  exchange: "NSE"
+  symbol: "NIFTY"
+  default_lot_size: 75          # Configurable; verify active NSE lot size circular
+  strike_step: 50.0             # NIFTY strike interval in index points
+  tick_size: 0.05               # NSE F&O minimum price tick in INR
+  include_weekly_expiries: true
+  include_monthly_expiries: true
+
+capital_margin:
+  starting_capital_inr: 2500000.0        # INR 25,00,000
+  span_margin_pct: 0.12                  # Configurable SPAN proxy (% of underlying notional)
+  exposure_margin_pct: 0.03              # Configurable Exposure proxy (% of underlying notional)
+  option_short_minimum_margin_pct: 0.10  # Floor margin on deep OTM short options
+  straddle_hedge_offset_pct: 0.35        # Approximate margin offset across CE+PE short straddle
+  max_margin_utilization_pct: 0.85       # Hard cap; reject trades exceeding available margin
+  margin_buffer_inr: 50000.0             # Minimum unencumbered cash buffer in INR
+
+pricing:
+  model: "black76"                       # Black-76 on futures/forward price
+  risk_free_rate: 0.065                  # Annualized continuous risk-free rate (configurable)
+  dividend_yield: 0.012                  # Annualized continuous index dividend yield proxy
+  trading_days_per_year: 252
+  calendar_days_per_year: 365
+  iv_solver_initial_guess: 0.18
+  iv_solver_tol: 1.0e-7
+  iv_solver_max_newton_iter: 25
+  iv_solver_min_vol: 1.0e-4
+  iv_solver_max_vol: 5.0
+
+strategy:
+  iv_rank_lookback_days: 252
+  iv_rank_entry_threshold: 70.0          # Enter only if IV Rank > 70
+  iv_rv_spread_entry_threshold: 0.02     # Enter only if (ATM IV - forecast RV) > 2 vol points
+  target_entry_dte_min: 28               # Must exceed exit_dte so trades have holding runway
+  target_entry_dte_max: 45
+  max_concurrent_positions: 1
+  base_straddle_lots: 1                  # Configurable base position size in lots
+
+exit_rules:
+  profit_target_pct_of_credit: 0.50      # Close when >= 50% of initial credit captured
+  exit_dte: 21                           # Close when remaining calendar DTE <= 21
+  stop_loss_credit_multiple: 2.0         # Close when buyback cost >= 2.0 * initial credit
+
+delta_hedge:
+  enabled: true
+  rebalance_frequency: "EOD"
+  abs_net_delta_band_lots: 0.25          # Hedge with futures when |net delta in futures-lot eq.| > band
+  hedge_expiry_preference: "NEAR_MONTHLY"
+
+walk_forward:
+  train_window_days: 252
+  test_window_days: 63
+  step_days: 21
+  label_horizon_days: 5
+  purge_days: 5                          # Must be >= label_horizon_days
+  embargo_days: 5                        # Equal to label_horizon_days to block leakage
+
+synthetic:
+  seed: 42
+  num_trading_days: 504
+  initial_spot: 24000.0
+  long_run_vol: 0.145
+  initial_vol: 0.15
+  vol_of_vol: 0.35
+  mean_reversion_kappa: 3.0
+  spot_vol_correlation: -0.65
+  vrp_mean: 0.022
+  vrp_std: 0.025
+  num_strikes_each_side: 12

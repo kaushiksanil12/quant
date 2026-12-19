@@ -1,0 +1,27 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Data & artifacts
+*.parquet
+*.arrow
+*.ipc
+*.duckdb
+*.duckdb.wal
+artifacts/
+data_cache/
+logs/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
