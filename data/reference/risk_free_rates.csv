@@ -1,7 +1,0 @@
-# PLACEHOLDER INDIA RISK-FREE RATE SERIES (91D T-BILL / MIBOR PROXY)
-# TODO: Replace with verified daily RBI 91-day T-bill yield or FBIL overnight MIBOR curve before production pricing/attribution.
-effective_from,effective_to,annualized_rate,rate_benchmark,is_placeholder,source_note
-2018-01-01,2020-03-31,0.0620,MIBOR_TBILL_PROXY,true,PLACEHOLDER - TODO: Replace with verified historical RBI T-bill / FBIL MIBOR curve
-2020-04-01,2022-04-30,0.0365,MIBOR_TBILL_PROXY,true,PLACEHOLDER - TODO: Replace with verified 2020-2022 low-rate regime curve
-2022-05-01,2023-03-31,0.0580,MIBOR_TBILL_PROXY,true,PLACEHOLDER - TODO: Replace with verified 2022-2023 tightening cycle rates
-2023-04-01,,0.0675,MIBOR_TBILL_PROXY,true,PLACEHOLDER - TODO: Replace with verified current RBI T-bill / FBIL MIBOR rates

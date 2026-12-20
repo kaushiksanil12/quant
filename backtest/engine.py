@@ -26,6 +26,7 @@ import polars as pl
 
 from backtest.analytics.attribution import DailyPnlAttribution, build_daily_pnl_attribution
 from backtest.analytics.metrics import BacktestMetricsSummary, evaluate_backtest_metrics_pure
+from backtest.config import resolve_cost_schedule
 from backtest.portfolio.expiry import (
     FuturesExpiryAction,
     build_expiring_option_settlements,
@@ -54,12 +55,8 @@ from backtest.risk_costs.margin import (
     MarginShortfallRule,
     evaluate_position_margin_pure,
 )
-from configs.loader import resolve_cost_schedule
-from configs.schemas import CostConfig, StrategyConfig
-from data.schemas import ExpiryType, InstrumentType, OptionType
-from data.synthetic import SYNTHETIC_DATA_WARNING_MESSAGE, SyntheticDataWarning
-from execution_interface.ports import route_order_intent_pure
-from execution_interface.schemas import (
+from contracts.execution import (
+    CostConfig,
     MarginEvaluationResult,
     OrderIntent,
     OrderLegIntent,
@@ -67,9 +64,17 @@ from execution_interface.schemas import (
     OrderSide,
     OrderType,
     TimeInForce,
+    route_order_intent_pure,
 )
-from features.pricing import black76_greeks, black76_price, implied_volatility_from_config
-from models.schemas import SignalAction, TradingSignal
+from contracts.market_data import (
+    SYNTHETIC_DATA_WARNING_MESSAGE,
+    ExpiryType,
+    InstrumentType,
+    OptionType,
+    SyntheticDataWarning,
+)
+from contracts.models import SignalAction, StrategyConfig, TradingSignal
+from contracts.processing import PricingKernelPort
 
 logger = logging.getLogger(__name__)
 
@@ -491,6 +496,7 @@ def _solve_single_leg_greeks(
     row: dict[str, Any],
     config: StrategyConfig,
     mark_px: float,
+    pricing_kernel: PricingKernelPort,
 ) -> tuple[float, float, float, float, float, float]:
     """Return ``(iv, delta, gamma, theta_per_day, vega, forward_price)`` for an option row."""
     strike = float(row["strike_price"])
@@ -509,7 +515,7 @@ def _solve_single_leg_greeks(
     if iv_raw is not None and np.isfinite(float(iv_raw)) and float(iv_raw) > 0.0:
         iv_val = float(iv_raw)
     else:
-        iv_arr = implied_volatility_from_config(
+        iv_arr = pricing_kernel.implied_volatility_from_config(
             market_price=np.array([mark_px], dtype=np.float64),
             forward=np.array([fwd], dtype=np.float64),
             strike=np.array([strike], dtype=np.float64),
@@ -524,7 +530,7 @@ def _solve_single_leg_greeks(
             else config.pricing.iv_solver_initial_guess
         )
 
-    greeks = black76_greeks(
+    greeks = pricing_kernel.greeks(
         forward=np.array([fwd], dtype=np.float64),
         strike=np.array([strike], dtype=np.float64),
         time_to_expiry_years=np.array([t_years], dtype=np.float64),
@@ -862,6 +868,7 @@ def run_eod_backtest(
     oos_forecasts_df: pl.DataFrame,
     strategy_config: StrategyConfig,
     cost_config: CostConfig,
+    pricing_kernel: PricingKernelPort,
     run_config: BacktestRunConfig | None = None,
     quality_report_df: pl.DataFrame | None = None,
     fill_provider: FillProvider | None = None,
@@ -1125,7 +1132,7 @@ def run_eod_backtest(
                         k_exit = float(leg.strike_price or spot_today)
                         is_call_exit = leg.option_type == OptionType.CE
                         theo_px = float(
-                            black76_price(
+                            pricing_kernel.price(
                                 forward=np.array([fwd_exit], dtype=np.float64),
                                 strike=np.array([k_exit], dtype=np.float64),
                                 time_to_expiry_years=np.array([t_rem], dtype=np.float64),
@@ -1291,6 +1298,7 @@ def run_eod_backtest(
                     built_legs,
                     day_chain=day_chain,
                     config=strategy_config,
+                    pricing_kernel=pricing_kernel,
                     mtm_price_field=mtm_mode_entry,
                 )
                 credit_ref = float(
@@ -1661,6 +1669,7 @@ def run_eod_backtest(
                 open_position.option_legs,
                 day_chain=day_chain,
                 config=strategy_config,
+                pricing_kernel=pricing_kernel,
                 mtm_price_field=mtm_field,
             )
             open_position = open_position.with_option_legs(marked_legs)
@@ -2572,10 +2581,18 @@ def run_eod_backtest(
                             expiry_lookup=expiry_id_map,
                         )
                         ce_iv_g = _solve_single_leg_greeks(
-                            day_chain=day_chain, row=ce_row, config=strategy_config, mark_px=ce_ref
+                            day_chain=day_chain,
+                            row=ce_row,
+                            config=strategy_config,
+                            mark_px=ce_ref,
+                            pricing_kernel=pricing_kernel,
                         )
                         pe_iv_g = _solve_single_leg_greeks(
-                            day_chain=day_chain, row=pe_row, config=strategy_config, mark_px=pe_ref
+                            day_chain=day_chain,
+                            row=pe_row,
+                            config=strategy_config,
+                            mark_px=pe_ref,
+                            pricing_kernel=pricing_kernel,
                         )
                         entry_net_delta_lots = float(
                             (-lots * lot_sz * (ce_iv_g[1] + pe_iv_g[1])) / float(lot_sz)

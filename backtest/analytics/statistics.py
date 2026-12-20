@@ -21,7 +21,9 @@ from scipy.stats import kurtosis, skew
 
 from backtest.analytics.metrics import compute_max_drawdown_pure, compute_sharpe_ratio_pure
 from backtest.engine import BacktestRunConfig, run_eod_backtest
-from configs.schemas import CostConfig, StrategyConfig
+from contracts.execution import CostConfig
+from contracts.models import StrategyConfig
+from contracts.processing import PricingKernelPort
 
 _EULER_MASCHERONI: float = 0.5772156649015329
 _MIN_DSR_STD: float = 1e-12
@@ -579,6 +581,7 @@ def run_parameter_sensitivity_grid(
     oos_forecasts_df: pl.DataFrame,
     base_strategy_config: StrategyConfig,
     cost_config: CostConfig,
+    pricing_kernel: PricingKernelPort,
     iv_rank_thresholds: Sequence[float] = (50.0, 60.0, 70.0, 80.0),
     iv_rv_thresholds: Sequence[float] = (0.0, 0.01, 0.02, 0.04),
     stop_loss_multiples: Sequence[float] = (1.5, 2.0, 2.5),
@@ -613,6 +616,7 @@ def run_parameter_sensitivity_grid(
                     oos_forecasts_df=oos_forecasts_df,
                     strategy_config=cand_strat,
                     cost_config=cost_config,
+                    pricing_kernel=pricing_kernel,
                     run_config=run_config,
                     quality_report_df=quality_report_df,
                     is_synthetic_data=is_synthetic_data,

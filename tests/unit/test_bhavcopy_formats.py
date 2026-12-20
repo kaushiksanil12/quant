@@ -10,16 +10,20 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from configs.loader import load_bhavcopy_config
-from data.bhavcopy.formats import (
+from data_loading.bhavcopy.formats import (
     BhavcopyFormatError,
     BhavcopyFormatKind,
     detect_bhavcopy_format,
     parse_bhavcopy_file,
     read_raw_bhavcopy_table,
 )
-from data.bhavcopy.loader import BhavcopyLoader
-from data.bhavcopy.spot import IndexSpotLoader, MissingSpotDataError, join_spot_by_trade_date
+from data_loading.bhavcopy.loader import BhavcopyLoader
+from data_loading.bhavcopy.spot import (
+    IndexSpotLoader,
+    MissingSpotDataError,
+    join_spot_by_trade_date,
+)
+from data_loading.config import load_bhavcopy_config
 
 # 9 rows representing the exact same contracts (weekly CE/PE, monthly CE/PE, FUTIDX + BANKNIFTY)
 _OLD_SAMPLE_CSV = "\n".join(
@@ -71,45 +75,56 @@ _OLD_SAMPLE_CSV = "\n".join(
 _UDIFF_VALID_CSV = "\n".join(
     [
         (
-            "TradDt,TckrSymb,FinInstrmTp,XpryDt,StrkPric,OptnTp,OpnPric,HghPric,LwPric,"
+            "TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,"
+            "XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,"
             "ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,"
-            "ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,NewBrdLotQty"
+            "ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,"
+            "Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4"
         ),
         (
-            "2024-07-04,NIFTY,IDF,2024-07-25,,XX,24050.0,24150.0,24020.0,"
-            "24100.0,24100.0,24000.0,24000.0,24105.0,85000,1200,1500,2711812500.0,25"
+            "2024-07-04,2024-07-04,FO,NSE,IDF,1,,NIFTY,,2024-07-25,2024-07-25,,XX,NIFTYFUT,"
+            "24050.0,24150.0,24020.0,24100.0,24100.0,24000.0,24000.0,24105.0,85000,1200,"
+            "1500,2711812500.0,100,F1,25,,,,,"
         ),
         (
-            "2024-07-04,NIFTY,IDO,2024-07-11,24000,CE,220.0,255.0,210.0,"
-            "240.0,240.0,230.0,24000.0,242.0,120000,5000,3200,192000000.0,25"
+            "2024-07-04,2024-07-04,FO,NSE,IDO,2,,NIFTY,,2024-07-11,2024-07-11,24000,CE,NIFTYCE,"
+            "220.0,255.0,210.0,240.0,240.0,230.0,24000.0,242.0,120000,5000,"
+            "3200,192000000.0,200,F1,25,,,,,"
         ),
         (
-            "2024-07-04,NIFTY,IDO,2024-07-11,24000,PE,150.0,165.0,130.0,"
-            "140.0,140.0,155.0,24000.0,142.0,110000,-3000,2800,98000000.0,25"
+            "2024-07-04,2024-07-04,FO,NSE,IDO,3,,NIFTY,,2024-07-11,2024-07-11,24000,PE,NIFTYPE,"
+            "150.0,165.0,130.0,140.0,140.0,155.0,24000.0,142.0,110000,-3000,"
+            "2800,98000000.0,180,F1,25,,,,,"
         ),
         (
-            "2024-07-04,NIFTY,IDO,2024-07-25,24000,CE,410.0,440.0,400.0,"
-            "425.0,425.0,405.0,24000.0,426.0,95000,2500,2100,223125000.0,25"
+            "2024-07-04,2024-07-04,FO,NSE,IDO,4,,NIFTY,,2024-07-25,2024-07-25,24000,CE,NIFTYCE,"
+            "410.0,440.0,400.0,425.0,425.0,405.0,24000.0,426.0,95000,2500,"
+            "2100,223125000.0,150,F1,25,,,,,"
         ),
         (
-            "2024-07-04,NIFTY,IDO,2024-07-25,24000,PE,335.0,350.0,315.0,"
-            "325.0,325.0,340.0,24000.0,327.0,90000,1800,1900,154375000.0,25"
+            "2024-07-04,2024-07-04,FO,NSE,IDO,5,,NIFTY,,2024-07-25,2024-07-25,24000,PE,NIFTYPE,"
+            "335.0,350.0,315.0,325.0,325.0,340.0,24000.0,327.0,90000,1800,"
+            "1900,154375000.0,140,F1,25,,,,,"
         ),
         (
-            "2024-07-04,NIFTY,IDO,2024-07-25,24500,CE,190.0,215.0,185.0,"
-            "200.0,200.0,195.0,24000.0,201.0,65000,400,1400,70000000.0,25"
+            "2024-07-04,2024-07-04,FO,NSE,IDO,6,,NIFTY,,2024-07-25,2024-07-25,24500,CE,NIFTYCE,"
+            "190.0,215.0,185.0,200.0,200.0,195.0,24000.0,201.0,65000,400,"
+            "1400,70000000.0,90,F1,25,,,,,"
         ),
         (
-            "2024-07-04,NIFTY,IDO,2024-07-25,23500,PE,195.0,210.0,175.0,"
-            "180.0,180.0,190.0,24000.0,182.0,62000,-900,1300,58500000.0,25"
+            "2024-07-04,2024-07-04,FO,NSE,IDO,7,,NIFTY,,2024-07-25,2024-07-25,23500,PE,NIFTYPE,"
+            "195.0,210.0,175.0,180.0,180.0,190.0,24000.0,182.0,62000,-900,"
+            "1300,58500000.0,80,F1,25,,,,,"
         ),
         (
-            "2024-07-04,NIFTY,IDO,2024-07-25,25000,CE,70.0,85.0,65.0,"
-            "75.0,75.0,72.0,24000.0,76.0,45000,300,900,16875000.0,25"
+            "2024-07-04,2024-07-04,FO,NSE,IDO,8,,NIFTY,,2024-07-25,2024-07-25,25000,CE,NIFTYCE,"
+            "70.0,85.0,65.0,75.0,75.0,72.0,24000.0,76.0,45000,300,"
+            "900,16875000.0,50,F1,25,,,,,"
         ),
         (
-            "2024-07-04,BANKNIFTY,IDO,2024-07-25,52000,CE,500.0,550.0,480.0,"
-            "520.0,520.0,490.0,52000.0,520.0,40000,100,1000,52000000.0,15"
+            "2024-07-04,2024-07-04,FO,NSE,IDO,9,,BANKNIFTY,,2024-07-25,2024-07-25,52000,CE,BNK,"
+            "500.0,550.0,480.0,520.0,520.0,490.0,52000.0,520.0,40000,100,"
+            "1000,52000000.0,60,F1,15,,,,,"
         ),
         "",
     ]

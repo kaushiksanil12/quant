@@ -14,9 +14,8 @@ from enum import StrEnum
 import numpy as np
 import numpy.typing as npt
 
-from configs.schemas import CapitalMarginConfig
-from execution_interface.ports import check_margin_pure
-from execution_interface.schemas import MarginEvaluationResult
+from contracts.execution import MarginEvaluationResult, check_margin_pure
+from contracts.models import CapitalMarginConfig
 
 
 class MarginShortfallRule(StrEnum):

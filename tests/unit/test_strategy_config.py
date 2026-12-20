@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from configs import ConfigLoadError, StrategyConfig, load_strategy_config
+from contracts.config_base import ConfigLoadError
+from contracts.models import StrategyConfig
+from models.config import load_model_config, load_strategy_config
 
 
 def test_load_default_strategy_config() -> None:
@@ -22,6 +24,11 @@ def test_load_default_strategy_config() -> None:
     assert cfg.exit_rules.stop_loss_credit_multiple == 2.0
     assert cfg.walk_forward.embargo_days == cfg.walk_forward.label_horizon_days
     assert cfg.walk_forward.purge_days >= cfg.walk_forward.label_horizon_days
+
+    mcfg = load_model_config()
+    assert mcfg.primary_model == "har_rv"
+    assert mcfg.horizon_days == 21
+    assert mcfg.walk_forward.embargo_days == mcfg.walk_forward.label_horizon_days
 
 
 def test_reject_entry_dte_not_greater_than_exit_dte(

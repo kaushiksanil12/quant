@@ -1,8 +1,6 @@
-"""Backtest engine package: costs, positions, hedging, expiry, margin, metrics, and runner."""
+"""Backtest execution microservice: simulator, portfolio, hedging, risk, costs, analytics."""
 
 from __future__ import annotations
-
-from typing import TYPE_CHECKING, Any
 
 from backtest.analytics.attribution import (
     DailyPnlAttribution,
@@ -45,6 +43,7 @@ from backtest.analytics.stress import (
     run_cost_sensitivity_sweep,
     scale_cost_config,
 )
+from backtest.config import DEFAULT_COSTS_CONFIG_PATH, load_cost_config, resolve_cost_schedule
 from backtest.engine import (
     BacktestResult,
     BacktestRunConfig,
@@ -109,33 +108,17 @@ from backtest.risk_costs.margin import (
     compute_position_margin_pure,
     evaluate_position_margin_pure,
 )
-
-if TYPE_CHECKING:
-    from backtest.runner import (
-        BacktestPipelineOutput,
-        format_backtest_summary_report,
-        run_backtest_pipeline,
-    )
-
-
-def __getattr__(name: str) -> Any:
-    """Lazy-load ``backtest.runner`` symbols to avoid ``python -m backtest.runner`` warnings."""
-    if name in {
-        "BacktestPipelineOutput",
-        "format_backtest_summary_report",
-        "run_backtest_pipeline",
-    }:
-        from backtest import runner
-
-        return getattr(runner, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+from backtest.rust_bridge import BacktestBackend, resolve_backtest_backend
+from backtest.service import BacktestService
 
 __all__ = [
+    "DEFAULT_COSTS_CONFIG_PATH",
     "DEFAULT_STRADDLE_STRESS_SCENARIOS",
+    "BacktestBackend",
     "BacktestMetricsSummary",
-    "BacktestPipelineOutput",
     "BacktestResult",
     "BacktestRunConfig",
+    "BacktestService",
     "BlockBootstrapResult",
     "ClosedTradeSummary",
     "DailyPnlAttribution",
@@ -202,17 +185,18 @@ __all__ = [
     "evaluate_open_straddle_stress_scenarios",
     "evaluate_parameter_stability_pure",
     "evaluate_position_margin_pure",
-    "format_backtest_summary_report",
     "format_sensitivity_heatmap_markdown",
+    "load_cost_config",
     "mark_option_legs_with_market_data",
     "metrics_summary_to_polars",
     "monte_carlo_trade_reshuffle_pure",
     "plan_futures_expiry_action",
+    "resolve_backtest_backend",
+    "resolve_cost_schedule",
     "resolve_forward_for_expiry_day",
     "resolve_futures_final_settlement_price",
     "resolve_option_final_settlement_price",
     "resolve_point_in_time_lot_size",
-    "run_backtest_pipeline",
     "run_cost_sensitivity_sweep",
     "run_eod_backtest",
     "run_parameter_sensitivity_grid",

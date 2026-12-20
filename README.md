@@ -1,8 +1,8 @@
 # NSE Equity Derivatives Quant Research & Backtesting System (Stage 1)
 
-Modular quantitative research, volatility forecasting, and event-driven end-of-day (EOD) backtesting framework for NIFTY 50 index options and futures, written in **Python 3.12** with stateless, pure-function hot paths designed for incremental migration to **Rust (PyO3)** or **C++20**.
+Microservice-modular quantitative research, volatility forecasting, and event-driven end-of-day (EOD) backtesting framework for NIFTY 50 index options and futures, written in **Python 3.12** with isolated domain services communicating solely through shared **Arrow/Pydantic `contracts/`** and stateless `rust_bridge.py` ports for one-service-at-a-time **Rust (PyO3)** replacement.
 
-> **SYNTHETIC DATA NOTICE:** Unless backed by verified historical NSE data, all synthetic data outputs (`SyntheticDataLoader`) demonstrate pipeline mechanics only and are **not evidence of trading edge**. In addition, all transaction cost and slippage rates in [`configs/costs.yaml`](configs/costs.yaml) carry `is_placeholder: true` and must be verified against official circulars before trusting net PnL figures.
+> **SYNTHETIC DATA NOTICE:** Unless backed by verified historical NSE data, all synthetic data outputs (`SyntheticDataLoader`) demonstrate pipeline mechanics only and are **not evidence of trading edge**. In addition, all transaction cost and slippage rates in [`backtest/configs/costs.yaml`](backtest/configs/costs.yaml) carry `is_placeholder: true` and must be verified against official circulars before trusting net PnL figures.
 
 ---
 
@@ -14,7 +14,7 @@ uv python install 3.12
 uv sync
 ```
 
-Verify the full codebase quality gate (lint, strict typecheck, and complete test suite including property-based and statistical/stress tests):
+Verify the full codebase quality gate (lint, strict typecheck, and complete test suite including AST service-isolation tests, Rust backend parity checks, Hypothesis property suites, and statistical/stress tests):
 
 ```powershell
 # Single-command check (cross-platform)
@@ -34,22 +34,60 @@ uv run --no-sync pytest -v
 
 ---
 
-## Running a Backtest & Volatility Pipeline
+## Microservice Architecture & Swapping Services to Native Rust
 
-### End-to-End EOD Strategy Backtest
+Every functional domain lives in its own loosely coupled folder owning both its implementation and local `configs/`, importing **only** `contracts/` and itself (enforced by [`tests/unit/test_service_boundaries.py`](tests/unit/test_service_boundaries.py)):
 
-```powershell
-# Synthetic baseline run
-uv run --no-sync python scripts/run_backtest.py --data-source synthetic --output-dir artifacts/backtest --fill-price-mode SETTLE
-
-# Real NSE F&O bhavcopy run (after populating raw CSV/ZIP files, spot CSV, configs/bhavcopy.yaml & data/reference/)
-uv run --no-sync python scripts/run_backtest.py --data-source bhavcopy --bhavcopy-dir data/raw/fo --spot-csv data/raw/nifty_spot.csv --output-dir artifacts/bhavcopy_bt
-
-# Real-data validation (ATM IV vs India VIX, stress coverage, & forward_source mix)
-uv run --no-sync python scripts/validate_real_data.py --bhavcopy-dir data/raw/fo --spot-csv data/raw/nifty_spot.csv --vix-csv data/raw/india_vix.csv
+```text
+quat/
+├── contracts/                  # Shared wire schemas (Pydantic v2 / PyArrow / Polars), Protocol ports & rust_abi.py
+├── data_loading/               # Service 1: Archive downloading, OLD/UDiFF bhavcopy, spot/VIX, reference tables, Parquet cache
+│   ├── bhavcopy/               # formats.py, loader.py (DuckDB 'bhavcopy_eod'), spot.py
+│   ├── configs/bhavcopy.yaml   # Format headers, cutover date, unit rules, proxy spreads & quality thresholds
+│   ├── reference/              # Point-in-time CSV tables (2015+, marked PLACEHOLDER / TODO)
+│   ├── downloader.py           # Public nsearchives.nseindia.com downloader
+│   ├── service.py & rust_bridge.py
+├── data_processing/            # Service 2: Black-76 pricing, IV solver, Greeks, chain features & 7-gate QA audit
+│   ├── configs/processing.yaml # Pricing, IV solver tolerances, liquidity filters, CM-30D config
+│   ├── pricing.py, chain_features.py, quality.py
+│   ├── service.py & rust_bridge.py
+├── models/                     # Service 3: Realized vol estimators, HAR-RV, baselines, purged walk-forward & ALL model/strategy configs
+│   ├── configs/                # strategy.yaml & model.yaml stored directly alongside models
+│   ├── realized_vol.py, har_rv.py, baselines.py, walk_forward.py, evaluate.py
+│   ├── service.py & rust_bridge.py
+├── backtest/                   # Service 4: Event-driven t+1 simulator, portfolio, hedging, expiry, margin, costs & analytics
+│   ├── configs/costs.yaml      # Versioned effective-date cost & slippage rates (2015+)
+│   ├── portfolio/, risk_costs/, analytics/, engine.py
+│   ├── service.py & rust_bridge.py
+├── pipelines/                  # Composition root wiring services via contracts/ ports (backtest_runner, real_data_validation, synthetic_rv_pipeline)
+├── scripts/                    # Thin CLI wrappers: check.py, download_nse_data.py, validate_real_data.py, run_backtest.py, run_synthetic_rv.py
+├── data/raw/                   # Gitignored raw NSE downloads & _parquet_cache (non-package data directory)
+├── tests/                      # unit/, integration/, properties/, stress/
+└── docs/                       # data_sources.md & rust_cpp_port.md
 ```
 
-When `--oos-forecasts` is omitted, `backtest.runner` computes purged walk-forward HAR-RV out-of-sample forecasts first, runs the EOD event loop (signals generated at close of day `t`, filled at day `t+1` settlement or OHLC reference price adjusted for spread/size slippage), and writes Parquet + Markdown artifacts into `artifacts/backtest/`:
+Each service reads `backend_mode: "python" | "rust" | "auto"` (or env overrides `NSE_RUST_BACKEND` / `NSE_RUST_DATA_PROCESSING` / `NSE_RUST_MODELS` / `NSE_RUST_BACKTEST` / `NSE_RUST_DATA_LOADING`) through [`contracts/rust_abi.py`](contracts/rust_abi.py). Once Python modeling is tested, a single compiled `nse_rust_<service>` PyO3 module swaps cleanly behind the same contract and passes [`verify_array_kernel_parity`](contracts/rust_abi.py).
+
+---
+
+## Running Downloads, Validation & Backtests
+
+```powershell
+# 1) Fetch public NSE F&O bhavcopies, NIFTY 50 spot closes, & India VIX (e.g., 2015 to latest)
+uv run --no-sync python scripts/download_nse_data.py --start-date 2015-01-01 --end-date 2026-12-18
+
+# 2) Validate real NSE dataset (ATM IV vs India VIX, stress windows, & forward_source mix)
+uv run --no-sync python scripts/validate_real_data.py --bhavcopy-dir data/raw/fo --spot-csv data/raw/nifty_spot.csv --vix-csv data/raw/india_vix.csv
+
+# 3) Run end-to-end EOD strategy backtest (real bhavcopy or synthetic)
+uv run --no-sync python scripts/run_backtest.py --data-source bhavcopy --bhavcopy-dir data/raw/fo --spot-csv data/raw/nifty_spot.csv --output-dir artifacts/bhavcopy_bt
+uv run --no-sync python scripts/run_backtest.py --data-source synthetic --output-dir artifacts/backtest
+
+# 4) Standalone HAR-RV purged walk-forward synthetic run
+uv run --no-sync python scripts/run_synthetic_rv.py
+```
+
+When `--oos-forecasts` is omitted, [`pipelines/backtest_runner.py`](pipelines/backtest_runner.py) computes purged walk-forward HAR-RV out-of-sample forecasts first, runs the EOD event loop (signals generated at close of day `t`, filled at day `t+1` settlement or OHLC reference price adjusted for spread/size slippage), and writes Parquet + Markdown artifacts into `artifacts/backtest/`:
 
 - `oos_rv_forecasts.parquet`: Purged OOS HAR-RV forecasts (`date`, `rv_forecast`, `fold_id`).
 - `equity_curve.parquet`: Daily equity, Greek & hedge attribution, margin utilization, signal/skip/exit reasons.
@@ -59,125 +97,18 @@ When `--oos-forecasts` is omitted, `backtest.runner` computes purged walk-forwar
 - `rejected_orders.parquet`: Pre-trade risk/margin rejections with utilization ratios and reasons.
 - `summary_report.md`: Human-readable Gross vs Net performance and Greek attribution summary.
 
-### Standalone HAR-RV Purged Walk-Forward Run
-
-```powershell
-uv run --no-sync python scripts/run_synthetic_rv.py
-```
-
-Targeted test layers:
-
-```powershell
-uv run --no-sync pytest tests/unit -v
-uv run --no-sync pytest tests/integration -v
-uv run --no-sync pytest tests/properties -v
-uv run --no-sync pytest tests/stress -v
-```
-
 ---
 
-## Project Structure
+## Known Limitations & Pre-Live Checklist
 
-```text
-quat/
-├── configs/                  # Config schemas, YAML loader, strategy.yaml, costs.yaml & bhavcopy.yaml
-├── data/
-│   ├── bhavcopy/             # OLD & UDiFF parsers, BhavcopyLoader, IndexSpotLoader & IndiaVixLoader
-│   ├── reference/            # Point-in-time CSV tables (lot sizes, expiry rules, holidays, RF rates)
-│   ├── quality.py            # Per-load bhavcopy quality gate & Parquet anomaly reports
-│   └── ...                   # MarketDataLoader interface, schemas, synthetic & Parquet loaders
-├── features/                 # Vectorized Black-76 pricing, Greeks, IV solver & chain features
-├── models/                   # Daily OHLC RV, purged walk-forward HAR-RV, baselines & evaluation
-├── execution_interface/      # Stateless TradingSignal / OrderIntent / Risk & Router ports
-├── backtest/
-│   ├── engine.py             # Daily event-driven EOD loop
-│   ├── runner.py             # End-to-end backtest orchestrator
-│   ├── portfolio/            # positions.py, hedging.py, expiry.py
-│   ├── risk_costs/           # margin.py, costs.py
-│   └── analytics/            # metrics.py, attribution.py, statistics.py, stress.py
-├── scripts/                  # CLI entrypoints: check.py, run_backtest.py, run_synthetic_rv.py, validate_real_data.py
-├── tests/
-│   ├── unit/                 # Schemas, configs, pricing extremes, synthetic generator
-│   ├── integration/          # Feature causality, walk-forward, end-to-end backtester
-│   ├── properties/           # Hypothesis invariant suites
-│   └── stress/               # DSR, bootstrap, MC, parameter sensitivity, stress & edge cases
-└── docs/                     # data_sources.md & rust_cpp_port.md
-```
-
----
-
-## Configuration Overview
-
-1. **Strategy, Pricing, Risk & Walk-Forward ([`configs/strategy.yaml`](configs/strategy.yaml), schemas in [`configs/schemas.py`](configs/schemas.py))**
-   - **Universe & Contract Spec**: Symbol `NIFTY`, NSE weekly/monthly expiries, tick size, and default lot size (overridable point-in-time via `LotSizeEffectiveRule` in [`backtest/engine.py`](backtest/engine.py)).
-   - **Capital & Margin**: Starting capital `INR 25,00,000` (configurable), SPAN + exposure approximation parameters, short-straddle risk offset, utilization cap, and margin buffer.
-   - **Pricing**: Black-76 on index futures/forward price `F` (`features/pricing.py`), configurable risk-free rate and dividend yield, spot-BS divergence diagnostics, vectorized Newton-Raphson + bisection IV solver.
-   - **Baseline Strategy & Exits**: Short ATM straddle entered when `IV Rank > 70` and `(ATM IV - forecast RV) > threshold` inside the entry DTE window; exits at `50%` of max profit, `21` DTE exit trigger, or `2x` credit stop-loss; daily EOD futures delta-hedge when `|net_delta_lots|` breaches the configured band.
-   - **Walk-Forward Validation**: Train window, test window, step size, and purge/embargo horizon `h` matching the option holding horizon.
-
-2. **Versioned Transaction Costs & Slippage ([`configs/costs.yaml`](configs/costs.yaml), resolver in [`configs/loader.py`](configs/loader.py))**
-   - Effective-dated cost regimes (`v1-placeholder-regime-a` through `2024-09-30`, `v2-placeholder-regime-b` from `2024-10-01`) covering GST (`gst_rate` over enumerated fee components), options & futures STT, exercise STT (`stt_exercise_intrinsic_rate`), exchange transaction charges, SEBI turnover fee, buyer-side stamp duty, brokerage schedule, and spread + square-root size-impact slippage.
-   - **All rates currently carry explicit `PLACEHOLDER` / `TODO` markers.** Zero rates are hard-coded inside Python source files.
-
----
-
-## Architecture & Data Flow
-
-```text
-  MarketDataLoader (data/loaders.py)
-     ├─ SyntheticDataLoader (data/synthetic.py)  [Stage 1 default + runtime warning]
-     ├─ ParquetDataLoader                        [Historical normalized Parquet]
-     └─ BhavcopyLoader (data/bhavcopy/)          [Dual OLD + UDiFF CSV/ZIP + IndexSpotLoader + quality.py]
-            │
-            ▼  DERIVATIVE_TICK_POLARS_SCHEMA / ARROW_SCHEMA (data/schemas.py)
-  Pricing & Chain Features (features/pricing.py, features/chain_features.py)
-     ├─ Vectorized Black-76 price, Greeks (dF), Newton+bisection IV solver
-     ├─ Liquidity/staleness filter, 30D constant-maturity IV & 25d skew
-     ├─ Causal point-in-time rolling IV Rank / IV Percentile / realized vol / basis / PCR
-     └─ Data-quality report + year-partitioned Parquet (DuckDB queryable)
-            │
-            ▼
-  Volatility Forecasting (models/)
-     ├─ Daily OHLC estimators: Close-to-Close, Parkinson, Garman-Klass (realized_vol.py)
-     ├─ Purged Walk-Forward splitter with embargo = horizon h (walk_forward.py)
-     └─ Fold-local OLS HAR-RV vs Naive/EWMA baselines -> OOS Parquet (har_rv.py, evaluate.py)
-            │
-            ▼
-  Event-Driven EOD Backtest & Analytics (backtest/ & execution_interface/)
-     ├─ Close(t): mark-to-market -> exit checks -> delta hedge band -> new entry signal
-     ├─ Stateless interfaces: TradingSignal -> OrderIntent -> check_margin_pure -> RoutingDecision
-     ├─ Execution(t+1): FillProvider (no same-day/future lookahead) + expiry cash settlement
-     ├─ Versioned Cost Engine (`risk_costs/`) + Attribution & Metrics (`analytics/`)
-     └─ Statistical & Stress Suite (`analytics/statistics.py`, `analytics/stress.py`):
-           Deflated Sharpe, Block Bootstrap CIs, Monte Carlo trade reshuffle,
-           Parameter grid fragility detector, Gap/Vol/Liquidity stress & 1x-2x cost sweep
-```
-
----
-
-## Known Limitations
-
-1. **EOD Frequency Only**: Bars capture end-of-day OHLC and settlement prices. Intraday gamma spikes, intraday stop-loss breaches, auction prints, and limit-order queue priority are not modeled.
-2. **Approximate SPAN + Exposure Margin**: [`backtest/risk_costs/margin.py`](backtest/risk_costs/margin.py) approximates exchange SPAN + exposure with percentage scans, OTM credit reduction, straddle offset, and wing capping — it does not replay NSE PRISMA/SPAN risk arrays or extreme short-option stress add-ons.
-3. **Synthetic Data Caveat**: [`data/synthetic.py`](data/synthetic.py) simulates Black-76 chains with a stylized stochastic vol regime. Backtest Sharpe ratios, win rates, or drawdowns produced on synthetic data validate code causality and accounting conservation only and **cannot be interpreted as live market profitability**.
-4. **Placeholder Fee Schedules**: All statutory taxes, NSE exchange fees, SEBI turnover fees, stamp duties, brokerage caps, and slippage coefficients in [`configs/costs.yaml`](configs/costs.yaml) are unverified placeholders.
-5. **Placeholder Reference & Unverified Archive Headers**: Point-in-time CSV tables in [`data/reference/`](data/reference/) and raw format rules in [`configs/bhavcopy.yaml`](configs/bhavcopy.yaml) carry explicit `PLACEHOLDER` / `TODO` markers and must be verified against official NSE/RBI circulars and sample CSVs before running production research.
-
----
-
-## Verification Checklist Before Trusting Backtest Results
-
-- [ ] **Statutory & Broker Cost Audit**: Replace every `PLACEHOLDER` rate in [`configs/costs.yaml`](configs/costs.yaml) against current Union Budget / Finance Act circulars (STT on option sell & expiry exercise), NSE F&O fee circulars (transaction charges & clearing fees), SEBI turnover circulars, Indian Stamp Act rules, GST rules, and your executing broker's tariff schedule.
-- [ ] **Slippage Calibration**: Calibrate `spread_fraction`, `size_impact_coeff`, `reference_liquidity_contracts`, and `min_slippage_ticks` using live or L1 tick depth snapshots for NIFTY weekly/monthly ATM options and near futures.
-- [ ] **Point-in-Time Lot Size Schedule**: Populate `BacktestRunConfig.lot_size_schedule` with exact historical NSE NIFTY lot-size effective dates (`LotSizeEffectiveRule`) so multi-year backtests use true historical contract multipliers on each trade date.
-- [ ] **NSE Trading Holidays & Expiry Calendar**: Supply the full historical and forward NSE clearing holiday set in `BacktestRunConfig.holidays` and verify weekday shifts for NIFTY weekly vs monthly expiries (see [`docs/data_sources.md`](docs/data_sources.md)).
-- [ ] **Real Bhavcopy Ingestion & Corporate Actions**: Implement [`NSEBhavcopyLoader`](data/loaders.py) for `legacy` and `udiff` formats against verified raw headers, run strict unit parity checks, and re-run [`tests/integration/test_backtest.py`](tests/integration/test_backtest.py) causality truncation checks on real data.
-- [ ] **Stress & Statistical Fragility Review**: Inspect parameter grid fragility (`depends_on_narrow_cell`), Deflated Sharpe Ratio adjusted for total trials evaluated, and `TAIL_CRASH_-10PCT_VOL+15_ILLIQUID` margin/drawdown impact under realistic leverage limits before moving to paper trading.
-
----
+1. **EOD Frequency Only**: Intraday gamma spikes, auction prints, and limit-order queue priority are not modeled.
+2. **Approximate SPAN + Exposure Margin**: [`backtest/risk_costs/margin.py`](backtest/risk_costs/margin.py) approximates NSE SPAN + exposure rather than replaying full PRISMA risk arrays.
+3. **Synthetic Data Caveat**: [`data_loading/synthetic.py`](data_loading/synthetic.py) validates pipeline causality/accounting only and is **not evidence of live market edge**.
+4. **Placeholder Cost & Reference Tables**: Rates in [`backtest/configs/costs.yaml`](backtest/configs/costs.yaml), rules in [`data_loading/configs/bhavcopy.yaml`](data_loading/configs/bhavcopy.yaml), and CSV schedules in [`data_loading/reference/`](data_loading/reference/) carry explicit `PLACEHOLDER` / `TODO` markers and must be verified against official NSE/SEBI/RBI circulars before live sizing.
 
 ## Documentation Index
 
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Complete system architecture diagram, microservice dependency rules, end-to-end dataflow, event-loop workflow diagrams, math specs, and Rust swap lifecycle.
 - [`docs/rust_cpp_port.md`](docs/rust_cpp_port.md) — Hot-path Python signatures, Arrow/array memory layouts, proposed Rust (PyO3) & C++20 signatures, and numerical parity test plan.
 - [`docs/data_sources.md`](docs/data_sources.md) — Legacy vs UDiFF NSE F&O Bhavcopy schema guide and point-in-time rules for lot sizes, expiry dates, and corporate actions.
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — Automated CI workflow running `ruff`, `mypy`, and `pytest` on every push and pull request.

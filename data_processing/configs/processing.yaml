@@ -1,0 +1,29 @@
+# ==============================================================================
+# DATA PROCESSING MICROSERVICE CONFIGURATION (BLACK-76, IV SOLVER, FEATURES)
+# ==============================================================================
+
+schema_version: "1.0.0"
+
+constant_maturity_days: 30.0
+min_iv_rank_history_days: 20
+max_calendar_gap_days: 5
+
+liquidity_filter:
+  min_dte: 1
+  min_price_inr: 0.50
+  min_volume_contracts: 1
+  min_open_interest_contracts: 1
+  max_relative_spread: 0.35
+  require_valid_quote: true
+
+pricing:
+  model: "black76"
+  risk_free_rate: 0.065
+  dividend_yield: 0.012
+  trading_days_per_year: 252
+  calendar_days_per_year: 365
+  iv_solver_initial_guess: 0.18
+  iv_solver_tol: 1.0e-7
+  iv_solver_max_newton_iter: 25
+  iv_solver_min_vol: 1.0e-4
+  iv_solver_max_vol: 5.0

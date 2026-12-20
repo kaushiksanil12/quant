@@ -1,0 +1,5 @@
+# PLACEHOLDER NIFTY F&O EXPIRY WEEKDAY & HOLIDAY SHIFT RULES (2015+)
+# TODO: Verify weekly/monthly expiry weekdays, weekly options launch date, and effective transition dates against official NSE circulars before production backtesting.
+symbol,effective_from,effective_to,weekly_expiry_weekday,monthly_expiry_weekday,holiday_shift_rule,is_placeholder,source_note
+NIFTY,2015-01-01,2025-08-31,THURSDAY,THURSDAY,PREVIOUS_TRADING_DAY,true,PLACEHOLDER - TODO: Verify Thursday weekly/monthly NIFTY expiry epoch against NSE circular
+NIFTY,2025-09-01,,TUESDAY,TUESDAY,PREVIOUS_TRADING_DAY,true,PLACEHOLDER - TODO: Verify NSE expiry weekday shift date and active weekday against NSE circular

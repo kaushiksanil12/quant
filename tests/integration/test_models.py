@@ -13,8 +13,9 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from configs import StrategyConfig
-from data import SyntheticDataWarning, SyntheticNiftyGenerator
+from contracts.market_data import SyntheticDataWarning
+from contracts.models import StrategyConfig
+from data_loading.synthetic import SyntheticNiftyGenerator
 from models import (
     OOS_FORECAST_POLARS_SCHEMA,
     DataLeakageError,
@@ -42,7 +43,7 @@ from models import (
     run_purged_walk_forward_rv,
     verify_fold_no_leakage,
 )
-from models.run_synthetic_rv import run_synthetic_rv_pipeline
+from pipelines.synthetic_rv_pipeline import run_synthetic_rv_pipeline
 
 
 def test_ohlc_rv_estimators_analytical_and_rollover_safe() -> None:
@@ -305,7 +306,7 @@ def test_run_synthetic_rv_pipeline_emits_warning_logs_folds_and_writes_parquet(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     out_pq = tmp_path / "oos_forecasts.parquet"
-    with caplog.at_level(logging.INFO, logger="models"), pytest.warns(
+    with caplog.at_level(logging.INFO), pytest.warns(
         SyntheticDataWarning, match="NOT evidence of edge"
     ):
         res = run_synthetic_rv_pipeline(

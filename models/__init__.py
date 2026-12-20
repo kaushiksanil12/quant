@@ -1,11 +1,27 @@
-"""Forecasting models, realized volatility estimators, walk-forward validation, and schemas."""
+"""Volatility modeling microservice: RV estimators, HAR-RV, baselines, walk-forward, & configs."""
 
+from contracts.models import (
+    TRADING_SIGNAL_ARROW_SCHEMA,
+    TRADING_SIGNAL_POLARS_SCHEMA,
+    ModelConfigBundle,
+    SignalAction,
+    StrategyConfig,
+    TradingSignal,
+    VolatilityForecast,
+    signals_to_arrow_table,
+)
 from models.baselines import (
     FittedEwmaModel,
     NaiveLastRvModel,
     compute_causal_ewma_vol_series,
     fit_ewma_rv_fold,
     predict_ewma_rv_fold,
+)
+from models.config import (
+    DEFAULT_MODEL_CONFIG_PATH,
+    DEFAULT_STRATEGY_CONFIG_PATH,
+    load_model_config,
+    load_strategy_config,
 )
 from models.evaluate import (
     OOS_FORECAST_ARROW_SCHEMA,
@@ -41,14 +57,8 @@ from models.realized_vol import (
     rolling_rv_from_daily,
     select_daily_rv_estimator,
 )
-from models.schemas import (
-    TRADING_SIGNAL_ARROW_SCHEMA,
-    TRADING_SIGNAL_POLARS_SCHEMA,
-    SignalAction,
-    TradingSignal,
-    VolatilityForecast,
-    signals_to_arrow_table,
-)
+from models.rust_bridge import ModelsBackend, resolve_models_backend
+from models.service import ForecastModelService
 from models.walk_forward import (
     DEFAULT_HOLDING_HORIZON_DAYS,
     DataLeakageError,
@@ -62,6 +72,8 @@ from models.walk_forward import (
 
 __all__ = [
     "DEFAULT_HOLDING_HORIZON_DAYS",
+    "DEFAULT_MODEL_CONFIG_PATH",
+    "DEFAULT_STRATEGY_CONFIG_PATH",
     "HAR_FEATURE_NAMES",
     "OOS_FORECAST_ARROW_SCHEMA",
     "OOS_FORECAST_POLARS_SCHEMA",
@@ -70,13 +82,17 @@ __all__ = [
     "DataLeakageError",
     "FittedEwmaModel",
     "FittedHarRvModel",
+    "ForecastModelService",
     "HarRvConfig",
     "MincerZarnowitzResult",
+    "ModelConfigBundle",
+    "ModelsBackend",
     "NaiveLastRvModel",
     "OhlcRvSeries",
     "PurgedWalkForwardConfig",
     "RvEstimatorKind",
     "SignalAction",
+    "StrategyConfig",
     "TradingSignal",
     "VolatilityForecast",
     "WalkForwardEvaluationOutput",
@@ -98,10 +114,13 @@ __all__ = [
     "fit_ewma_rv_fold",
     "fit_har_rv_fold",
     "generate_purged_walk_forward_folds",
+    "load_model_config",
+    "load_strategy_config",
     "mincer_zarnowitz_regression",
     "predict_ewma_rv_fold",
     "predict_har_rv_fold",
     "read_oos_forecasts_parquet",
+    "resolve_models_backend",
     "rolling_rv_from_daily",
     "run_purged_walk_forward_rv",
     "select_daily_rv_estimator",

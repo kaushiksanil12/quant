@@ -8,14 +8,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from configs import (
-    ConfigLoadError,
-    CostConfig,
-    GstComponent,
-    PlaceholderCostWarning,
-    load_cost_config,
-    resolve_cost_schedule,
-)
+from backtest.config import DEFAULT_COSTS_CONFIG_PATH, load_cost_config, resolve_cost_schedule
+from contracts.config_base import ConfigLoadError, PlaceholderCostWarning
+from contracts.execution import CostConfig, GstComponent
 
 
 def test_load_default_cost_config_emits_placeholder_warning() -> None:
@@ -33,10 +28,12 @@ def test_load_default_cost_config_emits_placeholder_warning() -> None:
 def test_effective_date_resolution_across_versions() -> None:
     cfg = load_cost_config(warn_on_placeholder=False)
 
+    v0 = resolve_cost_schedule(cfg, date(2015, 1, 1))
     v1 = resolve_cost_schedule(cfg, date(2024, 9, 30))
     v2_boundary = resolve_cost_schedule(cfg, date(2024, 10, 1))
     v2_later = resolve_cost_schedule(cfg, date(2026, 12, 19))
 
+    assert v0.version == "v0-placeholder-pre-2020"
     assert v1.version == "v1-placeholder-regime-a"
     assert v2_boundary.version == "v2-placeholder-regime-b"
     assert v2_later.version == "v2-placeholder-regime-b"
@@ -46,12 +43,12 @@ def test_effective_date_resolution_across_versions() -> None:
 def test_resolve_date_before_earliest_schedule_raises() -> None:
     cfg = load_cost_config(warn_on_placeholder=False)
     with pytest.raises(ConfigLoadError, match="No cost schedule version covers"):
-        resolve_cost_schedule(cfg, date(2019, 12, 31))
+        resolve_cost_schedule(cfg, date(2014, 12, 31))
 
 
 def test_reject_overlapping_effective_dates(tmp_path: Path) -> None:
-    raw = yaml.safe_load(Path("configs/costs.yaml").read_text(encoding="utf-8"))
-    raw["versions"][1]["effective_from"] = "2024-09-15"  # Overlaps v1 ending 2024-09-30
+    raw = yaml.safe_load(DEFAULT_COSTS_CONFIG_PATH.read_text(encoding="utf-8"))
+    raw["versions"][2]["effective_from"] = "2024-09-15"  # Overlaps v1 ending 2024-09-30
     bad_path = tmp_path / "overlap_costs.yaml"
     bad_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
 
@@ -60,7 +57,7 @@ def test_reject_overlapping_effective_dates(tmp_path: Path) -> None:
 
 
 def test_reject_negative_fee_rates() -> None:
-    raw = yaml.safe_load(Path("configs/costs.yaml").read_text(encoding="utf-8"))
+    raw = yaml.safe_load(DEFAULT_COSTS_CONFIG_PATH.read_text(encoding="utf-8"))
     raw["versions"][0]["options"]["stt_sell_premium_rate"] = -0.001
     with pytest.raises(ValueError):
         CostConfig.model_validate(raw)

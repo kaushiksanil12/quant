@@ -11,15 +11,15 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from configs import StrategyConfig, load_strategy_config
-from data import (
+from contracts.market_data import (
     DERIVATIVE_TICK_POLARS_SCHEMA,
     ExpiryType,
     InstrumentType,
     OptionType,
-    SyntheticNiftyGenerator,
 )
-from features import (
+from contracts.models import StrategyConfig
+from data_loading.synthetic import SyntheticNiftyGenerator
+from data_processing import (
     LiquidityFilterConfig,
     black76_price,
     build_daily_features_with_report,
@@ -33,6 +33,7 @@ from features import (
     query_daily_features_duckdb,
     write_daily_features_parquet,
 )
+from models.config import load_strategy_config
 
 
 def test_rolling_features_use_no_future_data(default_strategy_config: StrategyConfig) -> None:
@@ -483,7 +484,7 @@ def test_liquidity_filter_logging_gap_check_and_partitioned_duckdb(
         pl.max_horizontal("ask", "close").alias("ask"),
     )
 
-    with caplog.at_level(logging.INFO, logger="features.chain_features"):
+    with caplog.at_level(logging.INFO, logger="data_processing.chain_features"):
         daily, report = build_daily_features_with_report(
             modified_chain,
             cfg,

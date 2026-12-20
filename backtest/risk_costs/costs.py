@@ -20,17 +20,17 @@ from enum import StrEnum
 import numpy as np
 import numpy.typing as npt
 
-from configs.loader import resolve_cost_schedule
-from configs.schemas import (
+from backtest.config import resolve_cost_schedule
+from contracts.execution import (
     BrokerageMode,
     BrokerageSchedule,
     CostConfig,
     CostScheduleVersion,
     GstComponent,
+    OrderSide,
     SlippageSchedule,
 )
-from data.schemas import InstrumentType
-from execution_interface.schemas import OrderSide
+from contracts.market_data import InstrumentType
 
 
 class ExecutionChannel(StrEnum):

@@ -1,0 +1,10 @@
+# PLACEHOLDER NIFTY F&O CONTRACT LOT SIZE HISTORY (2015+)
+# Aligned empirically with near-month FUTIDX VAL_INLAKH & UDiFF NewBrdLotQty across downloaded archives.
+# TODO: Verify EVERY effective_from date, effective_to date, and contract-roll rule against official NSE F&O circulars before production backtesting.
+symbol,effective_from,effective_to,lot_size,is_placeholder,source_note
+NIFTY,2015-01-01,2015-10-29,25,true,PLACEHOLDER - Empirical near-month FUTIDX multiplier=25; TODO: verify Oct 2015 NSE circular
+NIFTY,2015-10-30,2021-06-24,75,true,PLACEHOLDER - Empirical near-month FUTIDX multiplier=75; TODO: verify NSE circulars 2015-2021
+NIFTY,2021-06-25,2024-04-25,50,true,PLACEHOLDER - Empirical near-month FUTIDX multiplier=50; TODO: verify 2021/2024 NSE circulars
+NIFTY,2024-04-26,2024-11-21,25,true,PLACEHOLDER - Empirical near-month FUTIDX / UDiFF NewBrdLotQty=25; TODO: verify Apr 2024 circular
+NIFTY,2024-11-22,2025-12-30,75,true,PLACEHOLDER - Empirical UDiFF transition (mixed 25/75 until Jan 2025, then 75, then mixed 65/75 Nov-Dec 2025); TODO: verify circulars
+NIFTY,2025-12-31,,65,true,PLACEHOLDER - Empirical UDiFF NewBrdLotQty=65 across active expiries; TODO: verify latest NSE circular

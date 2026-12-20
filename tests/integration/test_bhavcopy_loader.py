@@ -11,30 +11,32 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from backtest.runner import main as runner_main
-from configs.loader import load_bhavcopy_config, load_strategy_config
-from data.bhavcopy.loader import BhavcopyLoader
-from data.quality import DataQualityGateError
-from data.reference_tables import (
+from contracts.market_data import ExpiryType, InstrumentType
+from data_loading.bhavcopy import BhavcopyLoader
+from data_loading.config import load_bhavcopy_config
+from data_loading.reference_tables import (
     classify_contract_expiry_type_pit,
     expected_trading_days,
     load_reference_tables,
 )
-from data.schemas import ExpiryType, InstrumentType
-from features.pricing import black76_price
+from data_processing import DataQualityGateError, black76_price
+from data_processing.service import DataProcessingService
+from models.config import load_strategy_config
 from models.evaluate import write_oos_forecasts_parquet
-from scripts.validate_real_data import (
+from pipelines.backtest_runner import main as runner_main
+from pipelines.real_data_validation import (
     main as validate_real_main,
 )
-from scripts.validate_real_data import (
+from pipelines.real_data_validation import (
     validate_real_data_frame,
 )
 
 _UDIFF_HDR = (
-    "TradDt,TckrSymb,FinInstrmTp,XpryDt,StrkPric,OptnTp,"
-    "OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,"
-    "UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,"
-    "TtlTradgVol,TtlTrfVal,NewBrdLotQty"
+    "TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,"
+    "XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,"
+    "ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,"
+    "ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,"
+    "Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4"
 )
 _OLD_HDR = (
     "INSTRUMENT,SYMBOL,EXPIRY_DT,STRIKE_PR,OPTION_TYP,"
@@ -143,7 +145,7 @@ def _build_valid_option_chain_rows(
 
 def _write_day_udiff(path: Path, t_date: date, rows: list[dict[str, object]]) -> None:
     lines = [_UDIFF_HDR]
-    for r in rows:
+    for idx, r in enumerate(rows):
         exp_val = r["exp"]
         assert isinstance(exp_val, date)
         fin = "IDF" if r["inst"] == "FUTIDX" else "IDO"
@@ -151,9 +153,11 @@ def _write_day_udiff(path: Path, t_date: date, rows: list[dict[str, object]]) ->
         px = float(str(r["px"]))
         turn = px * float(str(r["vol_c"])) * float(str(r["lot"]))
         lines.append(
-            f"{t_date.isoformat()},NIFTY,{fin},{exp_val.isoformat()},{k_str},{r['opt']},"
+            f"{t_date.isoformat()},{t_date.isoformat()},FO,NSE,{fin},{1000 + idx},,NIFTY,,"
+            f"{exp_val.isoformat()},{exp_val.isoformat()},{k_str},{r['opt']},NIFTYSYM,"
             f"{px},{px + 5.0},{max(0.05, px - 5.0)},{px},{px},{px},"
-            f"{r['spot']},{px},{r['oi']},{r['oi_chg']},{r['vol_c']},{turn:.2f},{r['lot']}"
+            f"{r['spot']},{px},{r['oi']},{r['oi_chg']},{r['vol_c']},{turn:.2f},100,F1,"
+            f"{r['lot']},,,,,"
         )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -199,6 +203,7 @@ def test_lot_size_and_expiry_day_change_strictly_at_effective_date(tmp_path: Pat
     loader = BhavcopyLoader(
         bhavcopy_dir=bhav_dir,
         reference_dir=ref_dir,
+        quality_checker=DataProcessingService(),
         warn_on_placeholder_reference=False,
     )
     df = loader.load_eod_chain(date(2024, 7, 4), date(2024, 7, 5))
@@ -330,8 +335,8 @@ def test_missing_day_quality_gate_anomalies_and_iv_stop(
                     "opt": "PE",
                     "px": 100.0,  # Deep below intrinsic ~1900 -> parity violation & IV fail
                     "vol_c": 200,
-                    "oi": 500000,
-                    "oi_chg": 495000,
+                    "oi": 7500000,
+                    "oi_chg": 7350000,
                     "lot": 75,
                     "spot": 24000.0,
                 }
@@ -356,6 +361,7 @@ def test_missing_day_quality_gate_anomalies_and_iv_stop(
     loader = BhavcopyLoader(
         bhavcopy_dir=bhav_dir,
         reference_dir=ref_dir,
+        quality_checker=DataProcessingService(),
         warn_on_placeholder_reference=False,
     )
     with caplog.at_level(logging.INFO):
@@ -402,6 +408,7 @@ def test_missing_day_quality_gate_anomalies_and_iv_stop(
     bad_loader = BhavcopyLoader(
         bhavcopy_dir=bad_dir,
         reference_dir=ref_dir,
+        quality_checker=DataProcessingService(),
         warn_on_placeholder_reference=False,
     )
     with pytest.raises(DataQualityGateError, match="IV solver failure rate exceeded"):

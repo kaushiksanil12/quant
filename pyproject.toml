@@ -29,12 +29,12 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = [
-    "configs",
-    "data",
-    "features",
+    "contracts",
+    "data_loading",
+    "data_processing",
     "models",
     "backtest",
-    "execution_interface",
+    "pipelines",
 ]
 
 [tool.pytest.ini_options]

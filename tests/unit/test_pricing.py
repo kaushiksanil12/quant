@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from configs import StrategyConfig
-from features import (
+from contracts.models import StrategyConfig
+from data_processing import (
     black76_greeks,
     black76_price,
     compare_black76_vs_spot_bs,

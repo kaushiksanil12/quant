@@ -9,14 +9,14 @@ from datetime import date
 import numpy as np
 import polars as pl
 
+from backtest.config import resolve_cost_schedule
 from backtest.engine import BacktestRunConfig, run_eod_backtest
 from backtest.risk_costs.costs import ExecutionChannel, compute_fill_cost_pure
 from backtest.risk_costs.margin import evaluate_position_margin_pure
-from configs.loader import resolve_cost_schedule
-from configs.schemas import CostConfig, CostScheduleVersion, StrategyConfig
-from data.schemas import InstrumentType
-from execution_interface.schemas import OrderSide
-from features.pricing import black76_price
+from contracts.execution import CostConfig, CostScheduleVersion, OrderSide
+from contracts.market_data import InstrumentType
+from contracts.models import StrategyConfig
+from contracts.processing import PricingKernelPort
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +137,7 @@ def evaluate_open_straddle_stress_scenarios(
     strategy_config: StrategyConfig,
     cost_config: CostConfig,
     as_of_date: date,
+    pricing_kernel: PricingKernelPort,
     spot_price: float = 24000.0,
     strike_price: float = 24000.0,
     remaining_dte: int = 25,
@@ -169,8 +170,8 @@ def evaluate_open_straddle_stress_scenarios(
     carry = float(np.exp((r - q) * t_years))
 
     base_fwd = spot_price * carry
-    base_ce = float(black76_price(base_fwd, strike_price, t_years, r, base_iv, True).item())
-    base_pe = float(black76_price(base_fwd, strike_price, t_years, r, base_iv, False).item())
+    base_ce = float(pricing_kernel.price(base_fwd, strike_price, t_years, r, base_iv, True).item())
+    base_pe = float(pricing_kernel.price(base_fwd, strike_price, t_years, r, base_iv, False).item())
     pre_liability = float(units_opt * (base_ce + base_pe))
 
     base_sched = resolve_cost_schedule(cost_config, as_of_date)
@@ -184,8 +185,12 @@ def evaluate_open_straddle_stress_scenarios(
         iv_after = max(strategy_config.pricing.iv_solver_min_vol, base_iv + spec.iv_shock_abs)
         fwd_after = spot_after * carry
 
-        ce_after = float(black76_price(fwd_after, strike_price, t_years, r, iv_after, True).item())
-        pe_after = float(black76_price(fwd_after, strike_price, t_years, r, iv_after, False).item())
+        ce_after = float(
+            pricing_kernel.price(fwd_after, strike_price, t_years, r, iv_after, True).item()
+        )
+        pe_after = float(
+            pricing_kernel.price(fwd_after, strike_price, t_years, r, iv_after, False).item()
+        )
         post_liability = float(units_opt * (ce_after + pe_after))
 
         hedge_mtm_pnl = float(units_fut * (fwd_after - base_fwd))
@@ -327,6 +332,7 @@ def run_cost_sensitivity_sweep(
     oos_forecasts_df: pl.DataFrame,
     strategy_config: StrategyConfig,
     base_cost_config: CostConfig,
+    pricing_kernel: PricingKernelPort,
     multipliers: Sequence[float] = (1.0, 1.5, 2.0),
     run_config: BacktestRunConfig | None = None,
     quality_report_df: pl.DataFrame | None = None,
@@ -346,6 +352,7 @@ def run_cost_sensitivity_sweep(
             oos_forecasts_df=oos_forecasts_df,
             strategy_config=strategy_config,
             cost_config=scaled_cost,
+            pricing_kernel=pricing_kernel,
             run_config=run_config,
             quality_report_df=quality_report_df,
             is_synthetic_data=is_synthetic_data,

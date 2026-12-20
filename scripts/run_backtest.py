@@ -1,4 +1,4 @@
-"""CLI entrypoint for executing the end-to-end NIFTY EOD backtest pipeline."""
+"""CLI entrypoint forwarding to ``pipelines.backtest_runner``."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from backtest.runner import main  # noqa: E402
+from pipelines.backtest_runner import main  # noqa: E402
 
 if __name__ == "__main__":
     raise SystemExit(main())

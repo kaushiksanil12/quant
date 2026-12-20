@@ -23,16 +23,18 @@ from backtest import (
     run_eod_backtest,
     run_parameter_sensitivity_grid,
 )
-from configs.loader import load_cost_config, load_strategy_config
-from data.loaders import SyntheticDataLoader
-from data.schemas import ExpiryType, InstrumentType, OptionType
-from features.chain_features import (
+from backtest.config import load_cost_config
+from contracts.market_data import ExpiryType, InstrumentType, OptionType
+from data_loading.synthetic import SyntheticDataLoader
+from data_processing import (
     LiquidityFilterConfig,
+    black76_price,
     build_daily_features_with_report,
     enrich_chain_with_black76,
     filter_liquid_options,
 )
-from features.pricing import black76_price
+from data_processing.service import DataProcessingService
+from models.config import load_strategy_config
 from models.evaluate import run_purged_walk_forward_rv
 from models.realized_vol import (
     RvEstimatorKind,
@@ -40,6 +42,8 @@ from models.realized_vol import (
     select_daily_rv_estimator,
 )
 from models.walk_forward import PurgedWalkForwardConfig
+
+_PRICING = DataProcessingService()
 
 
 def test_deflated_sharpe_ratio_penalizes_trials_and_skewness() -> None:
@@ -185,6 +189,7 @@ def test_parameter_stability_flags_narrow_isolated_cell_and_runs_synthetic_grid(
         oos_forecasts_df=fcst,
         base_strategy_config=strat_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         iv_rank_thresholds=(50.0, 70.0),
         iv_rv_thresholds=(-0.02, 0.01),
         stop_loss_multiples=(1.5, 2.0),
@@ -203,6 +208,7 @@ def test_stress_scenarios_gaps_vol_spike_liquidity_dryup_and_cost_sweep() -> Non
     results, stress_df = evaluate_open_straddle_stress_scenarios(
         strategy_config=strat_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         as_of_date=date(2024, 11, 15),
         spot_price=24000.0,
         strike_price=24000.0,
@@ -236,6 +242,7 @@ def test_stress_scenarios_gaps_vol_spike_liquidity_dryup_and_cost_sweep() -> Non
     base_liq = evaluate_open_straddle_stress_scenarios(
         strategy_config=strat_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         as_of_date=date(2024, 11, 15),
         lots=4,
         scenarios=(StressScenarioSpec(scenario_name="BASE", spread_multiplier=1.0),),
@@ -290,6 +297,7 @@ def test_stress_scenarios_gaps_vol_spike_liquidity_dryup_and_cost_sweep() -> Non
         oos_forecasts_df=fcst,
         strategy_config=relaxed_cfg,
         base_cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         multipliers=(1.0, 1.5, 2.0),
         quality_report_df=qual,
         is_synthetic_data=True,
@@ -419,6 +427,7 @@ def test_data_quality_edge_cases_and_mid_sample_lot_size_and_holiday_expiry(
             oos_forecasts_df=fcst,
             strategy_config=permissive_cfg,
             cost_config=cost_cfg,
+            pricing_kernel=_PRICING,
             run_config=BacktestRunConfig(
                 require_ok_quality_status=True,
                 override_seed=42,
@@ -476,6 +485,7 @@ def test_data_quality_edge_cases_and_mid_sample_lot_size_and_holiday_expiry(
         oos_forecasts_df=clean_fcst,
         strategy_config=permissive_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         run_config=BacktestRunConfig(
             lot_size_schedule=clean_lot_schedule,
             override_seed=42,
@@ -622,6 +632,7 @@ def test_data_quality_edge_cases_and_mid_sample_lot_size_and_holiday_expiry(
         oos_forecasts_df=pl.DataFrame(fcst_rows),
         strategy_config=hol_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         run_config=BacktestRunConfig(
             holidays=frozenset({date(2024, 11, 28)}),
             require_ok_quality_status=False,

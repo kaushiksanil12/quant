@@ -1,7 +1,0 @@
-# PLACEHOLDER NIFTY F&O CONTRACT LOT SIZE HISTORY
-# TODO: Verify EVERY effective_from date, effective_to date, and lot_size against official NSE F&O circulars before production backtesting.
-symbol,effective_from,effective_to,lot_size,is_placeholder,source_note
-NIFTY,2018-01-01,2021-04-29,75,true,PLACEHOLDER - TODO: Verify historical pre-2021 lot size effective dates against NSE circular
-NIFTY,2021-04-30,2024-04-25,50,true,PLACEHOLDER - TODO: Verify lot size revision dates (2021..2024) against NSE circular
-NIFTY,2024-04-26,2024-11-19,25,true,PLACEHOLDER - TODO: Verify 2024 revision dates against NSE circular
-NIFTY,2024-11-20,,75,true,PLACEHOLDER - TODO: Verify current active NIFTY lot size circular

@@ -17,9 +17,9 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from configs.schemas import StrategyConfig
-from data.schemas import ExpiryType, OptionType
-from features.pricing import black76_greeks, black76_price, implied_volatility_from_config
+from contracts.market_data import ExpiryType, OptionType
+from contracts.models import StrategyConfig
+from contracts.processing import PricingKernelPort
 
 
 class PositionStructureType(StrEnum):
@@ -456,6 +456,7 @@ def mark_option_legs_with_market_data(
     *,
     day_chain: pl.DataFrame,
     config: StrategyConfig,
+    pricing_kernel: PricingKernelPort,
     mtm_price_field: str = "settle_price",
 ) -> tuple[OptionLegPosition, ...]:
     """Update marks, implied vols, and Black-76 Greeks for open option legs on a trading day.
@@ -502,7 +503,7 @@ def mark_option_legs_with_market_data(
                 if leg.last_implied_vol > 0.0
                 else config.pricing.iv_solver_initial_guess
             )
-            theo_arr = black76_price(
+            theo_arr = pricing_kernel.price(
                 forward=np.array([fwd_val], dtype=np.float64),
                 strike=np.array([leg.strike_price], dtype=np.float64),
                 time_to_expiry_years=np.array([t_years], dtype=np.float64),
@@ -541,7 +542,7 @@ def mark_option_legs_with_market_data(
                         iv_resolved = cand_iv
 
             if iv_resolved is None:
-                iv_arr = implied_volatility_from_config(
+                iv_arr = pricing_kernel.implied_volatility_from_config(
                     market_price=np.array([mark_px], dtype=np.float64),
                     forward=np.array([fwd_val], dtype=np.float64),
                     strike=np.array([leg.strike_price], dtype=np.float64),
@@ -557,7 +558,7 @@ def mark_option_legs_with_market_data(
                 else:
                     iv_resolved = config.pricing.iv_solver_initial_guess
 
-        greeks = black76_greeks(
+        greeks = pricing_kernel.greeks(
             forward=np.array([fwd_val], dtype=np.float64),
             strike=np.array([leg.strike_price], dtype=np.float64),
             time_to_expiry_years=np.array([t_years], dtype=np.float64),

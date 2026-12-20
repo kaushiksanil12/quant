@@ -1,15 +1,15 @@
 # NSE Data Sources & Point-in-Time Ingestion Rules
 
-Stage 1 uses an abstract [`MarketDataLoader`](../data/loaders.py) interface so research, pricing, walk-forward forecasting, and backtesting code remain decoupled from raw vendor file formats.
+Stage 1 uses an abstract [`MarketDataLoader`](../contracts/market_data.py) interface so research, pricing, walk-forward forecasting, and backtesting code remain decoupled from raw vendor file formats.
 
-- Implemented in Stage 1: [`SyntheticDataLoader`](../data/loaders.py) (pipeline mechanics only), [`ParquetDataLoader`](../data/loaders.py) (reads normalized [`DERIVATIVE_TICK_POLARS_SCHEMA`](../data/schemas.py) Parquet stores), and [`BhavcopyLoader`](../data/bhavcopy/loader.py) (dual-format `OLD` + `UDiFF` NSE F&O CSV/ZIP ingestion with [`IndexSpotLoader`](../data/bhavcopy/spot.py), point-in-time [`data/reference/`](../data/reference/), [`data/quality.py`](../data/quality.py) audit gate, and year-partitioned DuckDB-queryable Parquet cache).
-- Legacy interface stub [`NSEBhavcopyLoader`](../data/loaders.py) remains in place for backward-compatible interface references.
+- Implemented in Stage 1: [`SyntheticDataLoader`](../data_loading/synthetic.py) (pipeline mechanics only), [`ParquetDataLoader`](../data_loading/parquet_store.py) (reads normalized [`DERIVATIVE_TICK_POLARS_SCHEMA`](../contracts/market_data.py) Parquet stores), and [`BhavcopyLoader`](../data_loading/bhavcopy/loader.py) (dual-format `OLD` + `UDiFF` NSE F&O CSV/ZIP ingestion with [`IndexSpotLoader`](../data_loading/bhavcopy/spot.py), point-in-time [`data_loading/reference/`](../data_loading/reference/), [`data_processing/quality.py`](../data_processing/quality.py) audit gate, and year-partitioned DuckDB-queryable Parquet cache).
+- Legacy interface stub [`NSEBhavcopyLoader`](../data_loading/parquet_store.py) remains in place for backward-compatible interface references.
 
 ---
 
 ## 1. NSE F&O Bhavcopy Format Differences (`legacy` vs `udiff`)
 
-SEBI mandated migration across Indian exchanges from legacy F&O bhavcopy files (`foDDMMMYYYYbhav.csv`) to the **UDiFF (Unified Distilled File Formats)** schema (`BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv`). Cutover date, exact column headers, unit flags (`volume_in_units`, `oi_in_units`), and reference price mode (`SETTLE` vs `CLOSE`) are configured in [`configs/bhavcopy.yaml`](../configs/bhavcopy.yaml) and enforced strictly by [`detect_bhavcopy_format`](../data/bhavcopy/formats.py):
+SEBI mandated migration across Indian exchanges from legacy F&O bhavcopy files (`foDDMMMYYYYbhav.csv`) to the **UDiFF (Unified Distilled File Formats)** schema (`BhavCopy_NSE_FO_0_0_0_YYYYMMDD_F_0000.csv`). Cutover date, exact column headers, unit flags (`volume_in_units`, `oi_in_units`), and reference price mode (`SETTLE` vs `CLOSE`) are configured in [`data_loading/configs/bhavcopy.yaml`](../data_loading/configs/bhavcopy.yaml) and enforced strictly by [`detect_bhavcopy_format`](../data_loading/bhavcopy/formats.py):
 
 | Normalized Column (`DERIVATIVE_TICK_POLARS_SCHEMA`) | Legacy F&O Bhavcopy (`legacy`) | Harmonized UDiFF Bhavcopy (`udiff`) | Mapping & Unit Notes |
 |---|---|---|---|
@@ -20,7 +20,7 @@ SEBI mandated migration across Indian exchanges from legacy F&O bhavcopy files (
 | `expiry_type` | Derived | Derived | Classify via [`classify_expiry_type`](../backtest/portfolio/expiry.py): `MONTHLY` if contract is the final expiry in its calendar month, else `WEEKLY`. |
 | `strike_price` | `STRIKE_PR` (`0` for futures) | `StrkPric` (null/0 for futures) | Store `None` (`null`) for `FUTIDX` rows, strictly `> 0.0` for `OPTIDX` rows (`DerivativeTick` constraint). |
 | `option_type` | `OPTION_TYP` (`CE`, `PE`, `XX`) | `OptnTp` (`CE`, `PE`, empty) | Store `None` (`null`) when `XX` or empty on `FUTIDX`. |
-| `open`, `high`, `low`, `close` | `OPEN`, `HIGH`, `LOW`, `CLOSE` | `OpnPric`, `HghPric`, `LwPric`, `ClsPric` | Enforce `low <= min(open, close)` and `high >= max(open, close)` in [`validate_tick_batch_arrays`](../data/schemas.py); log/sanitize stale illiquid OHLC discrepancies explicitly if found in raw exchange data. |
+| `open`, `high`, `low`, `close` | `OPEN`, `HIGH`, `LOW`, `CLOSE` | `OpnPric`, `HghPric`, `LwPric`, `ClsPric` | Enforce `low <= min(open, close)` and `high >= max(open, close)` in [`validate_tick_batch_arrays`](../contracts/market_data.py); log/sanitize stale illiquid OHLC discrepancies explicitly if found in raw exchange data. |
 | `settle_price` | `SETTLE_PR` | `SttlmPric` | Fallback check needed on UDiFF if `ClsPric` vs `SttlmPric` differs on zero-volume strikes. |
 | `bid`, `ask` | *Not present in EOD bhavcopy* | *Not present in EOD bhavcopy* | Bhavcopy files do **not** include EOD closing bid/ask quotes! Synthetic or proxy spread rules must be configured explicitly (and validated before trusting slippage). |
 | `volume_contracts` | `CONTRACTS` (contracts/lots) | `TtlTradgVol` | **CRITICAL CHECK**: Legacy `CONTRACTS` counts lots, whereas UDiFF `TtlTradgVol` must be checked per archive release (units vs lots) so dividing/multiplying by `lot_size` never double-counts volume! |
@@ -35,7 +35,7 @@ SEBI mandated migration across Indian exchanges from legacy F&O bhavcopy files (
 
 ### 2.1 NIFTY Contract Lot Sizes
 
-Point-in-time contract multipliers are configured in [`data/reference/nifty_lot_sizes.csv`](../data/reference/nifty_lot_sizes.csv) (currently pre-populated with explicit `PLACEHOLDER` / `TODO` rows) and resolved per `(trade_date, symbol)` via [`resolve_lot_size_on_date`](../data/reference_tables.py).
+Point-in-time contract multipliers are configured in [`data_loading/reference/nifty_lot_sizes.csv`](../data_loading/reference/nifty_lot_sizes.csv) (currently pre-populated with explicit `PLACEHOLDER` / `TODO` rows) and resolved per `(trade_date, symbol)` via [`resolve_lot_size_on_date`](../data_loading/reference_tables.py).
 
 1. **Never forward-fill today's lot size into historical trades.** Doing so distorts contract turnover, flat per-order brokerage impact, SPAN margin utilization, and discrete whole-lot delta-hedge rounding.
 2. **Use `LotSizeEffectiveRule` ([`backtest/portfolio/positions.py`](../backtest/portfolio/positions.py))**:

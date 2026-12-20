@@ -23,7 +23,7 @@ from backtest.portfolio.positions import (
     MultiLegPosition,
     OptionLegPosition,
 )
-from data.schemas import ExpiryType, OptionType
+from contracts.market_data import ExpiryType, OptionType
 
 logger = logging.getLogger(__name__)
 

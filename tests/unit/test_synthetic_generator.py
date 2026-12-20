@@ -9,8 +9,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from configs import StrategyConfig
-from data import (
+from contracts.models import StrategyConfig
+from data_loading import (
     DERIVATIVE_TICK_POLARS_SCHEMA,
     NSEBhavcopyLoader,
     ParquetDataLoader,

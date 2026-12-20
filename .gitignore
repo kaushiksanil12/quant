@@ -17,6 +17,7 @@ build/
 *.duckdb
 *.duckdb.wal
 artifacts/
+data/raw/
 data_cache/
 logs/
 

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from configs import StrategyConfig, load_strategy_config
+from contracts.models import StrategyConfig
+from models.config import load_strategy_config
 
 
 @pytest.fixture(scope="session")

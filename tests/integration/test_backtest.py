@@ -33,22 +33,32 @@ from backtest import (
     compute_sortino_ratio_pure,
     compute_trade_metrics_pure,
     plan_futures_expiry_action,
-    run_backtest_pipeline,
     run_eod_backtest,
     validate_fill_causality_pure,
 )
+from backtest.config import load_cost_config, resolve_cost_schedule
 from backtest.portfolio.positions import (
     FuturesHedgeLegPosition,
     MultiLegPosition,
     PositionStructureType,
 )
-from configs.loader import load_cost_config, load_strategy_config, resolve_cost_schedule
-from configs.schemas import CostConfig, StrategyConfig
-from data.loaders import SyntheticDataLoader, validate_eod_chain_frame
-from data.schemas import DERIVATIVE_TICK_POLARS_SCHEMA, ExpiryType, InstrumentType, OptionType
-from data.synthetic import SyntheticDataWarning
-from execution_interface.schemas import OrderLegIntent, OrderSide
-from features.chain_features import build_daily_features_with_report, enrich_chain_with_black76
+from contracts.execution import CostConfig, OrderLegIntent, OrderSide
+from contracts.market_data import (
+    DERIVATIVE_TICK_POLARS_SCHEMA,
+    ExpiryType,
+    InstrumentType,
+    OptionType,
+    SyntheticDataWarning,
+    validate_eod_chain_frame,
+)
+from contracts.models import StrategyConfig
+from data_loading.synthetic import SyntheticDataLoader
+from data_processing.chain_features import (
+    build_daily_features_with_report,
+    enrich_chain_with_black76,
+)
+from data_processing.service import DataProcessingService
+from models.config import load_strategy_config
 from models.evaluate import run_purged_walk_forward_rv
 from models.realized_vol import (
     RvEstimatorKind,
@@ -56,6 +66,9 @@ from models.realized_vol import (
     select_daily_rv_estimator,
 )
 from models.walk_forward import PurgedWalkForwardConfig
+from pipelines.backtest_runner import run_backtest_pipeline
+
+_PRICING = DataProcessingService()
 
 
 def _make_option_and_futures_day_rows(
@@ -349,6 +362,7 @@ def test_zero_costs_and_zero_slippage_net_equals_gross() -> None:
         oos_forecasts_df=fcsts,
         strategy_config=strat_cfg,
         cost_config=zero_cost_cfg,
+        pricing_kernel=_PRICING,
         quality_report_df=qual,
         run_config=BacktestRunConfig(apply_costs=True, apply_slippage=True),
     )
@@ -439,6 +453,7 @@ def test_hand_computed_single_trade_with_hedge_expiry_and_itemized_costs() -> No
         oos_forecasts_df=fcsts,
         strategy_config=strat_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         quality_report_df=qual,
     )
 
@@ -558,6 +573,7 @@ def test_cash_and_pnl_conservation_across_multi_trade_run() -> None:
             oos_forecasts_df=wf_out.oos_forecast_table,
             strategy_config=strat_cfg,
             cost_config=cost_cfg,
+            pricing_kernel=_PRICING,
             quality_report_df=quality_df,
             is_synthetic_data=True,
         )
@@ -567,6 +583,7 @@ def test_cash_and_pnl_conservation_across_multi_trade_run() -> None:
         oos_forecasts_df=wf_out.oos_forecast_table,
         strategy_config=strat_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         quality_report_df=quality_df,
         is_synthetic_data=False,
     )
@@ -687,6 +704,7 @@ def test_no_signal_run_gives_flat_equity_curve(caplog: pytest.LogCaptureFixture)
             oos_forecasts_df=fcsts,
             strategy_config=strat_cfg,
             cost_config=cost_cfg,
+            pricing_kernel=_PRICING,
             quality_report_df=qual,
         )
 
@@ -778,6 +796,7 @@ def test_fills_never_use_same_day_or_future_data() -> None:
         oos_forecasts_df=fcsts,
         strategy_config=strat_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         quality_report_df=qual,
     )
     assert all(
@@ -823,6 +842,7 @@ def test_fills_never_use_same_day_or_future_data() -> None:
             oos_forecasts_df=fcsts,
             strategy_config=strat_cfg,
             cost_config=cost_cfg,
+            pricing_kernel=_PRICING,
             quality_report_df=qual,
             fill_provider=_FutureDateProvider(),
         )
@@ -865,6 +885,7 @@ def test_fills_never_use_same_day_or_future_data() -> None:
             oos_forecasts_df=fcsts,
             strategy_config=strat_cfg,
             cost_config=cost_cfg,
+            pricing_kernel=_PRICING,
             quality_report_df=qual,
             fill_provider=_FuturePriceSpoofProvider(),
         )
@@ -953,6 +974,7 @@ def test_margin_breach_entry_rejected_and_shortfall_force_closed(
             oos_forecasts_df=fcsts,
             strategy_config=oversized_cfg,
             cost_config=cost_cfg,
+            pricing_kernel=_PRICING,
             quality_report_df=qual,
         )
     assert res_rej.rejected_orders.height > 0
@@ -976,6 +998,7 @@ def test_margin_breach_entry_rejected_and_shortfall_force_closed(
         oos_forecasts_df=fcsts,
         strategy_config=tight_cap_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         quality_report_df=qual,
         run_config=BacktestRunConfig(margin_shortfall_rule=MarginShortfallRule.FORCE_CLOSE_ALL),
     )
@@ -1118,6 +1141,7 @@ def test_truncation_invariance_and_runner_parquet_outputs(tmp_path: Path) -> Non
         oos_forecasts_df=fcst_full,
         strategy_config=strat_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         quality_report_df=qual_full,
     )
 
@@ -1150,6 +1174,7 @@ def test_truncation_invariance_and_runner_parquet_outputs(tmp_path: Path) -> Non
         oos_forecasts_df=fcst_trunc,
         strategy_config=strat_cfg,
         cost_config=cost_cfg,
+        pricing_kernel=_PRICING,
         quality_report_df=qual_trunc,
     )
 
@@ -1201,7 +1226,7 @@ def test_cost_engine_hand_calculated_across_versions_and_exercise_stt() -> None:
     sched_v1 = resolve_cost_schedule(cost_cfg, v1_date)
     sched_v2 = resolve_cost_schedule(cost_cfg, v2_date)
 
-    # Hand calculations for both placeholder effective-date regimes from configs/costs.yaml
+    # Hand calculations for both placeholder effective-date regimes from backtest/configs/costs.yaml
     regimes = [
         (v1_date, sched_v1, "v1-placeholder-regime-a", 0.000500, 0.000350, 0.000125, 0.000020),
         (v2_date, sched_v2, "v2-placeholder-regime-b", 0.001000, 0.000400, 0.000200, 0.000025),
