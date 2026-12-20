@@ -116,6 +116,10 @@ class BacktestRunConfig:
     allow_unquoted_exit_model_fallback: bool = True
     lot_size_schedule: tuple[LotSizeEffectiveRule, ...] = ()
     holidays: frozenset[date] = frozenset()
+    enable_vol_scaled_margin: bool = False
+    margin_vol_reference: float = 0.15
+    margin_vol_max_multiplier: float = 4.0
+    margin_vol_by_date: dict[date, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +151,43 @@ class FillProvider(Protocol):
         ...
 
 
+def _resolve_expiry_day_option_intrinsic(
+    row: dict[str, Any],
+) -> tuple[float, bool] | None:
+    """Recover true option intrinsic when NSE dte==0 SETTLE_PR stores 0 or underlying spot."""
+    if str(row.get("instrument_type", "")).upper() != "OPTIDX":
+        return None
+    if int(row.get("dte", 1)) != 0:
+        return None
+    spot = float(row.get("underlying_spot", 0.0))
+    strike = float(row.get("strike_price", 0.0))
+    opt_tp = str(row.get("option_type", "")).upper()
+    if spot <= 0.0 or strike <= 0.0 or opt_tp not in ("CE", "PE"):
+        return None
+
+    raw_settle = float(row["settle_price"])
+    spot_tol = max(1.0, 0.002 * spot)
+    if raw_settle > 0.0 and abs(raw_settle - spot) > spot_tol:
+        return None
+
+    final_spot = (
+        raw_settle
+        if (raw_settle > 0.0 and abs(raw_settle - spot) <= spot_tol)
+        else spot
+    )
+    intrinsic = (
+        max(0.0, final_spot - strike)
+        if opt_tp == "CE"
+        else max(0.0, strike - final_spot)
+    )
+    bid = float(row["bid"])
+    ask = float(row["ask"])
+    proxy_was_spot_based = (
+        ask >= bid > 0.0 and abs(0.5 * (bid + ask) - final_spot) <= spot_tol
+    )
+    return float(intrinsic), bool(proxy_was_spot_based)
+
+
 def resolve_bar_reference_price(
     row: dict[str, Any],
     *,
@@ -158,17 +199,36 @@ def resolve_bar_reference_price(
     ask = float(row["ask"])
     spread = max(0.0, ask - bid)
 
+    expiry_fix = _resolve_expiry_day_option_intrinsic(row)
+    if expiry_fix is not None:
+        intrinsic_px, proxy_spot_corrupt = expiry_fix
+        spread_too_wide = fill_price_mode == FillPriceMode.SETTLE and spread > max(
+            1.0, intrinsic_px * 0.05
+        )
+        if proxy_spot_corrupt or spread_too_wide:
+            spread = min(spread, max(0.05, intrinsic_px * 0.0015)) if intrinsic_px > 0.0 else 0.0
+        eff_bid = max(0.0, intrinsic_px - 0.5 * spread)
+        eff_ask = eff_bid + spread
+    else:
+        eff_bid = bid
+        eff_ask = ask
+
     if fill_price_mode == FillPriceMode.SETTLE:
-        ref = float(row["settle_price"])
+        ref = expiry_fix[0] if expiry_fix is not None else float(row["settle_price"])
     elif fill_price_mode == FillPriceMode.CLOSE:
         ref = float(row["close"])
     elif fill_price_mode == FillPriceMode.MID:
-        ref = 0.5 * (bid + ask) if bid > 0.0 and ask >= bid else float(row["close"])
+        if expiry_fix is not None and expiry_fix[1]:
+            ref = expiry_fix[0]
+        elif eff_bid > 0.0 and eff_ask >= eff_bid:
+            ref = 0.5 * (eff_bid + eff_ask)
+        else:
+            ref = float(row["close"])
     else:
         if side == OrderSide.BUY:
-            ref = ask if ask > 0.0 else float(row["close"])
+            ref = eff_ask if (expiry_fix is not None or eff_ask > 0.0) else float(row["close"])
         else:
-            ref = bid if bid > 0.0 else float(row["close"])
+            ref = eff_bid if (expiry_fix is not None or eff_bid > 0.0) else float(row["close"])
     return float(ref), float(spread)
 
 
@@ -374,6 +434,40 @@ def _find_contract_row(day_chain: pl.DataFrame, contract_symbol: str) -> dict[st
     if rows.height == 0:
         return None
     return rows.row(0, named=True)
+
+
+def _effective_margin_strategy_config(
+    base_cfg: StrategyConfig,
+    eff_cfg: BacktestRunConfig,
+    trade_date: date,
+    feat_row: dict[str, Any] | None,
+) -> StrategyConfig:
+    """Scale SPAN & minimum short-option margin percentages by realized/VIX vol when enabled."""
+    if not eff_cfg.enable_vol_scaled_margin:
+        return base_cfg
+    ref_vol = max(float(eff_cfg.margin_vol_reference), 1e-4)
+    day_vol = ref_vol
+    if eff_cfg.margin_vol_by_date is not None and trade_date in eff_cfg.margin_vol_by_date:
+        cand = float(eff_cfg.margin_vol_by_date[trade_date])
+        if np.isfinite(cand) and cand > 0.0:
+            day_vol = cand
+    elif feat_row is not None:
+        raw_iv = feat_row.get(eff_cfg.iv_feature_column)
+        if raw_iv is not None and np.isfinite(float(raw_iv)) and float(raw_iv) > 0.0:
+            day_vol = float(raw_iv)
+    mult = float(np.clip(day_vol / ref_vol, 1.0, max(1.0, eff_cfg.margin_vol_max_multiplier)))
+    if abs(mult - 1.0) <= 1e-9:
+        return base_cfg
+    cm = base_cfg.capital_margin
+    scaled_cm = cm.model_copy(
+        update={
+            "span_margin_pct": min(0.95, cm.span_margin_pct * mult),
+            "option_short_minimum_margin_pct": min(
+                0.95, cm.option_short_minimum_margin_pct * mult
+            ),
+        }
+    )
+    return base_cfg.model_copy(update={"capital_margin": scaled_cm})
 
 
 def _compute_margin_for_hypothetical_legs(
@@ -1036,6 +1130,12 @@ def run_eod_backtest(
         day_exit_reason = ""
         pending_exit_queued_today = False
         closed_by_exit_or_expiry_today = False
+        day_margin_cfg = _effective_margin_strategy_config(
+            strategy_config,
+            eff_cfg,
+            trade_date,
+            features_by_date.get(trade_date),
+        )
 
         # ------------------------------------------------------------------
         # Step 1: Execute T+1 pending orders queued on trade_date - 1
@@ -1059,7 +1159,7 @@ def run_eod_backtest(
                     day_chain=day_chain,
                     underlying_spot=spot_today,
                     available_margin_inr=max(0.0, prev_equity_inr),
-                    config=strategy_config,
+                    config=day_margin_cfg,
                     expiry_lookup=expiry_id_map,
                 )
                 if not re_margin.approved:
@@ -1117,8 +1217,17 @@ def run_eod_backtest(
                         t_rem = float(max(0, (leg.expiry_date - trade_date).days)) / float(
                             strategy_config.pricing.calendar_days_per_year
                         )
+                        fwd_price_field = (
+                            eff_cfg.fill_price_mode.value
+                            if eff_cfg.fill_price_mode
+                            in (FillPriceMode.SETTLE, FillPriceMode.CLOSE)
+                            else "settle_price"
+                        )
                         fwd_exit = resolve_forward_for_expiry_day(
-                            day_chain, expiry_date=leg.expiry_date, config=strategy_config
+                            day_chain,
+                            expiry_date=leg.expiry_date,
+                            config=strategy_config,
+                            price_field=fwd_price_field,
                         )
                         iv_ref = strategy_config.pricing.iv_solver_initial_guess
                         if open_position is not None:
@@ -1790,13 +1899,48 @@ def run_eod_backtest(
                 else:
                     row_o = _find_contract_row(day_chain, p_leg.contract_symbol)
                     if row_o is not None:
+                        fwd_price_field = (
+                            eff_cfg.fill_price_mode.value
+                            if eff_cfg.fill_price_mode
+                            in (FillPriceMode.SETTLE, FillPriceMode.CLOSE)
+                            else "settle_price"
+                        )
                         fwd_now = resolve_forward_for_expiry_day(
-                            day_chain, expiry_date=p_leg.expiry_date, config=strategy_config
+                            day_chain,
+                            expiry_date=p_leg.expiry_date,
+                            config=strategy_config,
+                            price_field=fwd_price_field,
                         )
                         attr_df.append(fwd_now - p_leg.last_forward_price)
+                        exit_mark_px = (
+                            0.5 * (float(row_o["bid"]) + float(row_o["ask"]))
+                            if mtm_field == "mid" and float(row_o["bid"]) > 0.0
+                            else float(row_o.get(mtm_field, row_o["close"]))
+                        )
+                        raw_exit_iv = row_o.get("implied_vol")
+                        if (
+                            mtm_field == "settle_price"
+                            and raw_exit_iv is not None
+                            and np.isfinite(float(raw_exit_iv))
+                            and float(raw_exit_iv) > 0.0
+                        ):
+                            attr_dv.append(float(raw_exit_iv) - p_leg.last_implied_vol)
+                        else:
+                            solved_exit_iv = _solve_single_leg_greeks(
+                                day_chain=day_chain,
+                                row=row_o,
+                                config=strategy_config,
+                                mark_px=exit_mark_px,
+                                pricing_kernel=pricing_kernel,
+                            )[0]
+                            attr_dv.append(
+                                solved_exit_iv - p_leg.last_implied_vol
+                                if np.isfinite(solved_exit_iv) and solved_exit_iv > 0.0
+                                else 0.0
+                            )
                     else:
                         attr_df.append(spot_today - p_leg.last_forward_price)
-                    attr_dv.append(0.0)
+                        attr_dv.append(0.0)
 
             attribution: DailyPnlAttribution = build_daily_pnl_attribution(
                 trade_date=trade_date,
@@ -1848,7 +1992,7 @@ def run_eod_backtest(
             hedge_signed_units=curr_hedge_units,
             underlying_spot=spot_today,
             available_margin_inr=max(0.0, equity_net_inr),
-            config=strategy_config,
+            config=day_margin_cfg,
             expiry_lookup=expiry_id_map,
         )
 
@@ -1936,7 +2080,7 @@ def run_eod_backtest(
                     hedge_signed_units=0,
                     underlying_spot=spot_today,
                     available_margin_inr=max(0.0, equity_net_inr),
-                    config=strategy_config,
+                    config=day_margin_cfg,
                     expiry_lookup=expiry_id_map,
                 )
                 if open_hedge is not None and opt_only_margin.approved:
@@ -2159,6 +2303,7 @@ def run_eod_backtest(
                 next_fut_lot = resolve_point_in_time_lot_size(
                     as_of_date=trade_date,
                     config=strategy_config,
+                    expiry_date=next_fut_exp,
                     market_bar_lot_size=int(next_fut_row["lot_size"]),
                     lot_size_schedule=eff_cfg.lot_size_schedule,
                 )
@@ -2237,7 +2382,7 @@ def run_eod_backtest(
                     hedge_signed_units=target_new_lots * next_fut_lot,
                     underlying_spot=spot_today,
                     available_margin_inr=max(0.0, equity_net_inr),
-                    config=strategy_config,
+                    config=day_margin_cfg,
                     expiry_lookup=expiry_id_map,
                 )
                 r_intent = OrderIntent(
@@ -2323,6 +2468,7 @@ def run_eod_backtest(
                         else resolve_point_in_time_lot_size(
                             as_of_date=trade_date,
                             config=strategy_config,
+                            expiry_date=fut_row_sel["expiry_date"],
                             market_bar_lot_size=int(fut_row_sel["lot_size"]),
                             lot_size_schedule=eff_cfg.lot_size_schedule,
                         )
@@ -2386,7 +2532,7 @@ def run_eod_backtest(
                             hedge_signed_units=proj_hedge_units,
                             underlying_spot=spot_today,
                             available_margin_inr=max(0.0, equity_net_inr),
-                            config=strategy_config,
+                            config=day_margin_cfg,
                             expiry_lookup=expiry_id_map,
                         )
                         h_intent = OrderIntent(
@@ -2543,6 +2689,7 @@ def run_eod_backtest(
                         lot_sz = resolve_point_in_time_lot_size(
                             as_of_date=trade_date,
                             config=strategy_config,
+                            expiry_date=target_exp_d,
                             market_bar_lot_size=int(ce_row["lot_size"]),
                             lot_size_schedule=eff_cfg.lot_size_schedule,
                         )
@@ -2577,7 +2724,7 @@ def run_eod_backtest(
                             hedge_signed_units=0,
                             underlying_spot=spot_today,
                             available_margin_inr=max(0.0, equity_net_inr),
-                            config=strategy_config,
+                            config=day_margin_cfg,
                             expiry_lookup=expiry_id_map,
                         )
                         ce_iv_g = _solve_single_leg_greeks(
@@ -2853,6 +3000,7 @@ def run_eod_backtest(
         trade_gross_pnls_inr=trade_gross_pnls,
         trade_net_pnls_inr=trade_net_pnls,
         risk_free_rate_annual=0.0,
+        excess_risk_free_rate_annual=strategy_config.pricing.risk_free_rate,
         trading_days_per_year=strategy_config.pricing.trading_days_per_year,
     )
 

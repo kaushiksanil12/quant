@@ -154,6 +154,11 @@ class ModelConfigBundle(BaseModel):
     weekly_lag: int = Field(default=5, ge=2)
     monthly_lag: int = Field(default=22, ge=5)
     ewma_decay: float = Field(default=0.94, gt=0.0, lt=1.0)
+    expanding_window: bool = False
+    fit_in_log_space: bool = False
+    ridge_alpha: float = Field(default=1e-6, ge=0.0)
+    min_forecast_vol: float = Field(default=1e-4, gt=0.0)
+    allow_partial_final_test: bool = False
     walk_forward: WalkForwardConfig
 
 

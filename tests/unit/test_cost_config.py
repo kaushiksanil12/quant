@@ -31,13 +31,20 @@ def test_effective_date_resolution_across_versions() -> None:
     v0 = resolve_cost_schedule(cfg, date(2015, 1, 1))
     v1 = resolve_cost_schedule(cfg, date(2024, 9, 30))
     v2_boundary = resolve_cost_schedule(cfg, date(2024, 10, 1))
-    v2_later = resolve_cost_schedule(cfg, date(2026, 12, 19))
+    v2_end = resolve_cost_schedule(cfg, date(2026, 3, 31))
+    v3_budget26 = resolve_cost_schedule(cfg, date(2026, 4, 1))
+    v3_later = resolve_cost_schedule(cfg, date(2026, 12, 19))
 
     assert v0.version == "v0-placeholder-pre-2020"
     assert v1.version == "v1-placeholder-regime-a"
     assert v2_boundary.version == "v2-placeholder-regime-b"
-    assert v2_later.version == "v2-placeholder-regime-b"
+    assert v2_end.version == "v2-placeholder-regime-b"
+    assert v3_budget26.version == "v3-placeholder-regime-c"
+    assert v3_later.version == "v3-placeholder-regime-c"
     assert v1.options.stt_sell_premium_rate != v2_boundary.options.stt_sell_premium_rate
+    assert v3_budget26.options.stt_sell_premium_rate == pytest.approx(0.0015)
+    assert v3_budget26.options.stt_exercise_intrinsic_rate == pytest.approx(0.0015)
+    assert v3_budget26.futures.stt_sell_notional_rate == pytest.approx(0.0005)
 
 
 def test_resolve_date_before_earliest_schedule_raises() -> None:

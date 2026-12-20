@@ -37,6 +37,7 @@ from backtest import (
     validate_fill_causality_pure,
 )
 from backtest.config import load_cost_config, resolve_cost_schedule
+from backtest.engine import resolve_bar_reference_price
 from backtest.portfolio.positions import (
     FuturesHedgeLegPosition,
     MultiLegPosition,
@@ -1362,3 +1363,231 @@ def test_cost_engine_hand_calculated_across_versions_and_exercise_stt() -> None:
     assert exercise_fill.exchange_txn_inr == 0.0
     assert exercise_fill.gst_inr == 0.0
     assert exercise_fill.stt_inr == pytest.approx(400.0 * 150.0 * 0.001250, abs=1e-9)
+
+
+def test_budget_2026_stt_expiry_day_settle_guard_exit_vega_and_excess_sharpe_rom() -> None:
+    """Verify Budget 2026 STT rates, dte==0 settle guard, exit-day Vega attr, & Excess/RoM."""
+    cost_cfg = load_cost_config(warn_on_placeholder=False)
+    sched_pre = resolve_cost_schedule(cost_cfg, date(2026, 3, 31))
+    sched_apr = resolve_cost_schedule(cost_cfg, date(2026, 4, 1))
+    assert sched_pre.version == "v2-placeholder-regime-b"
+    assert sched_apr.version == "v3-placeholder-regime-c"
+
+    opt_sell_pre = compute_fill_cost_pure(
+        contract_symbol="NIFTY_OPT_PRE",
+        instrument_type=InstrumentType.OPTIDX,
+        side=OrderSide.SELL,
+        trade_date=date(2026, 3, 31),
+        quantity_lots=1,
+        lot_size=65,
+        reference_price=200.0,
+        bid_ask_spread=0.0,
+        tick_size=0.05,
+        schedule=sched_pre,
+    )
+    opt_sell_apr = compute_fill_cost_pure(
+        contract_symbol="NIFTY_OPT_APR",
+        instrument_type=InstrumentType.OPTIDX,
+        side=OrderSide.SELL,
+        trade_date=date(2026, 4, 1),
+        quantity_lots=1,
+        lot_size=65,
+        reference_price=200.0,
+        bid_ask_spread=0.0,
+        tick_size=0.05,
+        schedule=sched_apr,
+    )
+    opt_sell_pre_turn = (200.0 - 0.05) * 65.0
+    opt_sell_apr_turn = (200.0 - 0.05) * 65.0
+    fut_sell_apr_turn = (25000.0 - 0.05) * 65.0
+    assert opt_sell_pre.stt_inr == pytest.approx(opt_sell_pre_turn * 0.0010, abs=1e-9)
+    assert opt_sell_apr.stt_inr == pytest.approx(opt_sell_apr_turn * 0.0015, abs=1e-9)
+
+    fut_sell_apr = compute_fill_cost_pure(
+        contract_symbol="NIFTY_FUT_APR",
+        instrument_type=InstrumentType.FUTIDX,
+        side=OrderSide.SELL,
+        trade_date=date(2026, 4, 1),
+        quantity_lots=1,
+        lot_size=65,
+        reference_price=25000.0,
+        bid_ask_spread=0.0,
+        tick_size=0.05,
+        schedule=sched_apr,
+    )
+    assert fut_sell_apr.stt_inr == pytest.approx(fut_sell_apr_turn * 0.0005, abs=1e-9)
+
+    # dte==0 SETTLE_PR=underlying_spot guard in engine.py prevents spot-scale exit buyback losses
+    ce_row = {
+        "instrument_type": "OPTIDX",
+        "dte": 0,
+        "underlying_spot": 26000.0,
+        "strike_price": 25900.0,
+        "option_type": "CE",
+        "settle_price": 26000.0,
+        "close": 100.0,
+        "bid": 25980.5,
+        "ask": 26019.5,
+    }
+    pe_row = {
+        "instrument_type": "OPTIDX",
+        "dte": 0,
+        "underlying_spot": 26000.0,
+        "strike_price": 25900.0,
+        "option_type": "PE",
+        "settle_price": 26000.0,
+        "close": 0.1,
+        "bid": 25980.5,
+        "ask": 26019.5,
+    }
+    ce_ref, ce_sp = resolve_bar_reference_price(
+        ce_row, side=OrderSide.BUY, fill_price_mode=FillPriceMode.SETTLE
+    )
+    pe_ref, pe_sp = resolve_bar_reference_price(
+        pe_row, side=OrderSide.BUY, fill_price_mode=FillPriceMode.SETTLE
+    )
+    assert ce_ref == pytest.approx(100.0, abs=1e-9)
+    assert ce_sp < 1.0
+    assert pe_ref == pytest.approx(0.0, abs=1e-9)
+    assert pe_sp == 0.0
+
+    # Verify non-zero exit-day Vega attribution & Excess Sharpe / RoM metrics on synthetic backtest
+    from data_processing.chain_features import (
+        build_daily_features_with_report,
+        enrich_chain_with_black76,
+    )
+    from data_processing.service import DataProcessingService
+    from models.config import load_strategy_config
+
+    proc_svc = DataProcessingService()
+    strat_cfg = load_strategy_config()
+    loader = SyntheticDataLoader(strat_cfg)
+    s_d, e_d = loader.available_date_range()
+    raw = loader.load_eod_chain(s_d, e_d)
+    enr = enrich_chain_with_black76(raw, strat_cfg, price_source="settle_price")
+    feats, qual = build_daily_features_with_report(enr, strat_cfg, price_source="settle_price")
+    dates = feats.get_column("trade_date").to_list()
+    low_rv = pl.DataFrame(
+        {"date": dates, "rv_forecast": [0.05] * len(dates), "fold_id": [0] * len(dates)}
+    )
+    lenient_cfg = strat_cfg.model_copy(
+        update={
+            "strategy": strat_cfg.strategy.model_copy(
+                update={"iv_rank_entry_threshold": 0.0, "iv_rv_spread_entry_threshold": 0.0}
+            )
+        }
+    )
+    bt = run_eod_backtest(
+        chain_df=enr,
+        daily_features_df=feats,
+        oos_forecasts_df=low_rv,
+        strategy_config=lenient_cfg,
+        cost_config=cost_cfg,
+        pricing_kernel=proc_svc,
+        run_config=BacktestRunConfig(require_warm_iv_rank=True, require_ok_quality_status=False),
+        quality_report_df=qual,
+        is_synthetic_data=True,
+    )
+    assert bt.trade_log.height >= 1
+    assert np.isfinite(bt.metrics.net.excess_sharpe_ratio)
+    assert bt.metrics.net.excess_sharpe_ratio < bt.metrics.net.sharpe_ratio
+    assert np.isfinite(bt.metrics.net.return_on_avg_active_margin_pct)
+    assert np.isfinite(bt.metrics.net.ann_return_on_avg_active_margin_pct)
+    exit_days = bt.equity_curve.filter(pl.col("exit_reason").is_not_null())
+    assert exit_days.height >= 1
+    assert float(exit_days.get_column("vega_pnl_inr").abs().sum()) > 0.0
+
+
+def test_vol_scaled_margin_shortfall_deleveraging_and_funding_adjusted_excess_metrics() -> None:
+    """Verify VIX-scaled SPAN forces deleveraging on vol spike and ExcessSR models idle cash."""
+    cost_cfg = load_cost_config(warn_on_placeholder=False)
+    strat_base = load_strategy_config()
+    # Size 3 lots (~45% utilization at 12% SPAN on INR 25L, >100% under 4x VIX-scaled SPAN)
+    strat_scaled = _custom_strategy_config(
+        strat_base,
+        iv_rank_entry_threshold=0.0,
+        iv_rv_spread_entry_threshold=-0.5,
+        base_straddle_lots=3,
+    )
+
+    from data_processing.chain_features import (
+        build_daily_features_with_report,
+        enrich_chain_with_black76,
+    )
+    from data_processing.service import DataProcessingService
+
+    proc_svc = DataProcessingService()
+    loader = SyntheticDataLoader(strat_scaled)
+    s_d, e_d = loader.available_date_range()
+    raw = loader.load_eod_chain(s_d, e_d)
+    enr = enrich_chain_with_black76(raw, strat_scaled, price_source="settle_price")
+    feats, qual = build_daily_features_with_report(enr, strat_scaled, price_source="settle_price")
+    dates = sorted(feats.get_column("trade_date").to_list())
+    fcst = pl.DataFrame(
+        {"date": dates, "rv_forecast": [0.05] * len(dates), "fold_id": [0] * len(dates)}
+    )
+
+    # Calm 0.14 vol past 252-day warm-up so 3 lots enter, then VIX=0.60 regime spike mid-sample
+    spike_idx = len(dates) // 2 + 25
+    vol_map = {
+        d: (0.14 if i < spike_idx else 0.60) for i, d in enumerate(dates)
+    }
+
+    res_fixed = run_eod_backtest(
+        chain_df=enr,
+        daily_features_df=feats,
+        oos_forecasts_df=fcst,
+        strategy_config=strat_scaled,
+        cost_config=cost_cfg,
+        pricing_kernel=proc_svc,
+        run_config=BacktestRunConfig(
+            require_warm_iv_rank=True,
+            require_ok_quality_status=False,
+            enable_vol_scaled_margin=False,
+        ),
+        quality_report_df=qual,
+        is_synthetic_data=False,
+    )
+    res_vol = run_eod_backtest(
+        chain_df=enr,
+        daily_features_df=feats,
+        oos_forecasts_df=fcst,
+        strategy_config=strat_scaled,
+        cost_config=cost_cfg,
+        pricing_kernel=proc_svc,
+        run_config=BacktestRunConfig(
+            require_warm_iv_rank=True,
+            require_ok_quality_status=False,
+            enable_vol_scaled_margin=True,
+            margin_vol_reference=0.15,
+            margin_vol_max_multiplier=4.0,
+            margin_vol_by_date=vol_map,
+        ),
+        quality_report_df=qual,
+        is_synthetic_data=False,
+    )
+
+    # Fixed 12% SPAN allows entry, while 4x VIX spike must reject/shortfall more severely
+    assert res_fixed.trade_log.height >= 1
+    assert (
+        len(res_vol.margin_shortfalls) + res_vol.rejected_orders.height
+        > len(res_fixed.margin_shortfalls) + res_fixed.rejected_orders.height
+    )
+    assert res_vol.metrics.exposure.max_margin_utilization_pct >= (
+        res_fixed.metrics.exposure.max_margin_utilization_pct
+    )
+
+    # Cash-yield funding adjustment: collateralized CAGR > derivatives CAGR, and flat = 0 excess
+    from backtest.analytics.metrics import compute_metrics_for_series_pure
+
+    assert res_fixed.metrics.net.collateralized_cagr_pct > res_fixed.metrics.net.cagr_pct
+    flat_metrics = compute_metrics_for_series_pure(
+        scope="NET",
+        starting_capital_inr=2_500_000.0,
+        daily_pnl_inr=np.zeros(252, dtype=np.float64),
+        trade_pnls_inr=np.zeros(0, dtype=np.float64),
+        excess_risk_free_rate_annual=0.065,
+        required_margin_series_inr=np.zeros(252, dtype=np.float64),
+    )
+    assert flat_metrics.excess_sharpe_ratio == pytest.approx(0.0, abs=1e-12)
+    assert flat_metrics.collateralized_cagr_pct == pytest.approx(6.5, rel=0.05)

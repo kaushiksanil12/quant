@@ -11,6 +11,11 @@ daily_lag: 1
 weekly_lag: 5
 monthly_lag: 22
 ewma_decay: 0.94
+expanding_window: true
+fit_in_log_space: true
+ridge_alpha: 1.0e-6
+min_forecast_vol: 0.01
+allow_partial_final_test: true
 
 walk_forward:
   train_window_days: 252

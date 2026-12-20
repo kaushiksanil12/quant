@@ -166,7 +166,7 @@ class DataProcessingService:
         eod_chain_df: pl.DataFrame,
         strategy_config: StrategyConfig,
         *,
-        price_source: Literal["close", "mid"] = "close",
+        price_source: Literal["close", "settle_price", "mid"] = "close",
     ) -> pl.DataFrame:
         """Enrich raw EOD derivative bars with Black-76 forward, IV, and Greeks."""
         return enrich_chain_with_black76(
@@ -180,7 +180,7 @@ class DataProcessingService:
         enriched_chain_df: pl.DataFrame,
         strategy_config: StrategyConfig,
         *,
-        price_source: Literal["close", "mid"] = "close",
+        price_source: Literal["close", "settle_price", "mid"] = "close",
         filter_config: LiquidityFilterConfig | None = None,
     ) -> tuple[pl.DataFrame, pl.DataFrame]:
         """Compute strictly causal daily features and per-day data-quality diagnostics."""

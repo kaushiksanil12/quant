@@ -117,19 +117,19 @@ versions:
 
   - version: "v2-placeholder-regime-b"
     effective_from: 2024-10-01
-    effective_to: null                             # Open-ended active schedule
+    effective_to: 2026-03-31
     is_placeholder: true
     notes: >-
-      PLACEHOLDER schedule for regime B (2024-10-01 onwards).
-      TODO: Replace all rates with verified NSE/SEBI/Finance Act circular rates.
+      Finance Act 2024 STT rates (0.10% option sell, 0.125% exercise, 0.02% futures sell).
+      TODO: Replace exchange txn fees, SEBI fee, stamp duty, GST, brokerage, & slippage with circulars.
     gst_rate: 0.18                                 # PLACEHOLDER - TODO: verify GST rate
     gst_applicable_components:
       - "brokerage"
       - "exchange_txn_charges"
       - "sebi_turnover_fee"
     options:
-      stt_sell_premium_rate: 0.001000              # PLACEHOLDER - TODO: verify vs Finance Act
-      stt_exercise_intrinsic_rate: 0.001250        # PLACEHOLDER - TODO: verify exercise STT
+      stt_sell_premium_rate: 0.001000              # Verified Finance Act 2024 (eff 2024-10-01): 0.10%
+      stt_exercise_intrinsic_rate: 0.001250        # Verified Finance Act 2024: 0.125%
       exchange_txn_premium_rate: 0.000400          # PLACEHOLDER - TODO: verify vs NSE circular
       sebi_turnover_rate: 0.000001                 # PLACEHOLDER - TODO: verify vs SEBI circular
       stamp_duty_buy_premium_rate: 0.000030        # PLACEHOLDER - TODO: verify Stamp Act rate
@@ -146,7 +146,55 @@ versions:
         reference_liquidity_contracts: 500.0       # PLACEHOLDER - liquidity scale in contracts
         min_slippage_ticks: 1.0                    # PLACEHOLDER - minimum 1 tick slippage
     futures:
-      stt_sell_notional_rate: 0.000200             # PLACEHOLDER - TODO: verify vs Finance Act
+      stt_sell_notional_rate: 0.000200             # Verified Finance Act 2024 (eff 2024-10-01): 0.02%
+      exchange_txn_notional_rate: 0.000025         # PLACEHOLDER - TODO: verify vs NSE circular
+      sebi_turnover_rate: 0.000001                 # PLACEHOLDER - TODO: verify vs SEBI circular
+      stamp_duty_buy_notional_rate: 0.000020       # PLACEHOLDER - TODO: verify Stamp Act rate
+      brokerage:
+        mode: "FLAT_PER_ORDER"
+        flat_per_order_inr: 20.0                   # PLACEHOLDER - TODO: verify broker tariff
+        pct_of_turnover: 0.0
+        min_per_order_inr: 0.0
+        max_per_order_inr: 20.0
+      slippage:
+        spread_fraction: 0.50                      # PLACEHOLDER
+        size_impact_coeff: 0.10                    # PLACEHOLDER
+        size_impact_exponent: 0.50                 # PLACEHOLDER
+        reference_liquidity_contracts: 1000.0      # PLACEHOLDER
+        min_slippage_ticks: 1.0                    # PLACEHOLDER
+
+  - version: "v3-placeholder-regime-c"
+    effective_from: 2026-04-01
+    effective_to: null                             # Active post-Budget 2026 STT schedule
+    is_placeholder: true
+    notes: >-
+      Union Budget 2026 STT rates effective 2026-04-01 (0.15% option sell, 0.15% exercise, 0.05% futures sell).
+      TODO: Replace exchange txn fees, SEBI fee, stamp duty, GST, brokerage, & slippage with circulars.
+    gst_rate: 0.18                                 # PLACEHOLDER - TODO: verify GST rate
+    gst_applicable_components:
+      - "brokerage"
+      - "exchange_txn_charges"
+      - "sebi_turnover_fee"
+    options:
+      stt_sell_premium_rate: 0.001500              # Verified Union Budget 2026 (eff 2026-04-01): 0.15%
+      stt_exercise_intrinsic_rate: 0.001500        # Verified Union Budget 2026 (eff 2026-04-01): 0.15%
+      exchange_txn_premium_rate: 0.000400          # PLACEHOLDER - TODO: verify vs NSE circular
+      sebi_turnover_rate: 0.000001                 # PLACEHOLDER - TODO: verify vs SEBI circular
+      stamp_duty_buy_premium_rate: 0.000030        # PLACEHOLDER - TODO: verify Stamp Act rate
+      brokerage:
+        mode: "FLAT_PER_ORDER"
+        flat_per_order_inr: 20.0                   # PLACEHOLDER - TODO: verify broker tariff
+        pct_of_turnover: 0.0
+        min_per_order_inr: 0.0
+        max_per_order_inr: 20.0
+      slippage:
+        spread_fraction: 0.50                      # PLACEHOLDER
+        size_impact_coeff: 0.15                    # PLACEHOLDER
+        size_impact_exponent: 0.50                 # PLACEHOLDER
+        reference_liquidity_contracts: 500.0       # PLACEHOLDER
+        min_slippage_ticks: 1.0                    # PLACEHOLDER
+    futures:
+      stt_sell_notional_rate: 0.000500             # Verified Union Budget 2026 (eff 2026-04-01): 0.05%
       exchange_txn_notional_rate: 0.000025         # PLACEHOLDER - TODO: verify vs NSE circular
       sebi_turnover_rate: 0.000001                 # PLACEHOLDER - TODO: verify vs SEBI circular
       stamp_duty_buy_notional_rate: 0.000020       # PLACEHOLDER - TODO: verify Stamp Act rate

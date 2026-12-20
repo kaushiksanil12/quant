@@ -611,3 +611,261 @@ def test_runner_bhavcopy_cli_and_validate_real_data_script(
     assert val_rep.atm_vix_comparison.n_matched_days == len(days)
     assert val_rep.atm_vix_comparison.pearson_corr > 0.8
     assert not all(sp.is_covered for sp in val_rep.stress_periods)
+
+
+def test_contract_series_lot_size_split_spread_and_expiry_day_settle_normalization(
+    tmp_path: Path,
+) -> None:
+    """Verify contract-series lot sizes, split FUTIDX/OPTIDX spreads, and dte==0 settle norm."""
+    from data_loading.config import DEFAULT_REFERENCE_DIR, load_bhavcopy_config
+    from data_loading.reference_tables import load_reference_tables, resolve_lot_size_for_contract
+
+    # 1. Verify official NIFTY lot-size schedule by (trade_date, expiry_date)
+    real_refs = load_reference_tables(DEFAULT_REFERENCE_DIR, warn_on_placeholder=False)
+    assert (
+        resolve_lot_size_for_contract(
+            real_refs,
+            "NIFTY",
+            trade_date=date(2025, 12, 30),
+            expiry_date=date(2025, 12, 30),
+        )
+        == 75
+    )
+    assert (
+        resolve_lot_size_for_contract(
+            real_refs,
+            "NIFTY",
+            trade_date=date(2025, 12, 30),
+            expiry_date=date(2026, 1, 6),
+        )
+        == 65
+    )
+    assert (
+        resolve_lot_size_for_contract(
+            real_refs,
+            "NIFTY",
+            trade_date=date(2024, 11, 22),
+            expiry_date=date(2024, 11, 28),
+        )
+        == 25
+    )
+    assert (
+        resolve_lot_size_for_contract(
+            real_refs,
+            "NIFTY",
+            trade_date=date(2024, 11, 22),
+            expiry_date=date(2025, 1, 30),
+        )
+        == 25
+    )
+    assert (
+        resolve_lot_size_for_contract(
+            real_refs,
+            "NIFTY",
+            trade_date=date(2024, 11, 22),
+            expiry_date=date(2025, 2, 27),
+        )
+        == 75
+    )
+
+    # 2. Verify dte==0 settle normalization (0.0 pre-2020 & spot post-2020) + split proxy spreads
+    bhav_dir = tmp_path / "fo_norm"
+    bhav_dir.mkdir()
+    bhav_cfg = load_bhavcopy_config()
+
+    old_hdr = (
+        "INSTRUMENT,SYMBOL,EXPIRY_DT,STRIKE_PR,OPTION_TYP,OPEN,HIGH,LOW,CLOSE,SETTLE_PR,"
+        "CONTRACTS,VAL_INLAKH,OPEN_INT,CHG_IN_OI,TIMESTAMP\n"
+    )
+    (bhav_dir / "fo20190620.csv").write_text(
+        old_hdr
+        + "FUTIDX,NIFTY,27-Jun-2019,0,XX,11840,11860,11820,11845,11845,"
+        + "1000,100,50000,0,20-Jun-2019\n"
+        + "OPTIDX,NIFTY,20-Jun-2019,11800,CE,30,40,20,31.5,0.0,5000,50,10000,0,20-Jun-2019\n"
+        + "OPTIDX,NIFTY,20-Jun-2019,11850,PE,10,20,5,18.0,0.0,5000,50,10000,0,20-Jun-2019\n",
+        encoding="utf-8",
+    )
+
+    udiff_hdr = ",".join(bhav_cfg.new_format.columns) + "\n"
+
+    def _udiff_line(fin: str, exp: str, k: str, opt: str, cls: str, stl: str, lot: str) -> str:
+        vals = [
+            "2025-12-30", "2025-12-30", "FO", "NSE", fin, "1", "NA", "NIFTY", "NA",
+            exp, exp, k, opt, "NIFTY", cls, cls, cls, cls, cls, cls,
+            "26000.0", stl, "50000", "0", "1000", "1000000", "10", "0", lot,
+            "", "", "", "", "",
+        ]
+        return ",".join(vals) + "\n"
+
+    (bhav_dir / "fo20251230.csv").write_text(
+        udiff_hdr
+        + _udiff_line("IDF", "2025-12-30", "", "", "26000.0", "26000.0", "75")
+        + _udiff_line("IDO", "2025-12-30", "25900", "CE", "100.5", "26000.0", "75")
+        + _udiff_line("IDO", "2025-12-30", "25900", "PE", "0.1", "26000.0", "75")
+        + _udiff_line("IDO", "2026-01-06", "26000", "CE", "210.0", "210.0", "65"),
+        encoding="utf-8",
+    )
+
+    spot_csv = tmp_path / "spot.csv"
+    spot_csv.write_text(
+        "Date,Close\n2019-06-20,11831.75\n2025-12-30,26000.00\n", encoding="utf-8"
+    )
+    loader = BhavcopyLoader(
+        bhavcopy_dir=bhav_dir,
+        spot_csv_path=spot_csv,
+        bhavcopy_config=bhav_cfg,
+        reference_dir=DEFAULT_REFERENCE_DIR,
+        warn_on_placeholder_reference=False,
+    )
+    old_df = loader.load_eod_chain(date(2019, 6, 20), date(2019, 6, 20))
+    ce_2019 = old_df.filter(
+        (pl.col("option_type") == "CE") & (pl.col("strike_price") == 11800.0)
+    )
+    pe_2019 = old_df.filter(
+        (pl.col("option_type") == "PE") & (pl.col("strike_price") == 11850.0)
+    )
+    assert float(ce_2019.get_column("settle_price")[0]) == pytest.approx(31.75, abs=1e-6)
+    assert float(pe_2019.get_column("settle_price")[0]) == pytest.approx(18.25, abs=1e-6)
+
+    new_df = loader.load_eod_chain(date(2025, 12, 30), date(2025, 12, 30))
+    fut_2025 = new_df.filter(pl.col("instrument_type") == "FUTIDX")
+    fut_spread_bps = (
+        (float(fut_2025["ask"][0]) - float(fut_2025["bid"][0]))
+        / float(fut_2025["settle_price"][0])
+        * 10_000.0
+    )
+    assert fut_spread_bps < 2.0  # Uses futures spread tier (1 bps placeholder), not 15 bps options
+
+    ce_d0 = new_df.filter(
+        (pl.col("expiry_date") == date(2025, 12, 30)) & (pl.col("option_type") == "CE")
+    )
+    pe_d0 = new_df.filter(
+        (pl.col("expiry_date") == date(2025, 12, 30)) & (pl.col("option_type") == "PE")
+    )
+    jan_ce = new_df.filter(pl.col("expiry_date") == date(2026, 1, 6))
+    assert float(ce_d0["settle_price"][0]) == pytest.approx(100.0, abs=1e-6)
+    assert float(pe_d0["settle_price"][0]) == pytest.approx(0.0, abs=1e-6)
+    assert float(ce_d0["ask"][0]) < 105.0
+    assert int(ce_d0["lot_size"][0]) == 75
+    assert int(jan_ce["lot_size"][0]) == 65
+
+
+def test_stale_cache_detection_fails_loudly_and_vix_diff_breakdown(tmp_path: Path) -> None:
+    """Verify strict_cache raises StaleCacheError on manifest/data/mtime drift & VIX diff stats."""
+    import json
+    import os
+
+    from data_loading.bhavcopy import StaleCacheError
+    from data_loading.config import load_bhavcopy_config
+
+    bhav_cfg = load_bhavcopy_config()
+    strat_cfg = load_strategy_config()
+    ref_dir = _write_test_reference_tables(
+        tmp_path / "ref",
+        lot_switch_date=date(2024, 8, 1),
+        expiry_switch_date=date(2024, 8, 1),
+    )
+    bhav_dir = tmp_path / "arch"
+    bhav_dir.mkdir()
+    days = [
+        date(2024, 7, 1),
+        date(2024, 7, 2),
+        date(2024, 7, 3),
+        date(2024, 7, 4),
+        date(2024, 7, 5),
+        date(2024, 7, 8),
+        date(2024, 7, 9),
+        date(2024, 7, 10),
+    ]
+    vols = [0.14, 0.165, 0.135, 0.18, 0.15, 0.205, 0.17, 0.215]
+    spot_lines = ["Date,Close"]
+    vix_lines = ["Date,Close"]
+
+    for idx, td in enumerate(days):
+        spot_px = 24000.0 + idx * 80.0
+        vol_v = vols[idx]
+        wk_exp = date(2024, 7, 4) if td <= date(2024, 7, 4) else date(2024, 7, 11)
+        rows = _build_valid_option_chain_rows(
+            t_date=td,
+            spot=spot_px,
+            monthly_expiry=date(2024, 7, 25),
+            weekly_expiry=wk_exp,
+            vol=vol_v,
+        )
+        _write_day_udiff(bhav_dir / f"udiff_{td.isoformat()}.csv", td, rows)
+        spot_lines.append(f"{td.isoformat()},{spot_px:.2f}")
+        vix_lines.append(f"{td.isoformat()},{(vol_v * 100.0 + 0.5):.2f}")
+
+    spot_csv = tmp_path / "spot.csv"
+    vix_csv = tmp_path / "vix.csv"
+    spot_csv.write_text("\n".join(spot_lines) + "\n", encoding="utf-8")
+    vix_csv.write_text("\n".join(vix_lines) + "\n", encoding="utf-8")
+
+    loader = BhavcopyLoader(
+        bhavcopy_dir=bhav_dir,
+        spot_csv_path=spot_csv,
+        bhavcopy_config=bhav_cfg,
+        reference_dir=ref_dir,
+        warn_on_placeholder_reference=False,
+    )
+    chain_df = loader.load_eod_chain(days[0], days[-1])
+    ok, msg = loader.verify_cache_integrity()
+    assert ok, msg
+
+    strict_loader = BhavcopyLoader(
+        bhavcopy_dir=bhav_dir,
+        spot_csv_path=spot_csv,
+        bhavcopy_config=bhav_cfg,
+        reference_dir=ref_dir,
+        warn_on_placeholder_reference=False,
+        strict_cache=True,
+    )
+    assert strict_loader.load_eod_chain(days[0], days[-1]).height == chain_df.height
+
+    # 1. Inject corrupt un-normalized dte==0 OPTIDX settle==spot directly into Parquet partition
+    part_path = loader.cache_dir / "year=2024" / "data.parquet"
+    orig_part = pl.read_parquet(part_path)
+    corrupted_part = orig_part.with_columns(
+        pl.when((pl.col("instrument_type") == "OPTIDX") & (pl.col("dte") == 0))
+        .then(pl.col("underlying_spot"))
+        .otherwise(pl.col("settle_price"))
+        .alias("settle_price")
+    )
+    corrupted_part.write_parquet(part_path, compression="zstd", use_pyarrow=True)
+    with pytest.raises(StaleCacheError, match="un-normalized dte==0"):
+        strict_loader.load_eod_chain(days[0], days[-1])
+    orig_part.write_parquet(part_path, compression="zstd", use_pyarrow=True)
+
+    # 2. Bump source file size/mtime without updating manifest -> strict_cache fails loudly
+    f0 = bhav_dir / f"udiff_{days[0].isoformat()}.csv"
+    st = f0.stat()
+    os.utime(f0, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
+    with pytest.raises(StaleCacheError, match="modified since cache build"):
+        strict_loader.assert_cache_fresh()
+    loader.sync_cache()  # auto-refreshes modified file
+    loader.assert_cache_fresh()
+
+    # 3. Stale proxy_signature raises StaleCacheError on strict_loader, rebuilds otherwise
+    m_path = loader.cache_dir / "_cache_manifest.json"
+    m_payload = json.loads(m_path.read_text(encoding="utf-8"))
+    m_payload["proxy_signature"]["expiry_settle_normalized_v2"] = False
+    m_path.write_text(json.dumps(m_payload), encoding="utf-8")
+    with pytest.raises(StaleCacheError, match="proxy_signature"):
+        strict_loader.load_eod_chain(days[0], days[-1])
+
+    # Non-strict loader rebuilds cleanly from stale manifest
+    rebuilt = loader.load_eod_chain(days[0], days[-1])
+    assert rebuilt.height == chain_df.height
+    loader.assert_cache_fresh()
+
+    # 4. Verify VIX daily-diff correlation + year/expiry-cycle breakdowns populate cleanly
+    from data_loading.bhavcopy import IndiaVixLoader
+
+    vix_df = IndiaVixLoader(bhav_cfg.india_vix).load(vix_csv)
+    v_rep = validate_real_data_frame(chain_df, strategy_config=strat_cfg, vix_df=vix_df)
+    assert v_rep.atm_vix_comparison is not None
+    assert v_rep.atm_vix_comparison.n_diff_days == len(days) - 1
+    assert math.isfinite(v_rep.atm_vix_comparison.daily_diff_pearson_corr)
+    assert v_rep.yearly_vix_breakdown is not None and v_rep.yearly_vix_breakdown.height >= 1
+    assert v_rep.expiry_week_vix_breakdown is not None
+    assert "DAILY-DIFF" in v_rep.report_text.upper() or "Daily-Diff" in v_rep.report_text

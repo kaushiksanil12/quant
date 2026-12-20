@@ -327,3 +327,53 @@ def test_run_synthetic_rv_pipeline_emits_warning_logs_folds_and_writes_parquet(
     agg = res.metrics_table.filter(pl.col("scope") == "AGGREGATE")
     assert set(agg.get_column("model_name").to_list()) == {"ewma_rv", "har_rv", "naive_last_rv"}
     assert len(res.folds) >= 6
+
+
+def test_model_service_aliases_and_real_rv_pipeline_on_parquet_cache(
+    tmp_path: Path,
+    default_strategy_config: StrategyConfig,
+) -> None:
+    from models.config import load_model_config
+    from models.evaluate import build_oos_forecast_table
+    from models.service import ForecastModelService
+    from pipelines.real_rv_pipeline import run_real_rv_pipeline
+
+    gen = SyntheticNiftyGenerator(default_strategy_config, start_date=date(2023, 1, 2))
+    chain_df = gen.generate(emit_warning=False)
+
+    # Export to Hive-partitioned Parquet mimicking BhavcopyLoader._parquet_cache
+    bhav_dir = tmp_path / "fo"
+    cache_dir = bhav_dir / "_parquet_cache"
+    for yr in (2023, 2024):
+        sub = chain_df.filter(pl.col("trade_date").dt.year() == yr)
+        if sub.height > 0:
+            part_dir = cache_dir / f"year={yr}"
+            part_dir.mkdir(parents=True, exist_ok=True)
+            sub.write_parquet(part_dir / "data.parquet")
+
+    # Verify ForecastModelService config defaults & baseline alias extraction
+    svc = ForecastModelService()
+    mcfg = load_model_config()
+    assert mcfg.expanding_window is True
+    assert mcfg.fit_in_log_space is True
+
+    dates, daily_rv = svc.compute_daily_rv_from_chain(chain_df)
+    ewma_eval = svc.evaluate_walk_forward(dates=dates, daily_rv=daily_rv, primary_model="ewma")
+    assert ewma_eval.oos_forecast_table.height > 0
+    naive_tbl = build_oos_forecast_table(ewma_eval.raw_oos_predictions, model_name="naive")
+    assert naive_tbl.height > 0
+
+    out_dir = tmp_path / "models_out"
+    res = run_real_rv_pipeline(
+        bhavcopy_dir=bhav_dir,
+        spot_csv_path=None,
+        cache_dir=cache_dir,
+        output_dir=out_dir,
+    )
+    assert res.truncation_check_passed is True
+    assert res.oos_forecasts_path is not None and res.oos_forecasts_path.exists()
+    assert res.report_path is not None and res.report_path.exists()
+    read_back = read_oos_forecasts_parquet(res.oos_forecasts_path)
+    assert read_back.schema == OOS_FORECAST_POLARS_SCHEMA
+    assert read_back.height > 0
+    assert len(res.benchmark_summary) == 8

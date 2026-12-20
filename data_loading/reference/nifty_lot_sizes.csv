@@ -1,10 +1,27 @@
-# PLACEHOLDER NIFTY F&O CONTRACT LOT SIZE HISTORY (2015+)
-# Aligned empirically with near-month FUTIDX VAL_INLAKH & UDiFF NewBrdLotQty across downloaded archives.
-# TODO: Verify EVERY effective_from date, effective_to date, and contract-roll rule against official NSE F&O circulars before production backtesting.
-symbol,effective_from,effective_to,lot_size,is_placeholder,source_note
-NIFTY,2015-01-01,2015-10-29,25,true,PLACEHOLDER - Empirical near-month FUTIDX multiplier=25; TODO: verify Oct 2015 NSE circular
-NIFTY,2015-10-30,2021-06-24,75,true,PLACEHOLDER - Empirical near-month FUTIDX multiplier=75; TODO: verify NSE circulars 2015-2021
-NIFTY,2021-06-25,2024-04-25,50,true,PLACEHOLDER - Empirical near-month FUTIDX multiplier=50; TODO: verify 2021/2024 NSE circulars
-NIFTY,2024-04-26,2024-11-21,25,true,PLACEHOLDER - Empirical near-month FUTIDX / UDiFF NewBrdLotQty=25; TODO: verify Apr 2024 circular
-NIFTY,2024-11-22,2025-12-30,75,true,PLACEHOLDER - Empirical UDiFF transition (mixed 25/75 until Jan 2025, then 75, then mixed 65/75 Nov-Dec 2025); TODO: verify circulars
-NIFTY,2025-12-31,,65,true,PLACEHOLDER - Empirical UDiFF NewBrdLotQty=65 across active expiries; TODO: verify latest NSE circular
+# PLACEHOLDER / CIRCULAR-ALIGNED NIFTY F&O CONTRACT SERIES LOT SIZE HISTORY (2015+)
+# Resolves strictly point-in-time by (trade_date, expiry_date) so overlapping contracts during transitions keep their exchange lot size.
+# Verified against downloaded 2015-2026 legacy VAL_INLAKH multipliers and UDiFF NewBrdLotQty.
+# Circulars checked: NSE/FAOP/47854 (2021-03-31 -> eff 2021-04-30), NSE/FAOP/64625 (2024-10-18 -> eff 2024-11-20), NSE/FAOP/70616 (2025-10-03 -> eff 2025-10-28 EOD).
+# TODO: Verify pre-2021 2015 circular and Apr-2024 circular reference numbers directly against NSE archives.
+symbol,effective_from,effective_to,expiry_from,expiry_to,lot_size,is_placeholder,source_note
+NIFTY,2015-01-01,2015-09-30,,,25,true,PLACEHOLDER - Legacy 2015 pre-revision regime multiplier=25; TODO: verify 2015 NSE circular
+NIFTY,2015-10-01,2015-10-29,,2015-10-29,25,true,PLACEHOLDER - Existing Oct-2015 expiry kept lot=25 until expiry; TODO: verify circular
+NIFTY,2015-10-01,2015-10-29,2015-10-30,,75,true,PLACEHOLDER - Newly introduced Nov/Dec-2015 expiries opened at lot=75; TODO: verify circular
+NIFTY,2015-10-30,2021-03-31,,,75,true,PLACEHOLDER - Legacy NIFTY lot=75; TODO: verify pre-2021 circulars
+NIFTY,2021-04-01,2021-06-24,,2021-06-30,75,true,NSE/FAOP/47854 (31-Mar-2021): Apr/May/Jun 2021 expiries retained lot=75 until Jun expiry
+NIFTY,2021-04-01,2021-06-24,2021-07-01,,50,true,NSE/FAOP/47854 (31-Mar-2021 eff 30-Apr-2021): Jul-2021+ new contracts generated at lot=50
+NIFTY,2021-06-25,2024-04-25,,,50,true,NSE/FAOP/47854 regime lot=50; TODO: verify exact Apr-2024 revision circular
+NIFTY,2024-04-26,2024-11-21,,,25,true,Empirical FUTIDX/UDiFF transition effective 26-Apr-2024 (all open expiries from May-2024 at lot=25); TODO: verify circular
+NIFTY,2024-11-22,2024-12-26,,2024-12-31,25,true,NSE/FAOP/64625 (18-Oct-2024 eff 20-Nov-2024): Nov/Dec-2024 expiries retained lot=25
+NIFTY,2024-11-22,2024-12-26,2025-01-01,2025-01-29,75,true,NSE/FAOP/64625: newly introduced Jan-2025 weeklies opened at lot=75
+NIFTY,2024-11-22,2024-12-26,2025-01-30,2025-01-30,25,true,NSE/FAOP/64625: pre-existing 30-Jan-2025 3-month monthly contract kept lot=25 until expiry (UDiFF verified)
+NIFTY,2024-11-22,2024-12-26,2025-01-31,2025-02-28,75,true,NSE/FAOP/64625: newly introduced Feb-2025 monthly opened at lot=75
+NIFTY,2024-11-22,2024-12-26,2025-03-01,,25,true,NSE/FAOP/64625: existing pre-revision 2025+ quarterly/LEAP contracts retained lot=25 until Dec-26 close
+NIFTY,2024-12-27,2025-01-30,,2025-01-29,75,true,NSE/FAOP/64625: Jan-2025 weeklies at lot=75 (matches UDiFF NewBrdLotQty)
+NIFTY,2024-12-27,2025-01-30,2025-01-30,2025-01-30,25,true,NSE/FAOP/64625: existing 30-Jan-2025 3-month monthly contract kept lot=25 until expiry (UDiFF verified)
+NIFTY,2024-12-27,2025-01-30,2025-01-31,,75,true,NSE/FAOP/64625: Feb-2025+ and re-standardized quarterly/LEAP expiries at lot=75 (UDiFF verified)
+NIFTY,2025-01-31,2025-10-28,,,75,true,Post-transition NIFTY lot=75 across all active series
+NIFTY,2025-10-29,2025-12-30,,2025-12-30,75,true,NSE/FAOP/70616 (03-Oct-2025 eff 28-Oct-2025 EOD): expiries <= 30-Dec-2025 retained lot=75
+NIFTY,2025-10-29,2025-12-30,2025-12-31,2026-02-28,65,true,NSE/FAOP/70616: newly introduced 06-Jan-2026..Feb-2026 contracts opened at lot=65 (UDiFF verified)
+NIFTY,2025-10-29,2025-12-30,2026-03-01,,75,true,NSE/FAOP/70616: pre-existing quarterly/semi-annual 2026-03+ contracts retained lot=75 until 30-Dec-2025 close
+NIFTY,2025-12-31,,,,65,true,NSE/FAOP/70616 (post-30-Dec-2025 revision): all active NIFTY series standardized at lot=65 (UDiFF verified)

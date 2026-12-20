@@ -269,31 +269,33 @@ def _infer_forward_curve_frame(
     chain_df: pl.DataFrame,
     config: StrategyConfig,
     *,
-    price_source: Literal["close", "mid"],
+    price_source: Literal["close", "settle_price", "mid"],
 ) -> pl.DataFrame:
     """Resolve same-day forward price ``F`` per ``(trade_date, expiry_date)`` without lookahead.
 
     Priority order per ``(trade_date, expiry_date)``:
       1. Observed monthly ``FUTIDX`` contract price (``FUTIDX``).
-      2. Put-call parity implied forward from near-ATM CE/PE pairs (``PCP_IMPLIED``).
+      2. Put-call parity implied forward from near-ATM CE/PE pairs (``PCP_IMPLIED``),
+         preferring actively traded (``volume_contracts > 0``) pairs cleanly over stale rows.
       3. Theoretical cost-of-carry forward ``spot * exp((r - q) * T)`` (``CARRY_THEORETICAL``).
     """
     r = config.pricing.risk_free_rate
     q = config.pricing.dividend_yield
     cal_days = float(config.pricing.calendar_days_per_year)
 
-    fut_forwards = (
-        chain_df.filter(pl.col("instrument_type") == "FUTIDX")
-        .group_by(["trade_date", "expiry_date"])
-        .agg(pl.col("close").first().alias("fut_forward"))
-    )
-
     price_expr = (
         pl.when((pl.col("bid") > 0.0) & (pl.col("ask") >= pl.col("bid")))
         .then(0.5 * (pl.col("bid") + pl.col("ask")))
         .otherwise(pl.col("close"))
         if price_source == "mid"
-        else pl.col("close")
+        else (pl.col("settle_price") if price_source == "settle_price" else pl.col("close"))
+    )
+
+    fut_forwards = (
+        chain_df.filter(pl.col("instrument_type") == "FUTIDX")
+        .with_columns(price_expr.alias("_fut_px"))
+        .group_by(["trade_date", "expiry_date"])
+        .agg(pl.col("_fut_px").first().alias("fut_forward"))
     )
 
     opt_quotes = chain_df.filter(pl.col("instrument_type") == "OPTIDX").with_columns(
@@ -306,6 +308,7 @@ def _infer_forward_curve_frame(
             "dte",
             "strike_price",
             "underlying_spot",
+            pl.col("volume_contracts").alias("ce_vol"),
             pl.col("ref_px").alias("ce_px"),
         ]
     )
@@ -314,11 +317,13 @@ def _infer_forward_curve_frame(
             "trade_date",
             "expiry_date",
             "strike_price",
+            pl.col("volume_contracts").alias("pe_vol"),
             pl.col("ref_px").alias("pe_px"),
         ]
     )
 
-    pcp_pairs = (
+    pcp_band_tol = 0.015
+    paired = (
         calls.join(puts, on=["trade_date", "expiry_date", "strike_price"], how="inner")
         .filter((pl.col("ce_px") > 0.0) & (pl.col("pe_px") > 0.0))
         .with_columns(
@@ -328,23 +333,41 @@ def _infer_forward_curve_frame(
                 + ((pl.col("dte").cast(pl.Float64) / cal_days) * r).exp()
                 * (pl.col("ce_px") - pl.col("pe_px"))
             ).alias("pcp_f"),
+            (
+                pl.col("underlying_spot")
+                * (((pl.col("dte").cast(pl.Float64) / cal_days) * (r - q)).exp())
+            ).alias("carry_f"),
+            ((pl.col("ce_vol") > 0) & (pl.col("pe_vol") > 0)).alias("both_traded"),
         )
-        .filter(pl.col("pcp_f") > 0.0)
+        .filter(
+            (pl.col("pcp_f") > 0.0)
+            & (pl.col("carry_f") > 0.0)
+            & (((pl.col("pcp_f") - pl.col("carry_f")).abs() / pl.col("carry_f")) <= pcp_band_tol)
+        )
         .sort(["trade_date", "expiry_date", "abs_moneyness"])
+    )
+    pcp_liquid = (
+        paired.filter(pl.col("both_traded"))
         .group_by(["trade_date", "expiry_date"])
-        .agg(pl.col("pcp_f").head(5).median().alias("pcp_forward"))
+        .agg(
+            pl.len().alias("_pcp_pair_count"),
+            pl.col("pcp_f").head(5).median().alias("pcp_liquid_forward"),
+        )
+        .filter(pl.col("_pcp_pair_count") >= 2)
+        .drop("_pcp_pair_count")
     )
 
     expiries = (
         chain_df.select(["trade_date", "expiry_date", "dte", "underlying_spot"])
         .unique(subset=["trade_date", "expiry_date"])
         .join(fut_forwards, on=["trade_date", "expiry_date"], how="left")
-        .join(pcp_pairs, on=["trade_date", "expiry_date"], how="left")
+        .join(pcp_liquid, on=["trade_date", "expiry_date"], how="left")
         .with_columns(
+            pl.col("pcp_liquid_forward").alias("pcp_forward"),
             (
                 pl.col("underlying_spot")
                 * (((pl.col("dte").cast(pl.Float64) / cal_days) * (r - q)).exp())
-            ).alias("carry_forward")
+            ).alias("carry_forward"),
         )
         .with_columns(
             pl.coalesce(["fut_forward", "pcp_forward", "carry_forward"]).alias("forward_price"),
@@ -364,7 +387,7 @@ def enrich_chain_with_black76(
     chain_df: pl.DataFrame,
     config: StrategyConfig,
     *,
-    price_source: Literal["close", "mid"] = "close",
+    price_source: Literal["close", "settle_price", "mid"] = "close",
 ) -> pl.DataFrame:
     """Attach Black-76 forward prices, IVs, Greeks, and spot-BS divergence flags to an EOD chain.
 
@@ -413,6 +436,8 @@ def enrich_chain_with_black76(
             close_arr = base.get_column("close").to_numpy()[opt_idx]
             valid_quote = (bid_arr > 0.0) & (ask_arr >= bid_arr)
             mkt_px = np.where(valid_quote, 0.5 * (bid_arr + ask_arr), close_arr)
+        elif price_source == "settle_price":
+            mkt_px = base.get_column("settle_price").to_numpy()[opt_idx]
         else:
             mkt_px = base.get_column("close").to_numpy()[opt_idx]
 
@@ -484,20 +509,21 @@ def filter_liquid_options(
     enriched_df: pl.DataFrame,
     *,
     filter_config: LiquidityFilterConfig = DEFAULT_LIQUIDITY_FILTER,
-    price_source: Literal["close", "mid"] = "close",
+    price_source: Literal["close", "settle_price", "mid"] = "close",
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Filter illiquid/stale option rows prior to ATM and skew fitting and log per-day stats.
 
-    Returns:
-        ``(liquid_options_df, per_day_counts_df)`` where ``liquid_options_df`` retains
-        only active options passing liquidity, staleness, and IV-solver checks.
+    Counts IV-solver failures strictly over actively traded options matching
+    ``quality.py`` (``dte >= min_dte``, ``volume_contracts >= min_volume_contracts``,
+    and positive reference price), preventing untraded stale deep-ITM quotes from
+    inflating the failure rate denominator.
     """
     ref_px_expr = (
         pl.when((pl.col("bid") > 0.0) & (pl.col("ask") >= pl.col("bid")))
         .then(0.5 * (pl.col("bid") + pl.col("ask")))
         .otherwise(pl.col("close"))
         if price_source == "mid"
-        else pl.col("close")
+        else (pl.col("settle_price") if price_source == "settle_price" else pl.col("close"))
     )
     mid_quote = 0.5 * (pl.col("bid") + pl.col("ask"))
     rel_spread_expr = (
@@ -529,9 +555,13 @@ def filter_liquid_options(
         & pl.col("forward_price").is_not_null()
     )
 
-    active_cond = pl.col("dte") >= filter_config.min_dte
-    iv_fail_cond = active_cond & pl.col("implied_vol").is_null()
-    liq_drop_cond = active_cond & pl.col("implied_vol").is_not_null() & (~liquid_cond)
+    active_traded_cond = (
+        (pl.col("dte") >= filter_config.min_dte)
+        & (pl.col("volume_contracts") >= filter_config.min_volume_contracts)
+        & (pl.col("_ref_px") > 0.0)
+    )
+    iv_fail_cond = active_traded_cond & pl.col("implied_vol").is_null()
+    liq_drop_cond = (pl.col("dte") >= filter_config.min_dte) & (~iv_fail_cond) & (~liquid_cond)
 
     per_day_counts = (
         enriched_df.group_by("trade_date")
@@ -540,7 +570,10 @@ def filter_liquid_options(
             (pl.col("instrument_type") == "FUTIDX").sum().cast(pl.Int64).alias("fut_rows"),
             (pl.col("instrument_type") == "OPTIDX").sum().cast(pl.Int64).alias("opt_rows"),
             (
-                (pl.col("instrument_type") == "OPTIDX") & (pl.col("dte") >= filter_config.min_dte)
+                (pl.col("instrument_type") == "OPTIDX")
+                & (pl.col("dte") >= filter_config.min_dte)
+                & (pl.col("volume_contracts") >= filter_config.min_volume_contracts)
+                & (ref_px_expr > 0.0)
             )
             .sum()
             .cast(pl.Int64)
@@ -667,13 +700,46 @@ def compute_expiry_surface_metrics(
         return empty_per_exp, empty_cm
 
     with_dist = liquid_opt_df.with_columns(
-        (pl.col("strike_price") - pl.col("forward_price")).abs().alias("abs_fwd_dist")
+        (pl.col("strike_price") - pl.col("forward_price")).abs().alias("abs_fwd_dist"),
+        (
+            (pl.col("strike_price") - pl.col("forward_price")).abs()
+            / pl.col("forward_price").clip(lower_bound=1.0)
+        ).alias("rel_fwd_dist"),
+    )
+
+    near_atm_paired = (
+        with_dist.filter(pl.col("rel_fwd_dist") <= 0.02)
+        .group_by(["trade_date", "expiry_date", "strike_price"])
+        .agg(
+            (pl.col("option_type") == "CE").any().alias("_has_ce"),
+            (pl.col("option_type") == "PE").any().alias("_has_pe"),
+            pl.col("abs_fwd_dist").first().alias("_abs_dist"),
+        )
+        .sort(["trade_date", "expiry_date", "_abs_dist", "strike_price"])
+        .group_by(["trade_date", "expiry_date"], maintain_order=True)
+        .agg(
+            pl.col("_has_ce").any().alias("_exp_has_ce"),
+            pl.col("_has_pe").any().alias("_exp_has_pe"),
+            pl.col("strike_price").filter(pl.col("_has_ce") & pl.col("_has_pe")).first().alias(
+                "_paired_atm_k"
+            ),
+        )
+        .filter(
+            pl.col("_exp_has_ce")
+            & pl.col("_exp_has_pe")
+            & pl.col("_paired_atm_k").is_not_null()
+        )
+        .select(["trade_date", "expiry_date", pl.col("_paired_atm_k").alias("atm_strike_cand")])
+    )
+
+    with_dist = with_dist.join(
+        near_atm_paired, on=["trade_date", "expiry_date"], how="inner"
     ).sort(["trade_date", "expiry_date", "abs_fwd_dist", "strike_price"])
 
     per_expiry_atm = with_dist.group_by(["trade_date", "expiry_date", "expiry_type", "dte"]).agg(
-        pl.col("strike_price").first().alias("atm_strike_cand"),
+        pl.col("atm_strike_cand").first().alias("atm_strike_cand"),
         pl.col("implied_vol")
-        .filter(pl.col("strike_price") == pl.col("strike_price").first())
+        .filter(pl.col("strike_price") == pl.col("atm_strike_cand"))
         .mean()
         .alias("expiry_atm_iv"),
     )
@@ -1010,7 +1076,7 @@ def build_daily_features_with_report(
     config: StrategyConfig,
     *,
     min_iv_rank_history_days: int = 20,
-    price_source: Literal["close", "mid"] = "close",
+    price_source: Literal["close", "settle_price", "mid"] = "close",
     filter_config: LiquidityFilterConfig | None = None,
     target_cm_days: float = DEFAULT_CONSTANT_MATURITY_DAYS,
     max_expected_calendar_gap_days: int = DEFAULT_MAX_CALENDAR_GAP_DAYS,
@@ -1190,7 +1256,7 @@ def build_daily_market_features(
     config: StrategyConfig,
     *,
     min_iv_rank_history_days: int = 20,
-    price_source: Literal["close", "mid"] = "close",
+    price_source: Literal["close", "settle_price", "mid"] = "close",
 ) -> pl.DataFrame:
     """Build the strictly point-in-time daily research feature table from EOD option/futures data.
 

@@ -154,7 +154,21 @@ class ProxyQuoteConfig(BaseModel):
 
     spread_bps: float = Field(ge=0.0, le=5000.0)
     min_spread_inr: float = Field(ge=0.0)
+    futures_spread_bps: float | None = Field(default=None, ge=0.0, le=5000.0)
+    futures_min_spread_inr: float | None = Field(default=None, ge=0.0)
     tick_size: float = Field(gt=0.0)
+
+    @property
+    def effective_futures_spread_bps(self) -> float:
+        return self.futures_spread_bps if self.futures_spread_bps is not None else self.spread_bps
+
+    @property
+    def effective_futures_min_spread_inr(self) -> float:
+        return (
+            self.futures_min_spread_inr
+            if self.futures_min_spread_inr is not None
+            else self.min_spread_inr
+        )
 
 
 class BhavcopyConfig(BaseModel):

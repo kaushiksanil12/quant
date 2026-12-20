@@ -69,7 +69,7 @@ class ReferenceLookupError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class LotSizeRuleRow:
-    """Single effective-dated contract multiplier rule."""
+    """Effective-dated contract multiplier rule, optionally scoped by expiry series."""
 
     symbol: str
     effective_from: date
@@ -77,11 +77,20 @@ class LotSizeRuleRow:
     lot_size: int
     is_placeholder: bool
     source_note: str
+    expiry_from: date | None = None
+    expiry_to: date | None = None
 
     def applies_on(self, symbol: str, as_of_date: date) -> bool:
         if symbol.upper() != self.symbol:
             return False
         return is_date_in_effective_window(as_of_date, self.effective_from, self.effective_to)
+
+    def applies_to_contract(self, symbol: str, trade_date: date, expiry_date: date) -> bool:
+        if not self.applies_on(symbol, trade_date):
+            return False
+        if self.expiry_from is not None and expiry_date < self.expiry_from:
+            return False
+        return not (self.expiry_to is not None and expiry_date > self.expiry_to)
 
 
 @dataclass(frozen=True, slots=True)

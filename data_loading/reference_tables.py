@@ -102,6 +102,52 @@ def _validate_disjoint_ranges(
                 )
 
 
+def _validate_disjoint_contract_lot_ranges(rows: tuple[LotSizeRuleRow, ...]) -> None:
+    """Validate that no two lot-size rules share both a trade-date and expiry-date point."""
+    for row in rows:
+        if row.effective_to is not None and row.effective_to < row.effective_from:
+            raise ValueError(
+                f"nifty_lot_sizes ({row.symbol}): effective_to {row.effective_to} < "
+                f"effective_from {row.effective_from}."
+            )
+        if (
+            row.expiry_from is not None
+            and row.expiry_to is not None
+            and row.expiry_to < row.expiry_from
+        ):
+            raise ValueError(
+                f"nifty_lot_sizes ({row.symbol}): expiry_to {row.expiry_to} < "
+                f"expiry_from {row.expiry_from}."
+            )
+
+    for i in range(len(rows)):
+        r1 = rows[i]
+        for j in range(i + 1, len(rows)):
+            r2 = rows[j]
+            if r1.symbol != r2.symbol:
+                continue
+            td_overlap = (
+                (r2.effective_to is None or r1.effective_from <= r2.effective_to)
+                and (r1.effective_to is None or r2.effective_from <= r1.effective_to)
+            )
+            if not td_overlap:
+                continue
+            exp_overlap = (
+                (r2.expiry_to is None or r1.expiry_from is None or r1.expiry_from <= r2.expiry_to)
+                and (
+                    r1.expiry_to is None or r2.expiry_from is None or r2.expiry_from <= r1.expiry_to
+                )
+            )
+            if exp_overlap:
+                raise ValueError(
+                    f"nifty_lot_sizes ({r1.symbol}): overlapping rules "
+                    f"[{r1.effective_from}..{r1.effective_to}, "
+                    f"exp={r1.expiry_from}..{r1.expiry_to}] and "
+                    f"[{r2.effective_from}..{r2.effective_to}, "
+                    f"exp={r2.expiry_from}..{r2.expiry_to}]."
+                )
+
+
 def load_reference_tables(
     reference_dir: Path = DEFAULT_REFERENCE_DIR,
     *,
@@ -117,15 +163,14 @@ def load_reference_tables(
             lot_size=int(r["lot_size"]),
             is_placeholder=_parse_bool(r["is_placeholder"]),
             source_note=r["source_note"],
+            expiry_from=_parse_opt_date(r.get("expiry_from", "")),
+            expiry_to=_parse_opt_date(r.get("expiry_to", "")),
         )
         for r in lot_raw
     )
     if any(row.lot_size <= 0 for row in lot_rows):
         raise ValueError("All reference lot sizes must be positive integers.")
-    _validate_disjoint_ranges(
-        [(r.symbol, r.effective_from, r.effective_to) for r in lot_rows],
-        "nifty_lot_sizes",
-    )
+    _validate_disjoint_contract_lot_ranges(lot_rows)
 
     exp_raw = _read_csv_rows(reference_dir / "nifty_expiry_rules.csv")
     exp_rows = tuple(
@@ -211,9 +256,34 @@ def resolve_lot_size_on_date(
     """Resolve point-in-time contract lot size strictly from rules active on ``trade_date``."""
     sym = symbol.upper()
     matches = [row for row in tables.lot_sizes if row.applies_on(sym, trade_date)]
+    if not matches:
+        raise ReferenceLookupError(
+            f"Expected >= 1 lot-size rule for {sym} on {trade_date.isoformat()}, found 0."
+        )
+    distinct = {row.lot_size for row in matches}
+    if len(distinct) > 1:
+        raise ReferenceLookupError(
+            f"Multiple conflicting lot-size rules apply for {sym} on {trade_date.isoformat()}; "
+            "pass expiry_date to resolve_lot_size_for_contract()."
+        )
+    return matches[0].lot_size
+
+
+def resolve_lot_size_for_contract(
+    tables: ReferenceTables,
+    symbol: str,
+    trade_date: date,
+    expiry_date: date,
+) -> int:
+    """Resolve point-in-time contract lot size for ``(symbol, trade_date, expiry_date)``."""
+    sym = symbol.upper()
+    matches = [
+        row for row in tables.lot_sizes if row.applies_to_contract(sym, trade_date, expiry_date)
+    ]
     if len(matches) != 1:
         raise ReferenceLookupError(
-            f"Expected 1 lot-size rule for {sym} on {trade_date.isoformat()}, found {len(matches)}."
+            f"Expected 1 lot-size rule for {sym} on trade_date={trade_date.isoformat()}, "
+            f"expiry_date={expiry_date.isoformat()}, found {len(matches)}."
         )
     return matches[0].lot_size
 

@@ -94,6 +94,9 @@ class ForecastModelService:
         strategy_config: StrategyConfig | None = None,
         horizon_days: int | None = None,
         primary_model: Literal["har_rv", "naive", "ewma"] | None = None,
+        expanding_window: bool | None = None,
+        fit_in_log_space: bool | None = None,
+        allow_partial_final_test: bool | None = None,
     ) -> WalkForwardEvaluationOutput:
         """Run purged & embargoed walk-forward RV forecasting without future leakage."""
         mcfg = self.get_model_config()
@@ -101,9 +104,22 @@ class ForecastModelService:
         eff_model: Literal["har_rv", "naive", "ewma"] = (
             primary_model if primary_model is not None else mcfg.primary_model
         )
+        eff_expanding = (
+            expanding_window if expanding_window is not None else mcfg.expanding_window
+        )
+        eff_log = (
+            fit_in_log_space if fit_in_log_space is not None else mcfg.fit_in_log_space
+        )
+        eff_partial = (
+            allow_partial_final_test
+            if allow_partial_final_test is not None
+            else mcfg.allow_partial_final_test
+        )
         if strategy_config is not None:
             wf_cfg = PurgedWalkForwardConfig.from_strategy_config(
-                strategy_config, horizon_days=eff_h
+                strategy_config,
+                horizon_days=eff_h,
+                expanding=eff_expanding,
             )
         else:
             wf_cfg = PurgedWalkForwardConfig(
@@ -113,11 +129,15 @@ class ForecastModelService:
                 horizon_days=eff_h,
                 purge_days=eff_h,
                 embargo_days=eff_h,
+                expanding=eff_expanding,
             )
         har_cfg = HarRvConfig(
             weekly_lag=mcfg.weekly_lag,
             monthly_lag=mcfg.monthly_lag,
             horizon_days=eff_h,
+            ridge_alpha=mcfg.ridge_alpha,
+            fit_in_log_space=eff_log,
+            min_forecast_vol=mcfg.min_forecast_vol,
         )
         return run_purged_walk_forward_rv(
             dates=dates,
@@ -125,6 +145,7 @@ class ForecastModelService:
             wf_config=wf_cfg,
             har_config=har_cfg,
             primary_model=eff_model,
+            allow_partial_final_test=eff_partial,
         )
 
     def forecast_walk_forward(

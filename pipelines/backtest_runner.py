@@ -119,8 +119,27 @@ def format_backtest_summary_report(
                 f"| Total Return (%) | {m.gross.total_return_pct:.2f}% | "
                 f"{m.net.total_return_pct:.2f}% |"
             ),
-            f"| CAGR (%) | {m.gross.cagr_pct:.2f}% | {m.net.cagr_pct:.2f}% |",
-            f"| Sharpe Ratio | {m.gross.sharpe_ratio:.3f} | {m.net.sharpe_ratio:.3f} |",
+            f"| CAGR (Total Capital, %) | {m.gross.cagr_pct:.2f}% | {m.net.cagr_pct:.2f}% |",
+            (
+                f"| Collateralized Total CAGR (w/ "
+                f"{m.net.excess_risk_free_rate_annual * 100.0:.1f}% Idle Cash, %) | "
+                f"{m.gross.collateralized_cagr_pct:.2f}% | "
+                f"{m.net.collateralized_cagr_pct:.2f}% |"
+            ),
+            (
+                f"| Derivatives Sharpe Ratio (vs Cash) | "
+                f"{m.gross.sharpe_ratio:.3f} | {m.net.sharpe_ratio:.3f} |"
+            ),
+            (
+                f"| Funding-Adjusted Excess Sharpe (Active Margin "
+                f"{m.net.excess_risk_free_rate_annual * 100.0:.1f}%) | "
+                f"{m.gross.excess_sharpe_ratio:.3f} | {m.net.excess_sharpe_ratio:.3f} |"
+            ),
+            (
+                f"| Avg Active Required Margin (INR) | "
+                f"{m.exposure.avg_active_required_margin_inr:,.2f} | "
+                f"{m.exposure.avg_active_required_margin_inr:,.2f} |"
+            ),
             f"| Sortino Ratio | {m.gross.sortino_ratio:.3f} | {m.net.sortino_ratio:.3f} |",
             (
                 f"| Max Drawdown (%) | {m.gross.max_drawdown_pct:.2f}% | "
@@ -251,6 +270,8 @@ def run_backtest_pipeline(
                 LotSizeEffectiveRule(
                     effective_from=row.effective_from,
                     effective_to=row.effective_to,
+                    expiry_from=row.expiry_from,
+                    expiry_to=row.expiry_to,
                     lot_size=row.lot_size,
                 )
                 for row in sorted(
@@ -272,9 +293,16 @@ def run_backtest_pipeline(
         logger.info(cov_banner)
         print(cov_banner)
 
-    enriched_chain = processing_svc.enrich_chain(raw_chain, eff_strat)
+    feat_price_source: Literal["close", "settle_price", "mid"] = (
+        "settle_price"
+        if eff_run.fill_price_mode == FillPriceMode.SETTLE
+        else ("mid" if eff_run.fill_price_mode == FillPriceMode.MID else "close")
+    )
+    enriched_chain = processing_svc.enrich_chain(
+        raw_chain, eff_strat, price_source=feat_price_source
+    )
     daily_features, quality_report = processing_svc.build_daily_features(
-        enriched_chain, eff_strat
+        enriched_chain, eff_strat, price_source=feat_price_source
     )
 
     if oos_forecasts_path is not None:

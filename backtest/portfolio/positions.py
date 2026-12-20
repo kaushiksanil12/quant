@@ -32,16 +32,25 @@ class PositionStructureType(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class LotSizeEffectiveRule:
-    """Optional effective-date rule for historical NIFTY contract lot-size changes."""
+    """Optional effective-date and contract-series rule for NIFTY contract lot sizes."""
 
     effective_from: date
     lot_size: int
     effective_to: date | None = None
+    expiry_from: date | None = None
+    expiry_to: date | None = None
 
-    def applies_on(self, as_of_date: date) -> bool:
+    def applies_on(self, as_of_date: date, *, expiry_date: date | None = None) -> bool:
         if as_of_date < self.effective_from:
             return False
-        return not (self.effective_to is not None and as_of_date > self.effective_to)
+        if self.effective_to is not None and as_of_date > self.effective_to:
+            return False
+        if expiry_date is not None:
+            if self.expiry_from is not None and expiry_date < self.expiry_from:
+                return False
+            if self.expiry_to is not None and expiry_date > self.expiry_to:
+                return False
+        return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,22 +159,30 @@ def resolve_point_in_time_lot_size(
     *,
     as_of_date: date,
     config: StrategyConfig,
+    expiry_date: date | None = None,
     market_bar_lot_size: int | None = None,
     lot_size_schedule: Sequence[LotSizeEffectiveRule] | None = None,
 ) -> int:
     """Resolve point-in-time contract lot size without lookahead.
 
     Priority order:
-      1. Explicit effective-dated ``lot_size_schedule`` (useful when modeling NSE lot
-         size transitions over historical regimes).
+      1. Explicit effective-dated (and contract-series expiry-filtered) ``lot_size_schedule``.
       2. ``market_bar_lot_size`` observed on ``as_of_date`` in market data.
       3. ``config.universe.default_lot_size``.
     """
     if lot_size_schedule:
-        matches = [rule.lot_size for rule in lot_size_schedule if rule.applies_on(as_of_date)]
-        if len(matches) > 1:
-            raise ValueError(f"Multiple lot size rules match {as_of_date.isoformat()}: {matches}")
-        if len(matches) == 1:
+        matches = [
+            rule.lot_size
+            for rule in lot_size_schedule
+            if rule.applies_on(as_of_date, expiry_date=expiry_date)
+        ]
+        distinct = set(matches)
+        if len(distinct) > 1:
+            raise ValueError(
+                f"Multiple conflicting lot size rules match {as_of_date.isoformat()} "
+                f"(expiry={expiry_date}): {matches}"
+            )
+        if len(matches) >= 1:
             return int(matches[0])
 
     if market_bar_lot_size is not None and market_bar_lot_size > 0:
@@ -428,13 +445,24 @@ def resolve_forward_for_expiry_day(
     *,
     expiry_date: date,
     config: StrategyConfig,
+    price_field: str = "settle_price",
 ) -> float:
     """Resolve same-day forward ``F`` for ``expiry_date`` from ``day_chain``."""
+    if "forward_price" in day_chain.columns:
+        exp_f = day_chain.filter(
+            (pl.col("expiry_date") == expiry_date) & pl.col("forward_price").is_not_null()
+        )
+        if exp_f.height > 0:
+            f_cached = float(exp_f["forward_price"][0])
+            if np.isfinite(f_cached) and f_cached > 0.0:
+                return f_cached
+
     fut_rows = day_chain.filter(
         (pl.col("instrument_type") == "FUTIDX") & (pl.col("expiry_date") == expiry_date)
     )
     if fut_rows.height > 0:
-        f_val = float(fut_rows["close"][0])
+        col_name = price_field if price_field in fut_rows.columns else "close"
+        f_val = float(fut_rows[col_name][0])
         if np.isfinite(f_val) and f_val > 0.0:
             return f_val
 

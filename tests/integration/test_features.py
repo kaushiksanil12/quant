@@ -33,6 +33,10 @@ from data_processing import (
     query_daily_features_duckdb,
     write_daily_features_parquet,
 )
+from data_processing.chain_features import (
+    compute_expiry_surface_metrics,
+    filter_liquid_options,
+)
 from models.config import load_strategy_config
 
 
@@ -581,3 +585,168 @@ def test_feature_layer_detects_full_sample_lookahead_leak() -> None:
     assert float(max_raw) > 1e-6
     with pytest.raises(AssertionError):
         assert_frame_equal(leaked_slice, clean_trunc)
+
+
+def test_traded_only_iv_failure_denominator_settle_pcp_and_atm_liquidity_guards(
+    default_strategy_config: StrategyConfig,
+) -> None:
+    """Verify traded-only IV failure denominator, settle PCP outlier guard, & ATM pairing."""
+    td = date(2024, 3, 14)
+    exp_monthly = date(2024, 4, 25)
+    exp_dead_weekly = date(2024, 4, 18)
+    exp_noisy_weekly = date(2024, 3, 21)
+    spot = 22000.0
+    r = default_strategy_config.pricing.risk_free_rate
+    q = default_strategy_config.pricing.dividend_yield
+    rows: list[dict[str, object]] = []
+
+    def _add_opt(
+        *,
+        exp: date,
+        dte: int,
+        strike: float,
+        opt: str,
+        close_px: float,
+        settle_px: float,
+        vol: int,
+        oi: int = 1000,
+    ) -> None:
+        sym = f"NIFTY_{exp.strftime('%Y%m%d')}_{int(strike)}_{opt}"
+        rows.append(
+            {
+                "trade_date": td,
+                "symbol": "NIFTY",
+                "contract_symbol": sym,
+                "instrument_type": "OPTIDX",
+                "expiry_date": exp,
+                "expiry_type": "MONTHLY" if exp == exp_monthly else "WEEKLY",
+                "dte": dte,
+                "strike_price": strike,
+                "option_type": opt,
+                "open": settle_px,
+                "high": settle_px,
+                "low": settle_px,
+                "close": close_px,
+                "settle_price": settle_px,
+                "bid": max(0.0, settle_px - 0.5),
+                "ask": settle_px + 0.5,
+                "volume_contracts": vol,
+                "open_interest_contracts": oi,
+                "oi_change_contracts": 0,
+                "lot_size": 50,
+                "turnover_inr": settle_px * vol * 50.0,
+                "underlying_spot": spot,
+            }
+        )
+
+    # Liquid Monthly: 3 ATM pairs + 8 zero-volume stale intrinsic-violating rows
+    t_m = 42.0 / 365.0
+    fwd_m = spot * float(np.exp((r - q) * t_m))
+    rows.append(
+        {
+            "trade_date": td,
+            "symbol": "NIFTY",
+            "contract_symbol": f"NIFTY_{exp_monthly.strftime('%Y%m%d')}_FUT",
+            "instrument_type": "FUTIDX",
+            "expiry_date": exp_monthly,
+            "expiry_type": "MONTHLY",
+            "dte": 42,
+            "strike_price": None,
+            "option_type": None,
+            "open": fwd_m,
+            "high": fwd_m,
+            "low": fwd_m,
+            "close": fwd_m,
+            "settle_price": fwd_m,
+            "bid": fwd_m - 0.5,
+            "ask": fwd_m + 0.5,
+            "volume_contracts": 50000,
+            "open_interest_contracts": 100000,
+            "oi_change_contracts": 0,
+            "lot_size": 50,
+            "turnover_inr": fwd_m * 50000.0 * 50.0,
+            "underlying_spot": spot,
+        }
+    )
+    for k in (21900.0, 22000.0, 22100.0):
+        c_px = float(black76_price(fwd_m, k, t_m, r, 0.16, True).item())
+        p_px = float(black76_price(fwd_m, k, t_m, r, 0.16, False).item())
+        _add_opt(
+            exp=exp_monthly, dte=42, strike=k, opt="CE", close_px=c_px, settle_px=c_px, vol=250
+        )
+        _add_opt(
+            exp=exp_monthly, dte=42, strike=k, opt="PE", close_px=p_px, settle_px=p_px, vol=250
+        )
+    for idx in range(8):
+        _add_opt(
+            exp=exp_monthly,
+            dte=42,
+            strike=20000.0 + 50.0 * idx,
+            opt="CE",
+            close_px=1.0,
+            settle_px=1.0,
+            vol=0,
+            oi=5000,
+        )
+
+    # Dead far-OTM weekly (1 single CE traded +15% OTM -> must never be selected as ATM)
+    _add_opt(
+        exp=exp_dead_weekly,
+        dte=35,
+        strike=25300.0,
+        opt="CE",
+        close_px=25.0,
+        settle_px=25.0,
+        vol=1,
+        oi=10,
+    )
+
+    # Noisy 1-pair weekly violating carry by > 2% -> PCP_IMPLIED must reject to CARRY_THEORETICAL
+    _add_opt(
+        exp=exp_noisy_weekly,
+        dte=7,
+        strike=22000.0,
+        opt="CE",
+        close_px=80.0,
+        settle_px=80.0,
+        vol=2,
+        oi=20,
+    )
+    _add_opt(
+        exp=exp_noisy_weekly,
+        dte=7,
+        strike=22000.0,
+        opt="PE",
+        close_px=650.0,
+        settle_px=650.0,
+        vol=2,
+        oi=20,
+    )
+
+    raw_df = pl.DataFrame(rows, schema=DERIVATIVE_TICK_POLARS_SCHEMA)
+    enriched = enrich_chain_with_black76(
+        raw_df, default_strategy_config, price_source="settle_price"
+    )
+
+    noisy_src = (
+        enriched.filter(pl.col("expiry_date") == exp_noisy_weekly)
+        .get_column("forward_source")
+        .unique()
+        .to_list()
+    )
+    assert noisy_src == ["CARRY_THEORETICAL"]
+
+    liquid_df, counts_df = filter_liquid_options(
+        enriched,
+        filter_config=LiquidityFilterConfig(
+            min_volume_contracts=1, min_open_interest_contracts=0
+        ),
+        price_source="settle_price",
+    )
+    assert counts_df.height == 1
+    assert counts_df.get_column("iv_solver_failures")[0] == 0
+    assert counts_df.get_column("iv_solver_failure_rate")[0] == pytest.approx(0.0, abs=1e-12)
+
+    per_exp, _ = compute_expiry_surface_metrics(liquid_df)
+    assert exp_dead_weekly not in per_exp.get_column("expiry_date").to_list()
+    assert exp_monthly in per_exp.get_column("expiry_date").to_list()

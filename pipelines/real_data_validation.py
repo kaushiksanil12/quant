@@ -8,8 +8,10 @@ import math
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
+import numpy.typing as npt
 import polars as pl
 from scipy.stats import spearmanr
 
@@ -40,6 +42,10 @@ class VixComparisonStats:
     mean_level_gap_pts: float
     median_level_gap_pts: float
     rmse_pts: float
+    n_diff_days: int = 0
+    daily_diff_pearson_corr: float = float("nan")
+    daily_diff_spearman_corr: float = float("nan")
+    five_day_diff_pearson_corr: float = float("nan")
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +71,21 @@ class RealDataValidationReport:
     stress_periods: tuple[StressPeriodCheck, ...]
     forward_source_by_year: pl.DataFrame
     report_text: str
+    yearly_vix_breakdown: pl.DataFrame | None = None
+    expiry_week_vix_breakdown: pl.DataFrame | None = None
+
+
+def _safe_pearson(x: npt.NDArray[np.float64], y: npt.NDArray[np.float64]) -> float:
+    if x.size >= 2 and float(np.std(x)) > 1e-12 and float(np.std(y)) > 1e-12:
+        return float(np.corrcoef(x, y)[0, 1])
+    return float("nan")
+
+
+def _safe_spearman(x: npt.NDArray[np.float64], y: npt.NDArray[np.float64]) -> float:
+    if x.size >= 2 and float(np.std(x)) > 1e-12 and float(np.std(y)) > 1e-12:
+        res = spearmanr(x, y)
+        return float(res.statistic)
+    return float("nan")
 
 
 def _compare_iv_col_with_vix(
@@ -76,6 +97,7 @@ def _compare_iv_col_with_vix(
         daily_features_df.select(["trade_date", iv_col])
         .join(vix_df.select(["trade_date", "india_vix"]), on="trade_date", how="inner")
         .drop_nulls()
+        .sort("trade_date")
         .with_columns((pl.col(iv_col) * 100.0).alias("iv_pct"))
     )
     if joined.height == 0:
@@ -94,14 +116,24 @@ def _compare_iv_col_with_vix(
     iv_pct = joined.get_column("iv_pct").to_numpy()
     vix = joined.get_column("india_vix").to_numpy()
     gap = iv_pct - vix
+    pearson = _safe_pearson(iv_pct, vix)
+    spearman = _safe_spearman(iv_pct, vix)
 
-    if joined.height >= 2 and float(np.std(iv_pct)) > 1e-12 and float(np.std(vix)) > 1e-12:
-        pearson = float(np.corrcoef(iv_pct, vix)[0, 1])
-        sp_res = spearmanr(iv_pct, vix)
-        spearman = float(sp_res.statistic)
+    if iv_pct.size >= 3:
+        d_iv = np.diff(iv_pct)
+        d_vix = np.diff(vix)
+        diff_pearson = _safe_pearson(d_iv, d_vix)
+        diff_spearman = _safe_spearman(d_iv, d_vix)
     else:
-        pearson = float("nan")
-        spearman = float("nan")
+        diff_pearson = float("nan")
+        diff_spearman = float("nan")
+
+    if iv_pct.size >= 7:
+        d5_iv = iv_pct[5:] - iv_pct[:-5]
+        d5_vix = vix[5:] - vix[:-5]
+        d5_pearson = _safe_pearson(d5_iv, d5_vix)
+    else:
+        d5_pearson = float("nan")
 
     return VixComparisonStats(
         iv_column=iv_col,
@@ -113,7 +145,101 @@ def _compare_iv_col_with_vix(
         mean_level_gap_pts=float(np.mean(gap)),
         median_level_gap_pts=float(np.median(gap)),
         rmse_pts=float(np.sqrt(np.mean(gap * gap))),
+        n_diff_days=max(0, int(joined.height) - 1),
+        daily_diff_pearson_corr=diff_pearson,
+        daily_diff_spearman_corr=diff_spearman,
+        five_day_diff_pearson_corr=d5_pearson,
     )
+
+
+def compute_vix_error_breakdowns(
+    daily_features_df: pl.DataFrame,
+    raw_chain: pl.DataFrame,
+    vix_df: pl.DataFrame,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Compute IV-vs-VIX correlation & error breakdowns by year and monthly expiry week."""
+    monthly_dte_df = (
+        raw_chain.filter(
+            (pl.col("instrument_type") == "OPTIDX")
+            & (pl.col("expiry_type") == "MONTHLY")
+            & (pl.col("dte") >= 0)
+        )
+        .group_by("trade_date")
+        .agg(pl.col("dte").min().alias("monthly_dte"))
+    )
+    base = (
+        daily_features_df.select(["trade_date", "atm_iv", "cm_30d_atm_iv"])
+        .join(vix_df.select(["trade_date", "india_vix"]), on="trade_date", how="inner")
+        .join(monthly_dte_df, on="trade_date", how="left")
+        .sort("trade_date")
+        .with_columns(
+            (pl.col("atm_iv") * 100.0).alias("atm_iv_pct"),
+            (pl.col("cm_30d_atm_iv") * 100.0).alias("cm30_iv_pct"),
+            (pl.col("atm_iv") * 100.0 - pl.col("atm_iv").shift(1) * 100.0).alias("d_atm"),
+            (pl.col("cm_30d_atm_iv") * 100.0 - pl.col("cm_30d_atm_iv").shift(1) * 100.0).alias(
+                "d_cm30"
+            ),
+            (pl.col("india_vix") - pl.col("india_vix").shift(1)).alias("d_vix"),
+            pl.col("trade_date").dt.year().cast(pl.Int32).alias("year"),
+            pl.when(pl.col("monthly_dte") == 0)
+            .then(pl.lit("EXPIRY_DAY (m_dte=0)"))
+            .when(pl.col("monthly_dte").is_between(1, 4))
+            .then(pl.lit("EXPIRY_WEEK (m_dte 1..4)"))
+            .when(pl.col("monthly_dte").is_between(5, 15))
+            .then(pl.lit("MID_MONTH (m_dte 5..15)"))
+            .otherwise(pl.lit("FAR_MONTH (m_dte > 15)"))
+            .alias("expiry_bucket"),
+        )
+    )
+
+    def _agg_slice(sub: pl.DataFrame, key_name: str, key_val: object) -> dict[str, object]:
+        valid_cm = sub.drop_nulls(subset=["cm30_iv_pct", "india_vix"])
+        valid_cm_d = valid_cm.drop_nulls(subset=["d_cm30", "d_vix"])
+        valid_atm = sub.drop_nulls(subset=["atm_iv_pct", "india_vix"])
+        valid_atm_d = valid_atm.drop_nulls(subset=["d_atm", "d_vix"])
+
+        cm_iv = valid_cm.get_column("cm30_iv_pct").to_numpy()
+        cm_vx = valid_cm.get_column("india_vix").to_numpy()
+        cm_gap = cm_iv - cm_vx
+        atm_iv = valid_atm.get_column("atm_iv_pct").to_numpy()
+        atm_vx = valid_atm.get_column("india_vix").to_numpy()
+        atm_gap = atm_iv - atm_vx
+
+        return {
+            key_name: key_val,
+            "n_days": int(valid_cm.height),
+            "atm_level_corr": _safe_pearson(atm_iv, atm_vx),
+            "atm_diff_corr": _safe_pearson(
+                valid_atm_d.get_column("d_atm").to_numpy(),
+                valid_atm_d.get_column("d_vix").to_numpy(),
+            ),
+            "atm_mean_gap": float(np.mean(atm_gap)) if atm_gap.size > 0 else float("nan"),
+            "atm_rmse": (
+                float(np.sqrt(np.mean(atm_gap * atm_gap))) if atm_gap.size > 0 else float("nan")
+            ),
+            "cm30_level_corr": _safe_pearson(cm_iv, cm_vx),
+            "cm30_diff_corr": _safe_pearson(
+                valid_cm_d.get_column("d_cm30").to_numpy(),
+                valid_cm_d.get_column("d_vix").to_numpy(),
+            ),
+            "cm30_mean_gap": float(np.mean(cm_gap)) if cm_gap.size > 0 else float("nan"),
+            "cm30_rmse": (
+                float(np.sqrt(np.mean(cm_gap * cm_gap))) if cm_gap.size > 0 else float("nan")
+            ),
+        }
+
+    yr_rows = [
+        _agg_slice(grp, "year", int(yr))
+        for (yr,), grp in base.group_by(["year"], maintain_order=True)
+    ]
+    yr_df = pl.DataFrame(yr_rows).sort("year") if yr_rows else pl.DataFrame()
+
+    b_rows = [
+        _agg_slice(grp, "expiry_bucket", str(bk))
+        for (bk,), grp in base.group_by(["expiry_bucket"], maintain_order=True)
+    ]
+    b_df = pl.DataFrame(b_rows) if b_rows else pl.DataFrame()
+    return yr_df, b_df
 
 
 def compute_forward_source_mix_by_year(enriched_df: pl.DataFrame) -> pl.DataFrame:
@@ -165,6 +291,7 @@ def validate_real_data_frame(
     strategy_config: StrategyConfig,
     vix_df: pl.DataFrame | None = None,
     filter_config: LiquidityFilterConfig | None = None,
+    price_source: Literal["close", "settle_price", "mid"] = "settle_price",
 ) -> RealDataValidationReport:
     """Validate real bhavcopy dataset coverage, IV-vs-VIX co-movement, stress, & forward sources."""
     if raw_chain.height == 0:
@@ -172,10 +299,13 @@ def validate_real_data_frame(
 
     processing_svc = DataProcessingService()
     eff_filter = filter_config if filter_config is not None else LiquidityFilterConfig()
-    enriched = processing_svc.enrich_chain(raw_chain, strategy_config)
+    enriched = processing_svc.enrich_chain(
+        raw_chain, strategy_config, price_source=price_source
+    )
     daily_feats, _ = processing_svc.build_daily_features(
         enriched,
         strategy_config,
+        price_source=price_source,
         filter_config=eff_filter,
     )
 
@@ -186,9 +316,12 @@ def validate_real_data_frame(
 
     atm_vix: VixComparisonStats | None = None
     cm30_vix: VixComparisonStats | None = None
+    yr_vix_df: pl.DataFrame | None = None
+    exp_vix_df: pl.DataFrame | None = None
     if vix_df is not None:
         atm_vix = _compare_iv_col_with_vix(daily_feats, vix_df, "atm_iv")
         cm30_vix = _compare_iv_col_with_vix(daily_feats, vix_df, "cm_30d_atm_iv")
+        yr_vix_df, exp_vix_df = compute_vix_error_breakdowns(daily_feats, raw_chain, vix_df)
 
     windows = (
         ("March 2020 (COVID Crash)", date(2020, 3, 1), date(2020, 3, 31)),
@@ -248,17 +381,70 @@ def validate_real_data_frame(
     else:
         for comp in (atm_vix, cm30_vix):
             assert comp is not None
-            corr_s = (
-                f"{comp.pearson_corr:.4f}" if math.isfinite(comp.pearson_corr) else "N/A"
-            )
+            corr_s = f"{comp.pearson_corr:.4f}" if math.isfinite(comp.pearson_corr) else "N/A"
             sp_s = f"{comp.spearman_corr:.4f}" if math.isfinite(comp.spearman_corr) else "N/A"
+            d_corr = (
+                f"{comp.daily_diff_pearson_corr:.4f}"
+                if math.isfinite(comp.daily_diff_pearson_corr)
+                else "N/A"
+            )
+            d_sp = (
+                f"{comp.daily_diff_spearman_corr:.4f}"
+                if math.isfinite(comp.daily_diff_spearman_corr)
+                else "N/A"
+            )
+            d5_corr = (
+                f"{comp.five_day_diff_pearson_corr:.4f}"
+                if math.isfinite(comp.five_day_diff_pearson_corr)
+                else "N/A"
+            )
             lines.append(
                 f"- `{comp.iv_column}` vs `india_vix` (n={comp.n_matched_days}): "
-                f"Pearson=`{corr_s}`, Spearman=`{sp_s}`, "
+                f"Level Pearson=`{corr_s}`, Spearman=`{sp_s}`, "
+                f"Daily-Diff Pearson=`{d_corr}`, Daily-Diff Spearman=`{d_sp}`, "
+                f"5d-Diff Pearson=`{d5_corr}`, "
                 f"mean_gap(IV-VIX)=`{comp.mean_level_gap_pts:+.2f}` pts, "
                 f"median_gap=`{comp.median_level_gap_pts:+.2f}` pts, "
                 f"RMSE=`{comp.rmse_pts:.2f}` pts"
             )
+
+        if yr_vix_df is not None and yr_vix_df.height > 0:
+            lines.extend(
+                [
+                    "",
+                    "### IV vs India VIX Error Breakdown By Year",
+                    "| Year | N | ATM Lvl | ATM Diff | ATM Gap | ATM RMSE | "
+                    "CM30 Lvl | CM30 Diff | CM30 Gap | CM30 RMSE |",
+                    "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+                ]
+            )
+            for row in yr_vix_df.iter_rows(named=True):
+                lines.append(
+                    f"| {row['year']} | {row['n_days']} | "
+                    f"{row['atm_level_corr']:.3f} | {row['atm_diff_corr']:.3f} | "
+                    f"{row['atm_mean_gap']:+.2f} | {row['atm_rmse']:.2f} | "
+                    f"{row['cm30_level_corr']:.3f} | {row['cm30_diff_corr']:.3f} | "
+                    f"{row['cm30_mean_gap']:+.2f} | {row['cm30_rmse']:.2f} |"
+                )
+
+        if exp_vix_df is not None and exp_vix_df.height > 0:
+            lines.extend(
+                [
+                    "",
+                    "### IV vs India VIX Breakdown By Monthly Expiry Cycle",
+                    "| Expiry Bucket | N | ATM Lvl | ATM Diff | ATM Gap | ATM RMSE | "
+                    "CM30 Lvl | CM30 Diff | CM30 Gap | CM30 RMSE |",
+                    "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+                ]
+            )
+            for row in exp_vix_df.iter_rows(named=True):
+                lines.append(
+                    f"| {row['expiry_bucket']} | {row['n_days']} | "
+                    f"{row['atm_level_corr']:.3f} | {row['atm_diff_corr']:.3f} | "
+                    f"{row['atm_mean_gap']:+.2f} | {row['atm_rmse']:.2f} | "
+                    f"{row['cm30_level_corr']:.3f} | {row['cm30_diff_corr']:.3f} | "
+                    f"{row['cm30_mean_gap']:+.2f} | {row['cm30_rmse']:.2f} |"
+                )
 
     report_text = "\n".join(lines) + "\n"
     return RealDataValidationReport(
@@ -270,6 +456,8 @@ def validate_real_data_frame(
         stress_periods=tuple(stress_checks),
         forward_source_by_year=fwd_mix,
         report_text=report_text,
+        yearly_vix_breakdown=yr_vix_df,
+        expiry_week_vix_breakdown=exp_vix_df,
     )
 
 
@@ -315,10 +503,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.vix_csv is not None
         else None
     )
+    val_price_src: Literal["close", "settle_price"] = (
+        "settle_price" if bhav_cfg.reference_price_mode == "SETTLE" else "close"
+    )
     report = validate_real_data_frame(
         raw_chain,
         strategy_config=strat_cfg,
         vix_df=vix_df,
+        price_source=val_price_src,
     )
     print(report.report_text)
     if args.output_report is not None:

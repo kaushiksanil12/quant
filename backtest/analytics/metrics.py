@@ -41,6 +41,8 @@ class ExposureMetrics:
     avg_margin_utilization_pct: float
     avg_active_margin_utilization_pct: float
     max_margin_utilization_pct: float
+    avg_required_margin_inr: float = 0.0
+    avg_active_required_margin_inr: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +62,14 @@ class PerformanceMetricsSet:
     max_drawdown_duration_days: int
     calmar_ratio: float
     trade_metrics: TradeMetrics
+    excess_sharpe_ratio: float = 0.0
+    excess_cagr_pct: float = 0.0
+    excess_risk_free_rate_annual: float = 0.0
+    collateralized_total_return_pct: float = 0.0
+    collateralized_cagr_pct: float = 0.0
+    return_on_avg_active_margin_pct: float = 0.0
+    ann_return_on_avg_active_margin_pct: float = 0.0
+    ann_return_on_avg_margin_pct: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,6 +314,10 @@ def compute_exposure_metrics_pure(
             float(np.mean(active_util)) * 100.0 if active_util.size > 0 else 0.0
         ),
         max_margin_utilization_pct=float(np.max(util)) * 100.0,
+        avg_required_margin_inr=float(np.mean(margin)),
+        avg_active_required_margin_inr=(
+            float(np.mean(margin[open_mask])) if np.any(open_mask) else 0.0
+        ),
     )
 
 
@@ -314,6 +328,11 @@ def compute_metrics_for_series_pure(
     daily_pnl_inr: npt.ArrayLike,
     trade_pnls_inr: npt.ArrayLike,
     risk_free_rate_annual: float = 0.0,
+    excess_risk_free_rate_annual: float | None = None,
+    required_margin_series_inr: npt.ArrayLike | None = None,
+    avg_required_margin_inr: float = 0.0,
+    avg_active_required_margin_inr: float = 0.0,
+    active_days_count: int = 0,
     trading_days_per_year: int = 252,
 ) -> PerformanceMetricsSet:
     """Compute a full ``PerformanceMetricsSet`` from daily PnL and closed-trade PnLs."""
@@ -327,7 +346,8 @@ def compute_metrics_for_series_pure(
     eq_daily = starting_capital_inr + np.cumsum(pnl)
     eq_with_init = np.concatenate([np.array([starting_capital_inr], dtype=np.float64), eq_daily])
     prev_eq = eq_with_init[:-1]
-    returns = np.where(prev_eq > _ZERO_EPS, pnl / np.where(prev_eq > _ZERO_EPS, prev_eq, 1.0), 0.0)
+    safe_prev_eq = np.where(prev_eq > _ZERO_EPS, prev_eq, 1.0)
+    returns = np.where(prev_eq > _ZERO_EPS, pnl / safe_prev_eq, 0.0)
 
     ending_eq = float(eq_with_init[-1])
     total_pnl = float(ending_eq - starting_capital_inr)
@@ -343,6 +363,49 @@ def compute_metrics_for_series_pure(
         risk_free_rate_annual=risk_free_rate_annual,
         trading_days_per_year=trading_days_per_year,
     )
+    eff_excess_rf = (
+        excess_risk_free_rate_annual
+        if excess_risk_free_rate_annual is not None
+        else risk_free_rate_annual
+    )
+    daily_rf = eff_excess_rf / float(trading_days_per_year)
+    if required_margin_series_inr is not None:
+        margin_arr = np.asarray(required_margin_series_inr, dtype=np.float64)
+        if margin_arr.shape != pnl.shape:
+            raise ValueError(
+                f"required_margin_series_inr shape {margin_arr.shape} must match {pnl.shape}."
+            )
+        blocked_cash = np.minimum(np.maximum(prev_eq, 0.0), np.maximum(margin_arr, 0.0))
+        idle_cash = np.maximum(0.0, prev_eq - blocked_cash)
+    else:
+        blocked_cash = np.zeros_like(prev_eq)
+        idle_cash = np.maximum(0.0, prev_eq)
+
+    # Unencumbered cash earns risk-free T-bill yield; only active margin pays opportunity cost.
+    excess_returns = np.where(
+        prev_eq > _ZERO_EPS,
+        (pnl - blocked_cash * daily_rf) / safe_prev_eq,
+        0.0,
+    )
+    collateralized_returns = np.where(
+        prev_eq > _ZERO_EPS,
+        (pnl + idle_cash * daily_rf) / safe_prev_eq,
+        0.0,
+    )
+    excess_sharpe = compute_sharpe_ratio_pure(
+        excess_returns,
+        risk_free_rate_annual=0.0,
+        trading_days_per_year=trading_days_per_year,
+    )
+    excess_cagr = compute_cagr_pure(excess_returns, trading_days_per_year=trading_days_per_year)
+    collat_cagr = compute_cagr_pure(
+        collateralized_returns, trading_days_per_year=trading_days_per_year
+    )
+    collat_total_ret = (
+        (float(np.prod(1.0 + collateralized_returns)) - 1.0) * 100.0
+        if collateralized_returns.size > 0
+        else 0.0
+    )
     sortino = compute_sortino_ratio_pure(
         returns,
         mar_annual=risk_free_rate_annual,
@@ -355,6 +418,29 @@ def compute_metrics_for_series_pure(
         trading_days_per_year=trading_days_per_year,
     )
     trade_stats = compute_trade_metrics_pure(trade_pnls_inr)
+
+    n_total_days = max(int(pnl.size), 1)
+    rom_active = (
+        (total_pnl / avg_active_required_margin_inr) * 100.0
+        if avg_active_required_margin_inr > _ZERO_EPS
+        else 0.0
+    )
+    ann_rom_active = (
+        (
+            total_pnl
+            * (float(trading_days_per_year) / float(max(active_days_count, 1)))
+            / avg_active_required_margin_inr
+        )
+        * 100.0
+        if avg_active_required_margin_inr > _ZERO_EPS and active_days_count > 0
+        else 0.0
+    )
+    ann_rom_all = (
+        (total_pnl * (float(trading_days_per_year) / float(n_total_days)) / avg_required_margin_inr)
+        * 100.0
+        if avg_required_margin_inr > _ZERO_EPS
+        else 0.0
+    )
 
     return PerformanceMetricsSet(
         scope=scope,
@@ -370,6 +456,14 @@ def compute_metrics_for_series_pure(
         max_drawdown_duration_days=dd_dur,
         calmar_ratio=calmar,
         trade_metrics=trade_stats,
+        excess_sharpe_ratio=excess_sharpe,
+        excess_cagr_pct=excess_cagr * 100.0,
+        excess_risk_free_rate_annual=eff_excess_rf,
+        collateralized_total_return_pct=collat_total_ret,
+        collateralized_cagr_pct=collat_cagr * 100.0,
+        return_on_avg_active_margin_pct=rom_active,
+        ann_return_on_avg_active_margin_pct=ann_rom_active,
+        ann_return_on_avg_margin_pct=ann_rom_all,
     )
 
 
@@ -385,6 +479,7 @@ def evaluate_backtest_metrics_pure(
     trade_gross_pnls_inr: npt.ArrayLike,
     trade_net_pnls_inr: npt.ArrayLike,
     risk_free_rate_annual: float = 0.0,
+    excess_risk_free_rate_annual: float | None = None,
     trading_days_per_year: int = 252,
 ) -> BacktestMetricsSummary:
     """Compute paired GROSS and NET backtest metrics over pure NumPy arrays."""
@@ -392,10 +487,12 @@ def evaluate_backtest_metrics_pure(
     net_pnl = np.asarray(daily_net_pnl_inr, dtype=np.float64)
     charges = np.asarray(daily_explicit_charges_inr, dtype=np.float64)
     slip = np.asarray(daily_slippage_inr, dtype=np.float64)
+    open_mask_arr = np.asarray(has_open_position_mask, dtype=np.bool_)
+    active_days = int(np.sum(open_mask_arr))
 
     net_equity_daily = starting_capital_inr + np.cumsum(net_pnl)
     exposure = compute_exposure_metrics_pure(
-        has_open_position_mask=has_open_position_mask,
+        has_open_position_mask=open_mask_arr,
         required_margin_inr=required_margin_inr,
         equity_inr=net_equity_daily,
     )
@@ -405,6 +502,11 @@ def evaluate_backtest_metrics_pure(
         daily_pnl_inr=gross_pnl,
         trade_pnls_inr=trade_gross_pnls_inr,
         risk_free_rate_annual=risk_free_rate_annual,
+        excess_risk_free_rate_annual=excess_risk_free_rate_annual,
+        required_margin_series_inr=required_margin_inr,
+        avg_required_margin_inr=exposure.avg_required_margin_inr,
+        avg_active_required_margin_inr=exposure.avg_active_required_margin_inr,
+        active_days_count=active_days,
         trading_days_per_year=trading_days_per_year,
     )
     net_set = compute_metrics_for_series_pure(
@@ -413,6 +515,11 @@ def evaluate_backtest_metrics_pure(
         daily_pnl_inr=net_pnl,
         trade_pnls_inr=trade_net_pnls_inr,
         risk_free_rate_annual=risk_free_rate_annual,
+        excess_risk_free_rate_annual=excess_risk_free_rate_annual,
+        required_margin_series_inr=required_margin_inr,
+        avg_required_margin_inr=exposure.avg_required_margin_inr,
+        avg_active_required_margin_inr=exposure.avg_active_required_margin_inr,
+        active_days_count=active_days,
         trading_days_per_year=trading_days_per_year,
     )
 
@@ -445,6 +552,14 @@ def metrics_summary_to_polars(summary: BacktestMetricsSummary) -> pl.DataFrame:
                 "cagr_pct": m_set.cagr_pct,
                 "annualized_vol_pct": m_set.annualized_vol_pct,
                 "sharpe_ratio": m_set.sharpe_ratio,
+                "excess_sharpe_ratio": m_set.excess_sharpe_ratio,
+                "excess_cagr_pct": m_set.excess_cagr_pct,
+                "excess_risk_free_rate_annual": m_set.excess_risk_free_rate_annual,
+                "collateralized_total_return_pct": m_set.collateralized_total_return_pct,
+                "collateralized_cagr_pct": m_set.collateralized_cagr_pct,
+                "return_on_avg_active_margin_pct": m_set.return_on_avg_active_margin_pct,
+                "ann_return_on_avg_active_margin_pct": m_set.ann_return_on_avg_active_margin_pct,
+                "ann_return_on_avg_margin_pct": m_set.ann_return_on_avg_margin_pct,
                 "sortino_ratio": m_set.sortino_ratio,
                 "max_drawdown_pct": m_set.max_drawdown_pct,
                 "max_drawdown_duration_days": m_set.max_drawdown_duration_days,
@@ -487,6 +602,14 @@ def metrics_summary_to_polars(summary: BacktestMetricsSummary) -> pl.DataFrame:
             "cagr_pct": pl.Float64(),
             "annualized_vol_pct": pl.Float64(),
             "sharpe_ratio": pl.Float64(),
+            "excess_sharpe_ratio": pl.Float64(),
+            "excess_cagr_pct": pl.Float64(),
+            "excess_risk_free_rate_annual": pl.Float64(),
+            "collateralized_total_return_pct": pl.Float64(),
+            "collateralized_cagr_pct": pl.Float64(),
+            "return_on_avg_active_margin_pct": pl.Float64(),
+            "ann_return_on_avg_active_margin_pct": pl.Float64(),
+            "ann_return_on_avg_margin_pct": pl.Float64(),
             "sortino_ratio": pl.Float64(),
             "max_drawdown_pct": pl.Float64(),
             "max_drawdown_duration_days": pl.Int64(),

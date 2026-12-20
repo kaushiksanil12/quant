@@ -9,7 +9,11 @@ from data_loading.bhavcopy.formats import (
     parse_bhavcopy_frame,
     read_raw_bhavcopy_table,
 )
-from data_loading.bhavcopy.loader import BhavcopyCoverageSummary, BhavcopyLoader
+from data_loading.bhavcopy.loader import (
+    BhavcopyCoverageSummary,
+    BhavcopyLoader,
+    StaleCacheError,
+)
 from data_loading.bhavcopy.spot import (
     IndexSpotLoader,
     IndiaVixLoader,
@@ -26,6 +30,7 @@ __all__ = [
     "IndexSpotLoader",
     "IndiaVixLoader",
     "MissingSpotDataError",
+    "StaleCacheError",
     "detect_bhavcopy_format",
     "join_spot_by_trade_date",
     "parse_bhavcopy_file",

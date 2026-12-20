@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import shutil
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -30,7 +31,7 @@ from data_loading.reference_tables import (
     classify_contract_expiry_type_pit,
     expected_trading_days,
     load_reference_tables,
-    resolve_lot_size_on_date,
+    resolve_lot_size_for_contract,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,11 @@ logger = logging.getLogger(__name__)
 _MANIFEST_FILENAME = "_cache_manifest.json"
 _INGEST_SUMMARY_FILENAME = "_ingest_daily_summary.parquet"
 _INGEST_ANOMALIES_FILENAME = "_ingest_anomalies.parquet"
+_CACHE_FORMAT_VERSION = "2.0.0"
+
+
+class StaleCacheError(RuntimeError):
+    """Raised when the on-disk bhavcopy Parquet cache is missing, outdated, or corrupt."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,28 +110,39 @@ def _derive_pit_fields(
     ref_tables: ReferenceTables,
     reference_price_mode: Literal["SETTLE", "CLOSE"],
 ) -> pl.DataFrame:
-    """Compute lot_size, dte, expiry_type, volumes, and proxy quotes strictly by trade_date."""
+    """Compute contract-series lot_size, dte, expiry_type, volumes, and proxy quotes."""
     if joined_df.height == 0:
         return pl.DataFrame(schema=DERIVATIVE_TICK_POLARS_SCHEMA)
 
-    unique_dates_syms = (
-        joined_df.select(["trade_date", "symbol"]).unique().sort(["trade_date", "symbol"])
+    unique_contract_keys = (
+        joined_df.select(["trade_date", "symbol", "expiry_date"])
+        .unique()
+        .sort(["trade_date", "symbol", "expiry_date"])
     )
     lot_rows: list[dict[str, object]] = []
-    for row in unique_dates_syms.iter_rows(named=True):
+    for row in unique_contract_keys.iter_rows(named=True):
         td_val = row["trade_date"]
         sym_val = str(row["symbol"])
-        assert isinstance(td_val, date)
+        exp_val = row["expiry_date"]
+        assert isinstance(td_val, date) and isinstance(exp_val, date)
         lot_rows.append(
             {
                 "trade_date": td_val,
                 "symbol": sym_val,
-                "lot_size": resolve_lot_size_on_date(ref_tables, sym_val, td_val),
+                "expiry_date": exp_val,
+                "lot_size": resolve_lot_size_for_contract(
+                    ref_tables, sym_val, td_val, exp_val
+                ),
             }
         )
     lot_map_df = pl.DataFrame(
         lot_rows,
-        schema={"trade_date": pl.Date(), "symbol": pl.String(), "lot_size": pl.Int32()},
+        schema={
+            "trade_date": pl.Date(),
+            "symbol": pl.String(),
+            "expiry_date": pl.Date(),
+            "lot_size": pl.Int32(),
+        },
     )
 
     unique_exp_keys = joined_df.select(
@@ -172,7 +189,7 @@ def _derive_pit_fields(
     )
 
     enriched = (
-        joined_df.join(lot_map_df, on=["trade_date", "symbol"], how="left")
+        joined_df.join(lot_map_df, on=["trade_date", "symbol", "expiry_date"], how="left")
         .join(exp_map_df, on=["trade_date", "symbol", "instrument_type", "expiry_date"], how="left")
     )
     if format_kind == BhavcopyFormatKind.UDIFF:
@@ -181,8 +198,8 @@ def _derive_pit_fields(
         )
         if lot_diff.height > 0:
             logger.warning(
-                "UDiFF NewBrdLotQty disagrees with point-in-time reference table on %d row(s); "
-                "using reference table lot_size by trade_date.",
+                "UDiFF NewBrdLotQty disagrees with contract-series reference table on %d row(s); "
+                "using contract-series reference table lot_size.",
                 lot_diff.height,
             )
 
@@ -210,13 +227,19 @@ def _derive_pit_fields(
     ref_px_expr = pl.col("settle_price") if reference_price_mode == "SETTLE" else pl.col("close")
     pq = bhavcopy_cfg.proxy_quotes
     tick = pq.tick_size
-    spread_expr = (
-        pl.max_horizontal(
-            pl.lit(pq.min_spread_inr),
-            ref_px_expr.abs() * (pq.spread_bps / 10_000.0),
+    fut_bps = pq.effective_futures_spread_bps
+    fut_min_spr = pq.effective_futures_min_spread_inr
+    raw_spread_expr = (
+        pl.when(pl.col("instrument_type") == InstrumentType.FUTIDX.value)
+        .then(pl.max_horizontal(pl.lit(fut_min_spr), ref_px_expr.abs() * (fut_bps / 10_000.0)))
+        .otherwise(
+            pl.max_horizontal(
+                pl.lit(pq.min_spread_inr),
+                ref_px_expr.abs() * (pq.spread_bps / 10_000.0),
+            )
         )
-        / tick
-    ).round(0) * tick
+    )
+    spread_expr = (raw_spread_expr / tick).round(0) * tick
 
     out = (
         enriched.with_columns(
@@ -239,6 +262,75 @@ def _derive_pit_fields(
         .select(list(DERIVATIVE_TICK_POLARS_SCHEMA.keys()))
         .cast(DERIVATIVE_TICK_POLARS_SCHEMA)
     )
+    pq_cfg = bhavcopy_cfg.proxy_quotes
+    tick = float(pq_cfg.tick_size)
+    spot_tol_expr = pl.max_horizontal(pl.lit(1.0), pl.col("underlying_spot") * 0.002)
+    needs_d0_fix = (
+        (pl.col("instrument_type") == "OPTIDX")
+        & (pl.col("dte") == 0)
+        & (
+            (pl.col("settle_price") <= 0.0)
+            | ((pl.col("settle_price") - pl.col("underlying_spot")).abs() <= spot_tol_expr)
+        )
+    )
+    final_spot_expr = (
+        pl.when(
+            (pl.col("settle_price") > 0.0)
+            & ((pl.col("settle_price") - pl.col("underlying_spot")).abs() <= spot_tol_expr)
+        )
+        .then(pl.col("settle_price"))
+        .otherwise(pl.col("underlying_spot"))
+    )
+    intrinsic_expr = (
+        pl.when(pl.col("option_type") == "CE")
+        .then(pl.max_horizontal(pl.lit(0.0), final_spot_expr - pl.col("strike_price")))
+        .otherwise(pl.max_horizontal(pl.lit(0.0), pl.col("strike_price") - final_spot_expr))
+    )
+    out = (
+        out.with_columns(needs_d0_fix.alias("_needs_d0_fix"))
+        .with_columns(
+            pl.when(pl.col("_needs_d0_fix"))
+            .then(intrinsic_expr)
+            .otherwise(pl.col("settle_price"))
+            .alias("settle_price")
+        )
+    )
+    if reference_price_mode == "SETTLE":
+        eff_sp_d0 = (
+            pl.when(pl.col("settle_price") > 0.0)
+            .then(
+                (
+                    pl.max_horizontal(
+                        pl.col("settle_price") * (float(pq_cfg.spread_bps) / 10_000.0),
+                        pl.lit(float(pq_cfg.min_spread_inr)),
+                    )
+                    / tick
+                ).round(0)
+                * tick
+            )
+            .otherwise(pl.lit(0.0))
+        )
+        out = (
+            out.with_columns(eff_sp_d0.alias("_d0_sp"))
+            .with_columns(
+                pl.when(pl.col("_needs_d0_fix"))
+                .then(
+                    pl.max_horizontal(
+                        pl.lit(0.0), pl.col("settle_price") - 0.5 * pl.col("_d0_sp")
+                    )
+                )
+                .otherwise(pl.col("bid"))
+                .alias("bid")
+            )
+            .with_columns(
+                pl.when(pl.col("_needs_d0_fix"))
+                .then(pl.col("bid") + pl.col("_d0_sp"))
+                .otherwise(pl.col("ask"))
+                .alias("ask")
+            )
+            .drop("_d0_sp")
+        )
+    out = out.drop("_needs_d0_fix")
     return out
 
 
@@ -259,6 +351,7 @@ class BhavcopyLoader(MarketDataLoader):
         symbols: tuple[str, ...] | None = None,
         reference_price_mode: Literal["SETTLE", "CLOSE"] | None = None,
         warn_on_placeholder_reference: bool = True,
+        strict_cache: bool = False,
     ) -> None:
         self._bhavcopy_dir = Path(bhavcopy_dir)
         self._spot_csv_path = Path(spot_csv_path) if spot_csv_path is not None else None
@@ -292,6 +385,7 @@ class BhavcopyLoader(MarketDataLoader):
         self._last_quality_report: BhavcopyQualityReport | None = None
         self._last_coverage_summary: BhavcopyCoverageSummary | None = None
         self._quarantined_dates: set[date] = set()
+        self._strict_cache = bool(strict_cache)
 
     @property
     def source_name(self) -> str:
@@ -370,28 +464,153 @@ class BhavcopyLoader(MarketDataLoader):
     def _manifest_path(self) -> Path:
         return self._cache_dir / _MANIFEST_FILENAME
 
-    def _load_manifest(self) -> dict[str, Any]:
+    def _proxy_signature(self) -> dict[str, object]:
+        pq = self._config.proxy_quotes
+        return {
+            "cache_format_version": _CACHE_FORMAT_VERSION,
+            "expiry_settle_normalized_v2": True,
+            "spread_bps": pq.spread_bps,
+            "min_spread_inr": pq.min_spread_inr,
+            "futures_spread_bps": pq.effective_futures_spread_bps,
+            "futures_min_spread_inr": pq.effective_futures_min_spread_inr,
+            "tick_size": pq.tick_size,
+            "contract_series_lots": True,
+        }
+
+    def _wipe_cache_partitions(self) -> None:
+        for yr_dir in self._cache_dir.glob("year=*"):
+            if yr_dir.is_dir():
+                shutil.rmtree(yr_dir, ignore_errors=True)
+        for q_file in (
+            self._quality_dir / _INGEST_SUMMARY_FILENAME,
+            self._quality_dir / _INGEST_ANOMALIES_FILENAME,
+        ):
+            if q_file.exists():
+                q_file.unlink()
+
+    def verify_cache_integrity(self) -> tuple[bool, str]:
+        """Check manifest, source mtimes/sizes, and dte==0 normalization on disk."""
+        if not self._cache_files_exist():
+            return False, f"Parquet cache partitions missing under {self._cache_dir}."
         m_path = self._manifest_path()
         if not m_path.exists():
+            return False, f"Cache manifest missing at {m_path}."
+        try:
+            payload = json.loads(m_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return False, f"Corrupt cache manifest JSON at {m_path}: {exc}"
+
+        proxy_sig = self._proxy_signature()
+        if (
+            payload.get("reference_price_mode") != self._config.reference_price_mode
+            or payload.get("symbols") != list(self._config.symbols)
+            or payload.get("proxy_signature") != proxy_sig
+        ):
+            return False, "Manifest mode/symbols/proxy_signature does not match current config."
+
+        source_files = self._discover_source_files()
+        cached_meta: dict[str, dict[str, Any]] = payload.get("files", {})
+        if not isinstance(cached_meta, dict):
+            return False, "Manifest files index is malformed."
+
+        seen_rels: set[str] = set()
+        for path in source_files:
+            rel = path.relative_to(self._bhavcopy_dir).as_posix()
+            seen_rels.add(rel)
+            entry = cached_meta.get(rel)
+            if entry is None:
+                return False, f"Uncached source file detected: {rel}"
+            st = path.stat()
+            if int(entry.get("size", -1)) != int(st.st_size) or int(
+                entry.get("mtime_ns", -1)
+            ) != int(st.st_mtime_ns):
+                return False, f"Source file modified since cache build: {rel}"
+            if not all(self._year_partition_path(int(y)).exists() for y in entry.get("years", [])):
+                return False, f"Missing Parquet partition referenced by {rel}"
+
+        extra_rels = set(cached_meta.keys()) - seen_rels
+        if extra_rels:
+            return False, f"Source file(s) deleted since cache build: {sorted(extra_rels)[:3]}"
+
+        spot_tol = pl.max_horizontal(pl.lit(1.0), pl.col("underlying_spot") * 0.002)
+        intrinsic_itm = (
+            pl.when(pl.col("option_type") == "CE")
+            .then(pl.col("underlying_spot") - pl.col("strike_price"))
+            .otherwise(pl.col("strike_price") - pl.col("underlying_spot"))
+        )
+        corrupt_rows = (
+            pl.scan_parquet(self._partition_glob(), hive_partitioning=True)
+            .filter(
+                (pl.col("instrument_type") == "OPTIDX")
+                & (pl.col("dte") == 0)
+                & (
+                    (
+                        (pl.col("settle_price") - pl.col("underlying_spot")).abs() <= spot_tol
+                    )
+                    | ((pl.col("settle_price") <= 0.0) & (intrinsic_itm > 1.0))
+                )
+            )
+            .limit(1)
+            .collect()
+        )
+        if corrupt_rows.height > 0:
+            return (
+                False,
+                "Detected un-normalized dte==0 OPTIDX settle_price rows in Parquet cache.",
+            )
+        return True, "ok"
+
+    def assert_cache_fresh(self) -> None:
+        """Raise ``StaleCacheError`` if the on-disk Parquet cache is missing or stale."""
+        ok, reason = self.verify_cache_integrity()
+        if not ok:
+            raise StaleCacheError(f"Stale bhavcopy Parquet cache: {reason}")
+
+    def _load_manifest(self) -> dict[str, Any]:
+        m_path = self._manifest_path()
+        proxy_sig = self._proxy_signature()
+        if not m_path.exists():
+            if self._cache_files_exist():
+                has_sources = (
+                    self._bhavcopy_dir.exists()
+                    and len(self._discover_source_files()) > 0
+                )
+                if has_sources:
+                    logger.warning(
+                        "Parquet partitions exist without manifest; clearing stale cache in %s.",
+                        self._cache_dir,
+                    )
+                    self._wipe_cache_partitions()
+                else:
+                    logger.info(
+                        "Parquet partitions exist without manifest or raw sources in %s; "
+                        "preserving pre-populated cache.",
+                        self._cache_dir,
+                    )
             return {
                 "schema_version": self._config.schema_version,
                 "reference_price_mode": self._config.reference_price_mode,
                 "symbols": list(self._config.symbols),
+                "proxy_signature": proxy_sig,
                 "files": {},
             }
         payload = json.loads(m_path.read_text(encoding="utf-8"))
         if (
             payload.get("reference_price_mode") != self._config.reference_price_mode
             or payload.get("symbols") != list(self._config.symbols)
+            or payload.get("proxy_signature") != proxy_sig
         ):
             logger.warning(
-                "Cache settings changed (mode/symbols); rebuilding bhavcopy Parquet cache in %s.",
+                "Cache settings changed (mode/symbols/proxy_quotes/version); clearing stale "
+                "partitions and rebuilding bhavcopy Parquet cache in %s.",
                 self._cache_dir,
             )
+            self._wipe_cache_partitions()
             return {
                 "schema_version": self._config.schema_version,
                 "reference_price_mode": self._config.reference_price_mode,
                 "symbols": list(self._config.symbols),
+                "proxy_signature": proxy_sig,
                 "files": {},
             }
         return dict(payload)
@@ -536,6 +755,9 @@ class BhavcopyLoader(MarketDataLoader):
         """Convert uncached daily .csv/.zip bhavcopy files to year-partitioned Parquet."""
         if commit_batch_size < 1:
             raise ValueError("commit_batch_size must be >= 1.")
+
+        if self._strict_cache:
+            self.assert_cache_fresh()
 
         source_files = self._discover_source_files()
         manifest = self._load_manifest()

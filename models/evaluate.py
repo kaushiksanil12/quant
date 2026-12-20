@@ -267,6 +267,12 @@ def evaluate_predictions_frame(
     )
 
 
+_MODEL_NAME_ALIASES: dict[str, str] = {
+    "naive": "naive_last_rv",
+    "ewma": "ewma_rv",
+}
+
+
 def build_oos_forecast_table(
     oos_predictions: pl.DataFrame,
     *,
@@ -274,9 +280,10 @@ def build_oos_forecast_table(
     deduplicate_by_date: bool = True,
 ) -> pl.DataFrame:
     """Extract canonical ``(date, rv_forecast, fold_id)`` table for IV-RV consumption."""
+    canonical_name = _MODEL_NAME_ALIASES.get(model_name, model_name)
     filtered = (
         oos_predictions.filter(
-            (pl.col("model_name") == model_name) & pl.col("y_pred").is_not_null()
+            (pl.col("model_name") == canonical_name) & pl.col("y_pred").is_not_null()
         )
         .select(
             pl.col("date").cast(pl.Date),

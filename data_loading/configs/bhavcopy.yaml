@@ -129,6 +129,8 @@ quality:
   quarantine_schema_anomalies: true      # Log & exclude malformed OHLC/duplicates instead of silent drop
 
 proxy_quotes:
-  spread_bps: 15.0                       # EOD bid/ask proxy since bhavcopy lacks order-book quotes
-  min_spread_inr: 0.50
+  spread_bps: 15.0                       # PLACEHOLDER - OPTIDX bid/ask proxy (bhavcopy lacks L1 book)
+  min_spread_inr: 0.50                   # Minimum options proxy spread (INR)
+  futures_spread_bps: 1.0                # PLACEHOLDER - FUTIDX spread proxy (unmeasured from L1 ticks; sensitivity swept separately)
+  futures_min_spread_inr: 0.50           # Minimum futures proxy spread (INR)
   tick_size: 0.05
