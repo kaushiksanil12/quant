@@ -1,0 +1,8 @@
+{
+  "is_synthetic": true,
+  "is_placeholder_costs": true,
+  "sample_status": "SYNTHETIC_PAPER_FIXTURE",
+  "in_sample_note": "Synthetic fixture data demonstrates pipeline/UI mechanics only.",
+  "holdout_start": null,
+  "holdout_end": null
+}

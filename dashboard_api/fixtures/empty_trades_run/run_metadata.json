@@ -1,0 +1,8 @@
+{
+  "is_synthetic": true,
+  "is_placeholder_costs": true,
+  "sample_status": "SYNTHETIC_FIXTURE",
+  "in_sample_note": "Synthetic fixture data demonstrates pipeline/UI mechanics only.",
+  "holdout_start": "2025-02-01",
+  "holdout_end": "2025-03-31"
+}
