@@ -76,6 +76,7 @@ class LiquidityFilterConfig:
     min_open_interest_contracts: int = 1
     max_relative_spread: float = 0.35
     require_valid_quote: bool = True
+    max_settle_close_divergence_pct: float | None = None
 
 
 class BhavcopyReferencePriceMode(str):

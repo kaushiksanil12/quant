@@ -10,6 +10,11 @@ __pycache__/
 dist/
 build/
 
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
 # Data & artifacts
 *.parquet
 *.arrow
@@ -18,6 +23,10 @@ build/
 *.duckdb.wal
 artifacts/
 data/raw/
+data/live_spreads/
+data/kotak_ticks/
+data/kotak_scrip_master/
+data/kotak_paper/
 data_cache/
 logs/
 

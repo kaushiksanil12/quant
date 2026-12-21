@@ -543,6 +543,20 @@ def filter_liquid_options(
         rel_spread_expr.alias("_rel_spread"),
     )
 
+    settle_div_ok_expr = (
+        pl.when(pl.col("close") > 0.0)
+        .then(
+            ((pl.col("settle_price") - pl.col("close")).abs() / pl.col("close"))
+            <= float(filter_config.max_settle_close_divergence_pct)
+        )
+        .otherwise(True)
+        if (
+            price_source == "settle_price"
+            and filter_config.max_settle_close_divergence_pct is not None
+        )
+        else pl.lit(True)
+    )
+
     liquid_cond = (
         (pl.col("dte") >= filter_config.min_dte)
         & (pl.col("_ref_px") >= filter_config.min_price_inr)
@@ -550,6 +564,7 @@ def filter_liquid_options(
         & (pl.col("open_interest_contracts") >= filter_config.min_open_interest_contracts)
         & (pl.col("_rel_spread") <= filter_config.max_relative_spread)
         & quote_ok_expr
+        & settle_div_ok_expr
         & pl.col("implied_vol").is_not_null()
         & pl.col("delta").is_not_null()
         & pl.col("forward_price").is_not_null()

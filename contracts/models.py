@@ -28,6 +28,8 @@ class CapitalMarginConfig(BaseModel):
     straddle_hedge_offset_pct: float = Field(ge=0.0, lt=1.0)
     max_margin_utilization_pct: float = Field(gt=0.0, le=1.0)
     margin_buffer_inr: float = Field(ge=0.0)
+    expiry_day_extra_elm_pct: float = Field(default=0.0, ge=0.0, lt=1.0)
+    expiry_day_extra_elm_effective_from: date | None = None
 
     @model_validator(mode="after")
     def _validate_margin_buffer(self) -> CapitalMarginConfig:

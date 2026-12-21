@@ -43,15 +43,28 @@ Point-in-time contract multipliers are configured in [`data_loading/reference/ni
    - New option positions and daily futures hedge adjustments resolve the multiplier point-in-time on each `trade_date` via [`resolve_point_in_time_lot_size`](../backtest/portfolio/positions.py).
    - Previously opened legs preserve their entry lot size until expiry/close (unless an exchange mid-contract lot-size adjustment rule dictates proportional conversion, which must be modeled explicitly if present in that regime).
 
-### 2.2 Expiry Days & Clearing Holidays
+### 2.2 Expiry Days, Clearing Holidays & SEBI Late-2024 Regulatory Shifts
 
-1. **Weekday Transitions**: Historical NIFTY weekly and monthly expiries shifted weekdays across SEBI/NSE regime changes (e.g., Thursday expiries historically, Wednesday Bank Nifty/Bankex changes, Tuesday/Thursday shifts). Always derive `expiry_date` directly from actual contract listings in the bhavcopy rather than assuming a hard-coded day-of-week rule over multi-year backtests.
-2. **Exchange Holiday Advancement**: If a nominal expiry falls on an NSE trading/clearing holiday, expiry moves to the **preceding trading session** (see [`adjust_expiry_date_for_holidays`](../backtest/portfolio/expiry.py)).
+1. **Weekday Transitions (Verified Circulars)**:
+   - Historical NIFTY weekly/monthly contracts expired on **Thursday** through `2025-08-31` (NIFTY weekly options launched `2019-02-11`, first weekly expiry `2019-02-14`).
+   - Per **Circular `NSE/FAOP/68589`** (17-Jun-2025) and **`NSE/FAOP/68747`** (25-Jun-2025), NSE shifted NIFTY index derivatives expiries from **Thursday to Tuesday effective `2025-09-01`** (first weekly Tuesday expiry `2025-09-02`). Pre-existing long-dated quarterly contracts retain their printed expiry dates until verified realignment. Always resolve expiry metadata from [`nifty_expiry_rules.csv`](../data_loading/reference/nifty_expiry_rules.csv) plus actual listed contracts in bhavcopy.
+2. **SEBI Oct 2024 Index Derivatives Rules (`SEBI/HO/MRD/TPD-1/P/CIR/2024/132`, 01-Oct-2024)**:
+   - **Contract size increase (eff. `2024-11-20`):** Minimum contract value raised to INR 15–20 lakhs; NIFTY lot size raised from `25` to `75` for newly introduced contracts (`nifty_lot_sizes.csv` tracks contract-series lot sizes including the subsequent `75 -> 65` cutover effective `2025-12-30`).
+   - **Weekly expiry consolidation (eff. `2024-11-20`):** Exchanges restricted to one benchmark weekly index option (`NIFTY` on NSE).
+   - **Additional +2% Expiry-Day ELM (eff. `2024-11-20`):** Short index option positions incur an additional **2% Extreme Loss Margin (ELM)** specifically on `dte == 0`. Supported in [`CapitalMarginConfig`](../contracts/models.py) (`expiry_day_extra_elm_pct=0.02`, `expiry_day_extra_elm_effective_from=date(2024, 11, 20)`) and [`compute_position_margin_pure`](../backtest/risk_costs/margin.py).
+   - **Upfront option premium collection & calendar-spread benefit removal on expiry day (eff. `2025-02-01`):** Buyers post full premium upfront and expiry-day calendar spread offsets are removed.
+3. **NSE Clearing Daily SPAN Risk Parameter Files (`.spn`)**:
+   - Approximating clearing margin with fixed `12%` SPAN or synthetic `VIX * clip(1x..4x)` scaling under- or over-states stress regimes. Validate modeled margin against **NSE Clearing Limited (NCL)** daily SPAN risk parameter archives (`nsccl.YYYYMMDD.*.spn` zipped EOD/bod files containing contract risk arrays, scan risk, and inter-month spread rates under NSE Clearing Data & Reports).
+4. **Exchange Holiday Advancement**: If a nominal expiry falls on an NSE trading/clearing holiday, expiry moves to the **preceding trading session** (see [`adjust_expiry_date_for_holidays`](../backtest/portfolio/expiry.py)).
    - Supply a complete verified holiday calendar in `BacktestRunConfig.holidays`.
    - Note that EOD bar `dte` for that contract drops to `0` on the shifted preceding session, triggering cash settlement at expiry (`ExecutionChannel.EXPIRY_SETTLEMENT`) against final settlement price.
-3. **Futures Hedge Contract Selection & Roll**: Select the nearest active futures contract whose `dte > futures_roll_before_dte` ([`select_hedge_futures_contract`](../backtest/portfolio/hedging.py)), and roll/close hedges prior to expiry ([`plan_futures_expiry_action`](../backtest/portfolio/expiry.py)) rather than holding futures through expiry freeze windows.
+5. **Futures Hedge Contract Selection & Roll**: Select the nearest active futures contract whose `dte > futures_roll_before_dte` ([`select_hedge_futures_contract`](../backtest/portfolio/hedging.py)), and roll/close hedges prior to expiry ([`plan_futures_expiry_action`](../backtest/portfolio/expiry.py)) rather than holding futures through expiry freeze windows.
 
-### 2.3 Corporate Actions, Index Revisions & Data Hygiene
+### 2.3 Live L1 Bid/Ask Spread Collection (Replacing Bhavcopy Spread Placeholders)
+
+Because NSE F&O bhavcopy files lack bid/ask quotes, use [`SpreadSnapshotLogger`](../data_loading/spread_logger.py) and [`scripts/log_live_spreads.py`](../scripts/log_live_spreads.py) (`configs` in [`spread_calibration.yaml`](../data_loading/configs/spread_calibration.yaml)) to capture L1 quotes 3x/day (`09:30, 12:30, 15:15 IST`) into `data/live_spreads/year=YYYY/snapshots.parquet` and calibrate median/`P75` options and futures spreads (`bps`) before production sizing.
+
+### 2.4 Corporate Actions, Index Revisions & Data Hygiene
 
 1. **Index Constituents & Dividends**: Nifty 50 constituent rebalances and ordinary dividends are absorbed by the NSE index divisor on ex-dates; **index option strikes are not adjusted** for constituent actions.
    - Spot vs futures carry shifts across dividend seasons are captured automatically because Stage 1 runs **Black-76 on observed futures/forward prices `F`**, not spot Black-Scholes (`compare_black76_vs_spot_bs` flags where naive spot BS would misprice).

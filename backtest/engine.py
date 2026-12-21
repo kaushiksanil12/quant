@@ -478,6 +478,7 @@ def _compute_margin_for_hypothetical_legs(
     available_margin_inr: float,
     config: StrategyConfig,
     expiry_lookup: dict[date, int],
+    as_of_date: date | None = None,
 ) -> MarginEvaluationResult:
     if legs:
         opt_units = np.array([float(leg.signed_units) for leg in legs], dtype=np.float64)
@@ -487,11 +488,16 @@ def _compute_margin_for_hypothetical_legs(
             [expiry_lookup.setdefault(leg.expiry_date, len(expiry_lookup)) for leg in legs],
             dtype=np.int64,
         )
+        opt_is_exp_day = np.array(
+            [as_of_date is not None and leg.expiry_date == as_of_date for leg in legs],
+            dtype=np.bool_,
+        )
     else:
         opt_units = np.empty(0, dtype=np.float64)
         opt_strikes = np.empty(0, dtype=np.float64)
         opt_is_call = np.empty(0, dtype=np.bool_)
         opt_exp_ids = np.empty(0, dtype=np.int64)
+        opt_is_exp_day = np.empty(0, dtype=np.bool_)
 
     return evaluate_position_margin_pure(
         option_signed_units=opt_units,
@@ -502,6 +508,8 @@ def _compute_margin_for_hypothetical_legs(
         underlying_spot=underlying_spot,
         available_margin_inr=available_margin_inr,
         margin_config=config.capital_margin,
+        option_is_expiry_day=opt_is_exp_day,
+        as_of_date=as_of_date,
     )
 
 
@@ -581,6 +589,7 @@ def _margin_for_order_intent(
         available_margin_inr=available_margin_inr,
         config=config,
         expiry_lookup=expiry_lookup,
+        as_of_date=intent.trade_date,
     )
 
 
@@ -1994,6 +2003,7 @@ def run_eod_backtest(
             available_margin_inr=max(0.0, equity_net_inr),
             config=day_margin_cfg,
             expiry_lookup=expiry_id_map,
+            as_of_date=trade_date,
         )
 
         feat_row = features_by_date.get(trade_date)
@@ -2082,6 +2092,7 @@ def run_eod_backtest(
                     available_margin_inr=max(0.0, equity_net_inr),
                     config=day_margin_cfg,
                     expiry_lookup=expiry_id_map,
+                    as_of_date=trade_date,
                 )
                 if open_hedge is not None and opt_only_margin.approved:
                     row_f = _find_contract_row(day_chain, open_hedge.contract_symbol)
@@ -2384,6 +2395,7 @@ def run_eod_backtest(
                     available_margin_inr=max(0.0, equity_net_inr),
                     config=day_margin_cfg,
                     expiry_lookup=expiry_id_map,
+                    as_of_date=trade_date,
                 )
                 r_intent = OrderIntent(
                     intent_id=int_id,
@@ -2534,6 +2546,7 @@ def run_eod_backtest(
                             available_margin_inr=max(0.0, equity_net_inr),
                             config=day_margin_cfg,
                             expiry_lookup=expiry_id_map,
+                            as_of_date=trade_date,
                         )
                         h_intent = OrderIntent(
                             intent_id=int_id,
@@ -2726,6 +2739,7 @@ def run_eod_backtest(
                             available_margin_inr=max(0.0, equity_net_inr),
                             config=day_margin_cfg,
                             expiry_lookup=expiry_id_map,
+                            as_of_date=trade_date,
                         )
                         ce_iv_g = _solve_single_leg_greeks(
                             day_chain=day_chain,

@@ -1,0 +1,68 @@
+# ==============================================================================
+# PRE-REGISTERED FORWARD PAPER-TRADING SPECIFICATION: W2_IVR40_WEEKLY
+# ==============================================================================
+# AUDIT STATUS OF HISTORICAL ARCHIVE (2015-01-01 to 2026-12-18):
+#   SPENT / EXPLORATORY ONLY. Do not re-optimize or split historical holdouts.
+#   Validation begins strictly on forward live / paper quotes after registration.
+#
+# HAR-RV CLAIM STATUS:
+#   DROPPED from W2 entry rules. Ablation confirmed pure CM30D IVR > 40 yields
+#   94 trades / INR 272,223 net / SR +0.752 vs 92 trades / INR 247,212 / SR +0.680
+#   with the non-binding IV - OOS_HAR_RV5 > 0.005 gate.
+# ==============================================================================
+
+schema_version: "1.0.0"
+registration_date: "2026-12-20"
+strategy_id: "W2_IVR40_WEEKLY_PAPER_V1"
+sample_status: "HISTORICAL_ARCHIVE_SPENT_FORWARD_ONLY"
+
+parameters_frozen:
+  symbol: "NIFTY"
+  structure: "SHORT_ATM_STRADDLE_DELTA_HEDGED"
+  entry_rules:
+    target_entry_dte_min: 5
+    target_entry_dte_max: 14
+    iv_rank_column: "cm_30d_iv_rank"
+    iv_rank_lookback_days: 252
+    iv_rank_entry_threshold: 40.0
+    rv_forecast_gate_enabled: false
+    iv_surface_min_volume_contracts: 50
+    iv_surface_max_settle_close_div_pct: 0.15
+  exit_rules:
+    profit_target_pct_of_credit: 0.50
+    exit_dte: 1
+    stop_loss_credit_multiple: 2.0
+  delta_hedge:
+    enabled: true
+    rebalance_frequency: "EOD"
+    abs_net_delta_band_lots: 0.35
+    hedge_expiry_preference: "NEAR_MONTHLY"
+
+capital_and_risk_frozen:
+  allocated_capital_inr: 2500000.0
+  max_straddle_lots: 2
+  margin_model:
+    enable_vol_scaled_margin: true
+    base_span_margin_pct: 0.12
+    margin_vol_reference: 0.15
+    margin_vol_max_multiplier: 4.0
+    exposure_margin_pct: 0.02
+    expiry_day_extra_elm_pct: 0.02
+    expiry_day_extra_elm_effective_from: "2024-11-20"
+    max_margin_utilization_pct: 0.85
+    margin_buffer_inr: 50000.0
+
+evaluation_requirements:
+  minimum_closed_trades: 30
+  minimum_calendar_weeks: 26
+  require_live_broker_spread_marking: true
+  risk_free_annual_rate: 0.065
+
+kill_and_invalidation_criteria:
+  drop_if_spread_calibrated_net_pnl_inr_lte_at_min_trades: 0.0
+  drop_if_excess_cagr_over_tbill_pct_lt: 0.0
+  drop_if_max_drawdown_pct_gt: 10.0
+  drop_if_consecutive_stop_losses_gte: 5
+  drop_if_forced_margin_shortfalls_gt: 0
+  drop_if_calibrated_p75_fut_spread_bps_gt: 5.0
+  drop_if_calibrated_p75_opt_spread_bps_gt: 60.0
