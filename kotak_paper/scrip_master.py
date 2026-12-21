@@ -127,7 +127,7 @@ def parse_nse_fo_scrip_master_csv(
 
     raw_df = pl.read_csv(
         io.StringIO(csv_text),
-        infer_schema_length=2000,
+        infer_schema=False,
         truncate_ragged_lines=False,
     )
     raw_df = raw_df.rename({col: col.strip() for col in raw_df.columns})
@@ -272,6 +272,110 @@ def _atomic_write_parquet(path: Path, df: pl.DataFrame) -> None:
     tmp_path.replace(path)
 
 
+def extract_spot_from_option_chain_payload(payload: dict[str, Any]) -> float | None:
+    """Extract positive underlying spot LTP/prevClose from ``option_chain`` payload."""
+    spot_obj = payload.get("spot")
+    if not isinstance(spot_obj, dict):
+        return None
+    for key in ("ltp", "prevClose", "close"):
+        raw = spot_obj.get(key)
+        if raw is None:
+            continue
+        try:
+            val = float(str(raw).strip())
+        except ValueError:
+            continue
+        if val > 0.0:
+            return val
+    return None
+
+
+def parse_option_chain_payload(
+    payload: dict[str, Any],
+    *,
+    underlying_symbol: str = "NIFTY",
+    default_exchange_segment: str = "nse_fo",
+    default_tick_size: float = 0.05,
+) -> pl.DataFrame:
+    """Normalize Kotak ``option_chain`` JSON payload into ``SCRIP_MASTER_POLARS_SCHEMA``."""
+    common = payload.get("common_data")
+    common_dict = common if isinstance(common, dict) else {}
+    raw_lot = common_dict.get("mktLot", 1)
+    try:
+        lot_size = int(float(str(raw_lot)))
+    except ValueError as exc:
+        raise ScripMasterError(f"Invalid mktLot in option_chain common_data: {raw_lot!r}") from exc
+    if lot_size < 1:
+        raise ScripMasterError(f"Non-positive mktLot in option_chain common_data: {lot_size}")
+
+    common_exch = str(common_dict.get("exSeg") or default_exchange_segment).strip().lower()
+    common_exp_str = str(common_dict.get("expiryDt") or "").strip()
+    target_symbol = str(common_dict.get("unlSymbol") or underlying_symbol).strip().upper()
+
+    records: list[dict[str, Any]] = []
+    for side_key, fallback_opt in (("call", "CE"), ("put", "PE")):
+        rows = payload.get(side_key)
+        if not isinstance(rows, list):
+            continue
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            inst = item.get("inst")
+            if not isinstance(inst, dict):
+                continue
+            neo_sym = str(inst.get("neoSymbol") or "").strip()
+            if "|" in neo_sym:
+                exch_seg, tok = neo_sym.split("|", 1)
+                exch_seg = exch_seg.strip().lower() or common_exch
+                tok = tok.strip()
+            else:
+                exch_seg = common_exch
+                tok = neo_sym
+            trading_symbol = str(inst.get("symbol") or "").strip()
+            if not tok or not trading_symbol:
+                continue
+
+            raw_opt = str(inst.get("optType") or fallback_opt).strip().upper()
+            if raw_opt not in {"CE", "PE"}:
+                continue
+            opt_lit: Literal["CE", "PE"] = "CE" if raw_opt == "CE" else "PE"
+
+            raw_strike = inst.get("strkPrc")
+            if raw_strike is None:
+                continue
+            strike_val = float(str(raw_strike))
+            if strike_val <= 0.0:
+                continue
+
+            exp_raw = str(inst.get("exp") or common_exp_str).strip()
+            if not exp_raw:
+                continue
+            expiry_dt = _parse_expiry_value(exp_raw, epoch_tz="UTC")
+
+            rec = ScripMasterRecord(
+                exchange_segment=exch_seg,
+                instrument_token=tok,
+                trading_symbol=trading_symbol,
+                underlying_symbol=target_symbol,
+                option_type=opt_lit,
+                expiry_date=expiry_dt,
+                strike_price=round(strike_val, 4),
+                lot_size=lot_size,
+                tick_size=default_tick_size,
+            )
+            records.append(rec.model_dump())
+
+    if not records:
+        raise ScripMasterError(
+            f"option_chain returned zero usable CE/PE contracts for {target_symbol!r}."
+        )
+    return (
+        pl.DataFrame(records, schema=SCRIP_MASTER_POLARS_SCHEMA)
+        .unique(subset=["instrument_token"], keep="first")
+        .sort(["expiry_date", "strike_price", "option_type", "instrument_token"])
+    )
+
+
 def ensure_daily_scrip_master(
     client: KotakDataOnlyClient,
     *,
@@ -313,6 +417,82 @@ def ensure_daily_scrip_master(
         trade_date,
     )
     return parsed
+
+
+def ensure_daily_instruments(
+    client: KotakDataOnlyClient,
+    *,
+    trade_date: date,
+    cache_dir: Path,
+    exchange_segment: str = "nse_fo",
+    underlying_symbol: str = "NIFTY",
+    force_refresh: bool = False,
+) -> tuple[pl.DataFrame, float | None, str]:
+    """Load today's NIFTY option contracts via scrip_master or ``option_chain`` fallback."""
+    day_dir = cache_dir / f"date={trade_date.isoformat()}"
+    parquet_path = day_dir / f"{underlying_symbol.lower()}_{exchange_segment}.parquet"
+
+    if parquet_path.exists() and not force_refresh:
+        logger.info("Using cached instruments Parquet for %s from %s.", trade_date, parquet_path)
+        return pl.read_parquet(parquet_path), None, "cache"
+
+    try:
+        df = ensure_daily_scrip_master(
+            client,
+            trade_date=trade_date,
+            cache_dir=cache_dir,
+            exchange_segment=exchange_segment,
+            underlying_symbol=underlying_symbol,
+            force_refresh=force_refresh,
+        )
+        return df, None, "scrip_master"
+    except KotakDataClientError as scrip_exc:
+        logger.warning(
+            "scrip_master unavailable (%s); falling back to market-data expiries + option_chain.",
+            scrip_exc,
+        )
+
+    exp_payload = client.get_expiries(
+        exchange=exchange_segment,
+        underlying=underlying_symbol,
+        instrument_type="option",
+    )
+    raw_expiries = exp_payload.get("expiries")
+    if not isinstance(raw_expiries, list) or not raw_expiries:
+        raise KotakDataClientError(
+            f"expiries({exchange_segment}, {underlying_symbol}) returned no expiries."
+        )
+    live_dates = sorted(
+        d
+        for d in (_parse_expiry_value(x, epoch_tz="UTC") for x in raw_expiries)
+        if d >= trade_date
+    )
+    if not live_dates:
+        raise KotakDataClientError(f"No live expiries found >= {trade_date}.")
+    nearest_expiry = live_dates[0]
+
+    oc_payload = client.get_option_chain(
+        exchange=exchange_segment,
+        underlying=underlying_symbol,
+        expiry=nearest_expiry.isoformat(),
+        instrument_type="option",
+        count=25,
+    )
+    parsed = parse_option_chain_payload(
+        oc_payload,
+        underlying_symbol=underlying_symbol,
+        default_exchange_segment=exchange_segment,
+    )
+    _atomic_write_parquet(parquet_path, parsed)
+    spot_val = extract_spot_from_option_chain_payload(oc_payload)
+    logger.info(
+        "Loaded %d %s options (expiry=%s) via option_chain fallback and cached to %s.",
+        parsed.height,
+        underlying_symbol,
+        nearest_expiry,
+        parquet_path,
+    )
+    return parsed, spot_val, "option_chain"
 
 
 def select_nearest_expiry_band(

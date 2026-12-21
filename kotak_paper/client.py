@@ -6,17 +6,67 @@ historical-candle, authentication (2FA), and WebSocket feed streaming interfaces
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 import httpx
+from pydantic import BaseModel, ConfigDict, SecretStr
 
 from kotak_paper.config import KotakCredentialError, KotakCredentials, prompt_totp
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class KotakSessionMetadata:
+    """Non-secret 2FA session routing metadata populated after ``totp_validate``."""
+
+    authenticated_2fa: bool = False
+    data_center: str | None = None
+    base_url: str | None = None
+    feed_url: str | None = None
+    expires_at_epoch: int | None = None
+    has_trading_token: bool = False
+    has_trading_sid: bool = False
+
+
+class _PersistedTradingSession(BaseModel):
+    """Git-ignored cached Step 2b session credentials (TRADING_TOKEN, TRADING_SID, BASE_URL)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    trading_token: SecretStr
+    trading_sid: SecretStr
+    base_url: str | None = None
+    feed_url: str | None = None
+    data_center: str | None = None
+    expires_at_epoch: int | None = None
+    ucc: str | None = None
+
+
+def _extract_jwt_exp(token: str) -> int | None:
+    """Decode JWT payload without signature check to inspect ``exp`` epoch if present."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    payload_b64 = parts[1]
+    padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+    try:
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
+        payload = json.loads(decoded.decode("utf-8"))
+    except Exception:
+        return None
+    raw_exp = payload.get("exp") if isinstance(payload, dict) else None
+    if isinstance(raw_exp, (int, float)):
+        return int(raw_exp)
+    return None
 
 
 @dataclass(frozen=True)
@@ -32,7 +82,10 @@ AUTH_REQUIREMENTS: tuple[SdkAuthRequirement, ...] = (
     SdkAuthRequirement(
         method_name="scrip_master",
         auth_tier="token_only",
-        notes="Uses Authorization=consumer_key only in SDK; verify live server acceptance.",
+        notes=(
+            "Uses Authorization=consumer_key in SDK; cluster accounts (e.g. E43) require "
+            "2FA first to resolve BASE_URL."
+        ),
     ),
     SdkAuthRequirement(
         method_name="search_scrip",
@@ -234,12 +287,16 @@ class KotakDataOnlyClient:
         )
         self._http_get_fn = http_get_fn
         self._authenticated_2fa = False
+        self._trading_token: SecretStr | None = None
+        self._trading_sid: SecretStr | None = None
+        self._session_metadata = KotakSessionMetadata()
 
     def __repr__(self) -> str:
         """Never expose credentials or session state."""
         return (
             f"KotakDataOnlyClient(environment={self._environment!r}, "
-            f"authenticated_2fa={self._authenticated_2fa})"
+            f"authenticated_2fa={self._authenticated_2fa}, "
+            f"data_center={self._session_metadata.data_center!r})"
         )
 
     @property
@@ -247,13 +304,149 @@ class KotakDataOnlyClient:
         """Return True after both ``totp_login`` and ``totp_validate`` succeeded."""
         return self._authenticated_2fa
 
+    @property
+    def session_metadata(self) -> KotakSessionMetadata:
+        """Return non-secret session routing metadata (data_center, base_url, feed_url)."""
+        return self._session_metadata
+
     def _secrets_tuple(self) -> tuple[str, ...]:
-        return (
+        secrets = [
             self._credentials.consumer_key.get_secret_value(),
             self._credentials.mobile_number.get_secret_value(),
             self._credentials.ucc.get_secret_value(),
             self._credentials.mpin.get_secret_value(),
+        ]
+        if self._trading_token is not None:
+            secrets.append(self._trading_token.get_secret_value())
+        if self._trading_sid is not None:
+            secrets.append(self._trading_sid.get_secret_value())
+        return tuple(secrets)
+
+    def apply_trading_session(
+        self,
+        *,
+        trading_token: str,
+        trading_sid: str,
+        base_url: str | None = None,
+        feed_url: str | None = None,
+        data_center: str | None = None,
+        expires_at_epoch: int | None = None,
+    ) -> None:
+        """Install TRADING_TOKEN (Auth), TRADING_SID (Sid), and BASE_URL on SDK + HTTP session."""
+        clean_token = trading_token.strip()
+        clean_sid = trading_sid.strip()
+        if not clean_token or not clean_sid:
+            raise KotakDataClientError(
+                "Trading session requires non-empty trading_token and trading_sid."
+            )
+        clean_base = base_url.strip().rstrip("/") if base_url and base_url.strip() else None
+        clean_feed = feed_url.strip() if feed_url and feed_url.strip() else None
+        clean_dc = data_center.strip() if data_center and data_center.strip() else None
+        exp = expires_at_epoch if expires_at_epoch is not None else _extract_jwt_exp(clean_token)
+
+        self._trading_token = SecretStr(clean_token)
+        self._trading_sid = SecretStr(clean_sid)
+
+        api_client = getattr(self._sdk, "api_client", None)
+        if api_client is not None:
+            cfg = getattr(api_client, "configuration", None)
+            if cfg is not None:
+                cfg.edit_token = clean_token
+                cfg.edit_sid = clean_sid
+                if clean_base is not None:
+                    cfg.base_url = clean_base
+                if clean_feed is not None:
+                    cfg.feed_url = clean_feed
+                if clean_dc is not None:
+                    cfg.data_center = clean_dc
+                cfg.ucc = self._credentials.ucc.get_secret_value()
+
+            rest_client = getattr(api_client, "rest_client", None)
+            session = getattr(rest_client, "session", None)
+            session_headers = getattr(session, "headers", None)
+            if session_headers is not None and hasattr(session_headers, "update"):
+                session_headers.update({"Auth": clean_token, "Sid": clean_sid})
+
+        self._session_metadata = KotakSessionMetadata(
+            authenticated_2fa=True,
+            data_center=clean_dc,
+            base_url=clean_base,
+            feed_url=clean_feed,
+            expires_at_epoch=exp,
+            has_trading_token=True,
+            has_trading_sid=True,
         )
+        self._authenticated_2fa = True
+
+    def save_session(self, session_path: Path) -> None:
+        """Persist git-ignored Step 2b session values atomically for same-day reuse."""
+        if self._trading_token is None or self._trading_sid is None:
+            raise KotakDataClientError("No active trading session to persist.")
+        payload = {
+            "trading_token": self._trading_token.get_secret_value(),
+            "trading_sid": self._trading_sid.get_secret_value(),
+            "base_url": self._session_metadata.base_url,
+            "feed_url": self._session_metadata.feed_url,
+            "data_center": self._session_metadata.data_center,
+            "expires_at_epoch": self._session_metadata.expires_at_epoch,
+            "ucc": self._credentials.ucc.get_secret_value(),
+        }
+        session_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = session_path.with_suffix(f"{session_path.suffix}.tmp")
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp.replace(session_path)
+        logger.info(
+            "Saved reusable Kotak session metadata to %s (data_center=%s, base_url=%s).",
+            session_path,
+            self._session_metadata.data_center,
+            self._session_metadata.base_url,
+        )
+
+    def restore_session(
+        self,
+        session_path: Path,
+        *,
+        now_epoch: int | None = None,
+        min_remaining_sec: int = 60,
+    ) -> bool:
+        """Restore cached session if present, matching UCC, and not near expiry."""
+        if not session_path.exists():
+            return False
+        try:
+            stored = _PersistedTradingSession.model_validate_json(
+                session_path.read_text(encoding="utf-8")
+            )
+        except Exception as exc:
+            logger.warning("Ignoring unreadable cached session %s: %s", session_path, exc)
+            return False
+
+        expected_ucc = self._credentials.ucc.get_secret_value()
+        if stored.ucc and stored.ucc != expected_ucc:
+            logger.info("Cached session belongs to a different UCC; ignoring.")
+            return False
+
+        now = int(time.time()) if now_epoch is None else now_epoch
+        if (
+            stored.expires_at_epoch is not None
+            and stored.expires_at_epoch <= now + min_remaining_sec
+        ):
+            logger.info("Cached Kotak session expired; re-authenticating with TOTP.")
+            return False
+
+        self.apply_trading_session(
+            trading_token=stored.trading_token.get_secret_value(),
+            trading_sid=stored.trading_sid.get_secret_value(),
+            base_url=stored.base_url,
+            feed_url=stored.feed_url,
+            data_center=stored.data_center,
+            expires_at_epoch=stored.expires_at_epoch,
+        )
+        logger.info(
+            "Restored active Kotak session (data_center=%s, base_url=%s).",
+            self._session_metadata.data_center,
+            self._session_metadata.base_url,
+        )
+        return True
 
     def authenticate_2fa(
         self,
@@ -277,13 +470,54 @@ class KotakDataOnlyClient:
         validate_resp = self._sdk.totp_validate(
             mpin=self._credentials.mpin.get_secret_value(),
         )
-        _check_sdk_error_dict(validate_resp, "totp_validate", secrets=secrets)
-        self._authenticated_2fa = True
-        logger.info("Kotak Neo 2FA session established for environment=%s.", self._environment)
+        checked_validate = _check_sdk_error_dict(validate_resp, "totp_validate", secrets=secrets)
+        v_data = checked_validate.get("data")
+        if isinstance(v_data, dict):
+            token = str(v_data.get("token") or "").strip()
+            sid = str(v_data.get("sid") or "").strip()
+            if not (token and sid):
+                raise KotakDataClientError(
+                    "totp_validate succeeded without returning session token/sid."
+                )
+            base_url = str(v_data.get("baseUrl") or "").strip() or None
+            feed_url = str(v_data.get("feedUrl") or "").strip() or None
+            data_center = str(v_data.get("dataCenter") or "").strip() or None
+            self.apply_trading_session(
+                trading_token=token,
+                trading_sid=sid,
+                base_url=base_url,
+                feed_url=feed_url,
+                data_center=data_center,
+            )
+        else:
+            self._session_metadata = KotakSessionMetadata(authenticated_2fa=True)
+            self._authenticated_2fa = True
+
+        logger.info(
+            "Kotak Neo 2FA session established (env=%s, data_center=%s, base_url=%s, feed_url=%s).",
+            self._environment,
+            self._session_metadata.data_center,
+            self._session_metadata.base_url,
+            self._session_metadata.feed_url,
+        )
+
+    def _call_sdk_dict(self, context: str, call: Callable[[], Any]) -> dict[str, Any]:
+        try:
+            raw = call()
+        except Exception as exc:
+            detail = _redact_secrets(str(exc).strip(), self._secrets_tuple())
+            raise KotakDataClientError(f"{context} failed: {detail}") from exc
+        return _check_sdk_error_dict(raw, context, secrets=self._secrets_tuple())
 
     def get_scrip_master_urls(self, exchange_segment: str = "nse_fo") -> list[str]:
         """Fetch scrip master CSV URL(s) (token-only endpoint in SDK)."""
-        payload = self._sdk.scrip_master(exchange_segment=exchange_segment)
+        try:
+            payload = self._sdk.scrip_master(exchange_segment=exchange_segment)
+        except Exception as exc:
+            detail = _redact_secrets(str(exc).strip(), self._secrets_tuple())
+            raise KotakDataClientError(
+                f"scrip_master({exchange_segment}) failed: {detail}"
+            ) from exc
         if isinstance(payload, str):
             return [payload] if payload.strip() else []
         if isinstance(payload, dict):
@@ -319,8 +553,10 @@ class KotakDataOnlyClient:
         """Fetch REST quote snapshot (token-only in SDK, max 50 tokens per request)."""
         if len(instrument_tokens) > 50:
             raise ValueError("Kotak Neo quotes endpoint accepts at most 50 tokens per call.")
-        raw = self._sdk.quotes(instrument_tokens=instrument_tokens, quote_type=quote_type)
-        return _check_sdk_error_dict(raw, "quotes", secrets=self._secrets_tuple())
+        return self._call_sdk_dict(
+            "quotes",
+            lambda: self._sdk.quotes(instrument_tokens=instrument_tokens, quote_type=quote_type),
+        )
 
     def get_expiries(
         self,
@@ -330,15 +566,13 @@ class KotakDataOnlyClient:
         instrument_type: str | None = "option",
     ) -> dict[str, Any]:
         """Fetch derivative expiries (token-only in SDK)."""
-        raw = self._sdk.expiries(
-            exchange=exchange,
-            underlying=underlying,
-            instrument_type=instrument_type,
-        )
-        return _check_sdk_error_dict(
-            raw,
+        return self._call_sdk_dict(
             f"expiries({exchange}, {underlying})",
-            secrets=self._secrets_tuple(),
+            lambda: self._sdk.expiries(
+                exchange=exchange,
+                underlying=underlying,
+                instrument_type=instrument_type,
+            ),
         )
 
     def search_scrip(
@@ -352,21 +586,22 @@ class KotakDataOnlyClient:
         ignore_50multiple: bool = True,
     ) -> list[dict[str, Any]] | dict[str, Any]:
         """Search scrips from the cached/live scrip master (token-only in SDK)."""
-        raw = self._sdk.search_scrip(
-            exchange_segment=exchange_segment,
-            symbol=symbol,
-            expiry=expiry,
-            option_type=option_type,
-            strike_price=strike_price,
-            ignore_50multiple=ignore_50multiple,
-        )
+        context = f"search_scrip({exchange_segment}, {symbol})"
+        try:
+            raw = self._sdk.search_scrip(
+                exchange_segment=exchange_segment,
+                symbol=symbol,
+                expiry=expiry,
+                option_type=option_type,
+                strike_price=strike_price,
+                ignore_50multiple=ignore_50multiple,
+            )
+        except Exception as exc:
+            detail = _redact_secrets(str(exc).strip(), self._secrets_tuple())
+            raise KotakDataClientError(f"{context} failed: {detail}") from exc
         if isinstance(raw, list):
             return raw
-        return _check_sdk_error_dict(
-            raw,
-            f"search_scrip({exchange_segment}, {symbol})",
-            secrets=self._secrets_tuple(),
-        )
+        return _check_sdk_error_dict(raw, context, secrets=self._secrets_tuple())
 
     def get_option_chain(
         self,
@@ -378,17 +613,15 @@ class KotakDataOnlyClient:
         count: int | None = None,
     ) -> dict[str, Any]:
         """Fetch option chain snapshot (token-only in SDK)."""
-        raw = self._sdk.option_chain(
-            exchange=exchange,
-            underlying=underlying,
-            expiry=expiry,
-            instrument_type=instrument_type,
-            count=count,
-        )
-        return _check_sdk_error_dict(
-            raw,
+        return self._call_sdk_dict(
             f"option_chain({underlying}, {expiry})",
-            secrets=self._secrets_tuple(),
+            lambda: self._sdk.option_chain(
+                exchange=exchange,
+                underlying=underlying,
+                expiry=expiry,
+                instrument_type=instrument_type,
+                count=count,
+            ),
         )
 
     def get_historical_data(
@@ -400,16 +633,14 @@ class KotakDataOnlyClient:
         to_date: str,
     ) -> dict[str, Any]:
         """Fetch historical OHLCV(+OI) candles (token-only in SDK)."""
-        raw = self._sdk.historical_data(
-            neosymbol=neosymbol,
-            interval=interval,
-            from_date=from_date,
-            to_date=to_date,
-        )
-        return _check_sdk_error_dict(
-            raw,
+        return self._call_sdk_dict(
             f"historical_data({neosymbol}, {interval})",
-            secrets=self._secrets_tuple(),
+            lambda: self._sdk.historical_data(
+                neosymbol=neosymbol,
+                interval=interval,
+                from_date=from_date,
+                to_date=to_date,
+            ),
         )
 
     def create_feed_websocket(

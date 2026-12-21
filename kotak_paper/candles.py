@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
@@ -172,6 +173,7 @@ def backfill_today_candles(
     universe: SelectedOptionUniverse | None = None,
     interval: str = "1min",
     now_ist: datetime | None = None,
+    request_delay_sec: float = 0.0,
 ) -> CandleBackfillResult:
     """Best-effort backfill of today's ``1min`` candles for NIFTY spot and selected options.
 
@@ -212,17 +214,44 @@ def backfill_today_candles(
     attempted = 0
     succeeded = 0
     unsupported: list[str] = []
+    active_delay = max(0.0, request_delay_sec)
     if universe is not None:
         for contract in universe.contracts:
             attempted += 1
+            if active_delay > 0.0:
+                time.sleep(active_delay)
             neosymbol = f"{contract.exchange_segment}|{contract.instrument_token}"
-            try:
-                opt_payload = client.get_historical_data(
-                    neosymbol=neosymbol,
-                    interval=interval,
-                    from_date=date_str,
-                    to_date=date_str,
+            opt_payload: dict[str, Any] | None = None
+            last_exc: Exception | None = None
+            for attempt in range(3):
+                try:
+                    opt_payload = client.get_historical_data(
+                        neosymbol=neosymbol,
+                        interval=interval,
+                        from_date=date_str,
+                        to_date=date_str,
+                    )
+                    last_exc = None
+                    break
+                except KotakDataClientError as exc:
+                    last_exc = exc
+                    err_txt = str(exc).lower()
+                    if ("429" in err_txt or "rate limit" in err_txt) and attempt < 2:
+                        active_delay = max(active_delay, 0.35)
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    break
+
+            if opt_payload is None:
+                unsupported.append(contract.trading_symbol)
+                logger.debug(
+                    "Option 1min candle backfill failed for %s: %s",
+                    contract.trading_symbol,
+                    last_exc,
                 )
+                continue
+
+            try:
                 opt_df = parse_historical_candles_payload(
                     opt_payload,
                     exchange_segment=contract.exchange_segment,
@@ -236,10 +265,10 @@ def backfill_today_candles(
                 else:
                     frames.append(opt_df)
                     succeeded += 1
-            except (KotakDataClientError, ValueError) as exc:
+            except ValueError as exc:
                 unsupported.append(contract.trading_symbol)
                 logger.debug(
-                    "Option 1min candle backfill unsupported/failed for %s: %s",
+                    "Option 1min candle parse failed for %s: %s",
                     contract.trading_symbol,
                     exc,
                 )

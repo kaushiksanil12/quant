@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +31,7 @@ from kotak_paper.config import (
 from kotak_paper.feed import KotakMarketFeedRunner
 from kotak_paper.scrip_master import (
     ScripMasterError,
+    ensure_daily_instruments,
     ensure_daily_scrip_master,
     parse_nse_fo_scrip_master_csv,
     select_nearest_expiry_band,
@@ -158,6 +159,284 @@ def test_sdk_error_extracts_message_and_redacts_secrets(tmp_path: Path) -> None:
     assert "secret-consumer-xyz" not in msg
     assert "***" in msg
     assert "NEO_CONSUMER_KEY" in msg
+
+
+def test_live_runner_authenticates_2fa_before_rest_and_captures_base_url(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runner executes 2FA first (resolving data_center + base_url) before scrip_master/REST."""
+    from kotak_paper.runner import run_live_session
+
+    future_exp_ts = int(datetime(date.today().year + 1, 1, 29, tzinfo=UTC).timestamp())
+    header = (
+        "pSymbol, pTrdSymbol, pSymbolName, pOptionType, "
+        "pExpiryDate, dStrikePrice;, lLotSize, pExchSeg"
+    )
+    future_csv = "\n".join(
+        [
+            header,
+            f"1003, NIFTYFUTJAN24500CE, NIFTY, CE, {future_exp_ts}, 2450000, 65, nse_fo",
+            f"1004, NIFTYFUTJAN24500PE, NIFTY, PE, {future_exp_ts}, 2450000, 65, nse_fo",
+        ]
+    )
+    stop_ws_now = asyncio.Event()
+    idx_t = _make_sfeed_index(24500.0, 1775620200)
+    ws = _MockWebSocket([idx_t], fail_after=False, stop_event=stop_ws_now)
+
+    class _Ordered2FaSdk(_MockFakeSdk):
+        def __init__(self) -> None:
+            super().__init__(csv_text=future_csv, ws_sequence=[ws])
+            self.logged_in = False
+            self.call_order: list[str] = []
+
+        def totp_login(
+            self,
+            mobile_number: str | None = None,
+            ucc: str | None = None,
+            totp: str | None = None,
+        ) -> dict[str, Any]:
+            self.call_order.append("totp_login")
+            return {"data": {"token": "v", "sid": "s"}}
+
+        def totp_validate(self, mpin: str | None = None) -> dict[str, Any]:
+            self.logged_in = True
+            self.call_order.append("totp_validate")
+            return {
+                "data": {
+                    "token": "e",
+                    "sid": "s",
+                    "dataCenter": "E43",
+                    "baseUrl": "https://e43.kotaksecurities.com",
+                    "feedUrl": "wss://sfeed.kotaksecurities.com/apifeed",
+                }
+            }
+
+        def scrip_master(self, exchange_segment: str | None = None) -> str | dict[str, Any]:
+            assert self.logged_in, "scrip_master must run only after 2FA resolves baseUrl"
+            self.call_order.append("scrip_master")
+            return super().scrip_master(exchange_segment)
+
+        def quotes(
+            self,
+            instrument_tokens: list[dict[str, str]] | None = None,
+            quote_type: str | None = None,
+        ) -> dict[str, Any]:
+            self.call_order.append("quotes")
+            return super().quotes(instrument_tokens=instrument_tokens, quote_type=quote_type)
+
+    sdk = _Ordered2FaSdk()
+    env_file = _make_dummy_env_creds(tmp_path)
+    creds = load_kotak_credentials(env_path=env_file, environ={})
+    real_client = KotakDataOnlyClient(
+        creds,
+        sdk_client=sdk,
+        http_get_fn=lambda _url: future_csv,
+    )
+    monkeypatch.setattr("kotak_paper.runner.KotakDataOnlyClient", lambda *a, **k: real_client)
+    monkeypatch.setattr("kotak_paper.client.prompt_totp", lambda input_fn=None: "123456")
+
+    cfg = KotakPaperConfig(
+        data_paths=KotakPaperDataPathsConfig(
+            scrip_master_dir=tmp_path / "scrip",
+            ticks_dir=tmp_path / "ticks",
+            paper_state_dir=tmp_path / "paper",
+        ),
+        ws_max_reconnect_attempts=0,
+        backfill_intraday_candles=False,
+    )
+    report = asyncio.run(
+        run_live_session(config=cfg, env_path=env_file, stop_event=stop_ws_now)
+    )
+    assert sdk.logged_in
+    assert sdk.call_order[:4] == ["totp_login", "totp_validate", "scrip_master", "quotes"]
+    assert real_client.session_metadata.data_center == "E43"
+    assert real_client.session_metadata.base_url == "https://e43.kotaksecurities.com"
+    assert real_client.session_metadata.feed_url == "wss://sfeed.kotaksecurities.com/apifeed"
+    assert real_client.session_metadata.has_trading_token
+    assert real_client.session_metadata.has_trading_sid
+    assert report.ending_cash_inr == pytest.approx(100_000.0)
+
+
+def test_trading_session_headers_persistence_and_fetch_info(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TRADING_TOKEN (Auth), TRADING_SID (Sid), BASE_URL persist, restore, and fetch info."""
+    import base64
+    import json
+    from types import SimpleNamespace
+
+    from kotak_paper.runner import fetch_live_market_info
+
+    future_exp_ts = int(datetime(date.today().year + 1, 1, 29, tzinfo=UTC).timestamp())
+    header = (
+        "pSymbol, pTrdSymbol, pSymbolName, pOptionType, "
+        "pExpiryDate, dStrikePrice;, lLotSize, pExchSeg"
+    )
+    future_csv = "\n".join(
+        [
+            header,
+            f"1003, NIFTYFUTJAN24500CE, NIFTY, CE, {future_exp_ts}, 2450000, 65, nse_fo",
+            f"1004, NIFTYFUTJAN24500PE, NIFTY, PE, {future_exp_ts}, 2450000, 65, nse_fo",
+        ]
+    )
+
+    exp_payload = base64.urlsafe_b64encode(
+        json.dumps({"exp": 4_102_444_800}).encode("utf-8")
+    ).rstrip(b"=").decode("ascii")
+    jwt_token = f"hdr.{exp_payload}.sig"
+
+    sdk = _MockFakeSdk(csv_text=future_csv)
+    cfg_ns = SimpleNamespace(
+        edit_token=None,
+        edit_sid=None,
+        base_url=None,
+        feed_url=None,
+        data_center=None,
+        ucc=None,
+    )
+    session_headers: dict[str, str] = {}
+    sdk.api_client = SimpleNamespace(  # type: ignore[attr-defined]
+        configuration=cfg_ns,
+        rest_client=SimpleNamespace(session=SimpleNamespace(headers=session_headers)),
+    )
+
+    env_file = _make_dummy_env_creds(tmp_path)
+    creds = load_kotak_credentials(env_path=env_file, environ={})
+    client = KotakDataOnlyClient(
+        creds,
+        sdk_client=sdk,
+        http_get_fn=lambda _url: future_csv,
+    )
+    client.apply_trading_session(
+        trading_token=jwt_token,
+        trading_sid="sid-xyz",
+        base_url="https://e43.kotaksecurities.com/",
+        feed_url="wss://sfeed.kotaksecurities.com/apifeed",
+        data_center="E43",
+    )
+    assert session_headers == {"Auth": jwt_token, "Sid": "sid-xyz"}
+    assert cfg_ns.base_url == "https://e43.kotaksecurities.com"
+    assert cfg_ns.edit_token == jwt_token
+    assert cfg_ns.edit_sid == "sid-xyz"
+
+    session_file = tmp_path / "paper" / "session_state.json"
+    client.save_session(session_file)
+    assert "jwt_token" not in repr(client)
+    assert jwt_token not in repr(client)
+
+    sdk2 = _MockFakeSdk(csv_text=future_csv)
+    cfg_ns2 = SimpleNamespace(
+        edit_token=None,
+        edit_sid=None,
+        base_url=None,
+        feed_url=None,
+        data_center=None,
+        ucc=None,
+    )
+    headers2: dict[str, str] = {}
+    sdk2.api_client = SimpleNamespace(  # type: ignore[attr-defined]
+        configuration=cfg_ns2,
+        rest_client=SimpleNamespace(session=SimpleNamespace(headers=headers2)),
+    )
+    restored_client = KotakDataOnlyClient(
+        creds,
+        sdk_client=sdk2,
+        http_get_fn=lambda _url: future_csv,
+    )
+    monkeypatch.setattr("kotak_paper.runner.KotakDataOnlyClient", lambda *a, **k: restored_client)
+
+    cfg = KotakPaperConfig(
+        data_paths=KotakPaperDataPathsConfig(
+            scrip_master_dir=tmp_path / "scrip",
+            ticks_dir=tmp_path / "ticks",
+            paper_state_dir=tmp_path / "paper",
+        ),
+        backfill_intraday_candles=False,
+    )
+    # Must fetch scrip_master + quotes using cached TRADING_TOKEN/SID/BASE_URL without TOTP prompt
+    snap = fetch_live_market_info(config=cfg, env_path=env_file)
+    assert snap.data_center == "E43"
+    assert snap.base_url == "https://e43.kotaksecurities.com"
+    assert snap.scrip_contracts_count == 2
+    assert snap.spot_price == pytest.approx(24500.0)
+    assert snap.selected_options_count == 2
+    assert headers2 == {"Auth": jwt_token, "Sid": "sid-xyz"}
+
+    # Expired session must be rejected cleanly by restore_session
+    expired_client = KotakDataOnlyClient(creds, sdk_client=sdk2)
+    assert not expired_client.restore_session(session_file, now_epoch=4_102_444_800)
+
+
+def test_option_chain_fallback_when_scrip_master_returns_424(tmp_path: Path) -> None:
+    """When scrip_master fails (424), ensure_daily_instruments falls back to option_chain."""
+    future_exp = f"{date.today().year + 1}-01-29"
+
+    class _ChainFallbackSdk(_MockFakeSdk):
+        def scrip_master(self, exchange_segment: str | None = None) -> str | dict[str, Any]:
+            return {"error": True, "message": "Consumer key 'key1' is invalid. "}
+
+        def expiries(
+            self,
+            exchange: str,
+            underlying: str,
+            instrument_type: str | None = None,
+        ) -> dict[str, Any]:
+            return {"expiries": [future_exp]}
+
+        def option_chain(
+            self,
+            exchange: str,
+            underlying: str,
+            expiry: str | None = None,
+            instrument_type: str | None = None,
+            count: int | None = None,
+        ) -> dict[str, Any]:
+            return {
+                "common_data": {
+                    "mktLot": "65",
+                    "expiryDt": future_exp,
+                    "unlSymbol": "NIFTY",
+                    "exSeg": "nse_fo",
+                },
+                "spot": {"ltp": "25562.5500"},
+                "call": [
+                    {
+                        "inst": {
+                            "neoSymbol": "nse_fo|58564",
+                            "symbol": "NIFTYFUTJAN25550CE",
+                            "optType": "CE",
+                            "strkPrc": "25550",
+                            "exp": future_exp,
+                        }
+                    }
+                ],
+                "put": [
+                    {
+                        "inst": {
+                            "neoSymbol": "nse_fo|58565",
+                            "symbol": "NIFTYFUTJAN25550PE",
+                            "optType": "PE",
+                            "strkPrc": "25550",
+                            "exp": future_exp,
+                        }
+                    }
+                ],
+            }
+
+    creds = load_kotak_credentials(env_path=_make_dummy_env_creds(tmp_path), environ={})
+    client = KotakDataOnlyClient(creds, sdk_client=_ChainFallbackSdk(csv_text=""))
+    df, spot, source = ensure_daily_instruments(
+        client,
+        trade_date=date.today(),
+        cache_dir=tmp_path / "scrip_cache",
+    )
+    assert source == "option_chain"
+    assert spot == pytest.approx(25562.55)
+    assert df.height == 2
+    assert df.get_column("lot_size").to_list() == [65, 65]
+    assert sorted(df.get_column("instrument_token").to_list()) == ["58564", "58565"]
 
 
 def test_totp_validation_and_auth_matrix_completeness() -> None:
@@ -604,3 +883,53 @@ def test_websocket_feed_reconnect_resubscribe_and_rebalance(tmp_path: Path) -> N
     opt_saved = saved.filter(saved["instrument_kind"] == "OPTION")
     assert opt_saved.get_column("bid").to_list() == [154.5, 41.5]
     assert opt_saved.get_column("ask").to_list() == [155.5, 42.5]
+
+
+def test_silent_after_hours_ws_stops_cleanly_on_stop_event(tmp_path: Path) -> None:
+    """Stop event terminates an idle WS (no incoming ticks after market close) cleanly."""
+    stop_event = asyncio.Event()
+    closed = False
+
+    class _SilentIdleWs(_MockWebSocket):
+        async def __anext__(self) -> Any:
+            # Simulates idle SFeedWebSocket waiting indefinitely for market ticks
+            await asyncio.Future()
+
+        async def close(self) -> None:
+            nonlocal closed
+            closed = True
+
+    ws = _SilentIdleWs([])
+    fake_sdk = _MockFakeSdk(csv_text=_sample_nse_fo_csv(), ws_sequence=[ws])
+    creds = load_kotak_credentials(env_path=_make_dummy_env_creds(tmp_path), environ={})
+    client = KotakDataOnlyClient(creds, sdk_client=fake_sdk)
+    client.authenticate_2fa(totp="123456")
+
+    cfg = KotakPaperConfig(
+        data_paths=KotakPaperDataPathsConfig(
+            scrip_master_dir=tmp_path / "scrip",
+            ticks_dir=tmp_path / "ticks",
+            paper_state_dir=tmp_path / "paper",
+        ),
+        ws_max_reconnect_attempts=0,
+    )
+    scrip_df = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv())
+    store = TickParquetStore(cfg.data_paths.ticks_dir)
+    runner = KotakMarketFeedRunner(
+        client=client,
+        config=cfg,
+        scrip_df=scrip_df,
+        tick_store=store,
+        trade_date=date(2026, 4, 8),
+        initial_spot=24500.0,
+    )
+
+    async def _run_then_stop() -> int:
+        task = asyncio.create_task(runner.run(stop_event=stop_event))
+        await asyncio.sleep(0.05)
+        stop_event.set()
+        return await asyncio.wait_for(task, timeout=1.0)
+
+    count = asyncio.run(_run_then_stop())
+    assert count == 0
+    assert closed

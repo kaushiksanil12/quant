@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 from collections.abc import Awaitable, Callable
@@ -382,38 +383,74 @@ class KotakMarketFeedRunner:
                     if self._latest_spot is not None and self._latest_spot > 0.0:
                         await self._sync_option_subscriptions(ws, self._latest_spot, force=True)
 
-                    async for msg in ws:
-                        if stop.is_set():
-                            break
-                        recv_ist = normalize_naive_ist(self._clock_fn())
-                        if isinstance(msg, SFeedIndex):
-                            self._sequence_no += 1
-                            tick = normalize_index_message(
-                                msg,
-                                received_at_ist=recv_ist,
-                                sequence_no=self._sequence_no,
-                                fallback_symbol=self._config.spot_instrument_token,
+                    stop_watcher: asyncio.Task[None] | None = None
+                    if hasattr(ws, "close"):
+                        async def _watch_stop(socket: Any = ws) -> None:
+                            await stop.wait()
+                            with contextlib.suppress(Exception):
+                                await socket.close()
+
+                        stop_watcher = asyncio.create_task(_watch_stop())
+
+                    ws_iter = ws.__aiter__()
+                    try:
+                        while not stop.is_set():
+                            next_task = asyncio.create_task(ws_iter.__anext__())
+                            stop_task = asyncio.create_task(stop.wait())
+                            done, pending = await asyncio.wait(
+                                {next_task, stop_task},
+                                return_when=asyncio.FIRST_COMPLETED,
                             )
-                            if tick.ltp > 0.0:
-                                self._latest_spot = tick.ltp
-                                await self._sync_option_subscriptions(ws, tick.ltp, force=False)
-                            await self._emit_tick(tick)
-                        elif isinstance(msg, SFeedScrip):
-                            contract = self._subscribed_option_tokens.get(str(msg.instrument_token))
-                            if contract is None and self._active_universe is not None:
-                                contract = self._active_universe.token_to_contract.get(
+                            for task in pending:
+                                task.cancel()
+                                with contextlib.suppress(asyncio.CancelledError):
+                                    await task
+                            if stop.is_set():
+                                if next_task in done:
+                                    with contextlib.suppress(BaseException):
+                                        next_task.exception()
+                                break
+                            try:
+                                msg = next_task.result()
+                            except StopAsyncIteration:
+                                break
+
+                            recv_ist = normalize_naive_ist(self._clock_fn())
+                            if isinstance(msg, SFeedIndex):
+                                self._sequence_no += 1
+                                tick = normalize_index_message(
+                                    msg,
+                                    received_at_ist=recv_ist,
+                                    sequence_no=self._sequence_no,
+                                    fallback_symbol=self._config.spot_instrument_token,
+                                )
+                                if tick.ltp > 0.0:
+                                    self._latest_spot = tick.ltp
+                                    await self._sync_option_subscriptions(ws, tick.ltp, force=False)
+                                await self._emit_tick(tick)
+                            elif isinstance(msg, SFeedScrip):
+                                contract = self._subscribed_option_tokens.get(
                                     str(msg.instrument_token)
                                 )
-                            self._sequence_no += 1
-                            opt_tick = normalize_scrip_message(
-                                msg,
-                                contract,
-                                received_at_ist=recv_ist,
-                                latest_spot=self._latest_spot,
-                                sequence_no=self._sequence_no,
-                            )
-                            if opt_tick is not None:
-                                await self._emit_tick(opt_tick)
+                                if contract is None and self._active_universe is not None:
+                                    contract = self._active_universe.token_to_contract.get(
+                                        str(msg.instrument_token)
+                                    )
+                                self._sequence_no += 1
+                                opt_tick = normalize_scrip_message(
+                                    msg,
+                                    contract,
+                                    received_at_ist=recv_ist,
+                                    latest_spot=self._latest_spot,
+                                    sequence_no=self._sequence_no,
+                                )
+                                if opt_tick is not None:
+                                    await self._emit_tick(opt_tick)
+                    finally:
+                        if stop_watcher is not None and not stop_watcher.done():
+                            stop_watcher.cancel()
+                            with contextlib.suppress(asyncio.CancelledError):
+                                await stop_watcher
 
                 # Clean exit if stop_event requested shutdown.
                 await self._flush_buffer()
