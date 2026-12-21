@@ -55,6 +55,9 @@ class RunEntryConfig(BaseModel):
     in_sample_note: str | None = None
     holdout_start: str | None = None
     holdout_end: str | None = None
+    label_horizon_days: int | None = Field(default=None, ge=1)
+    purge_days: int | None = Field(default=None, ge=0)
+    embargo_days: int | None = Field(default=None, ge=0)
     equity_curve_matches_trade_log: bool = True
     empty_state_hint: str | None = None
 

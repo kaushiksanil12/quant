@@ -74,3 +74,39 @@ export function useRunForecastsQuery(
     retry: shouldRetry,
   });
 }
+
+export function useRunFillsQuery(
+  runId: string | null,
+  dateFilter: DateFilterParams,
+  enabled = true,
+  limit = 2000,
+) {
+  return useQuery({
+    queryKey: ["run-fills", runId, dateFilter.from ?? null, dateFilter.to ?? null, limit],
+    queryFn: () => dashboardApi.getFills(runId ?? "", { ...dateFilter, limit }),
+    enabled: Boolean(runId) && enabled,
+    staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}
+
+export function useRunFeaturesQuery(
+  runId: string | null,
+  dateFilter: DateFilterParams,
+  cols?: string[],
+  enabled = true,
+) {
+  const colsKey = cols ? cols.join(",") : "*";
+  return useQuery({
+    queryKey: ["run-features", runId, dateFilter.from ?? null, dateFilter.to ?? null, colsKey],
+    queryFn: () =>
+      dashboardApi.getFeatures(runId ?? "", {
+        ...dateFilter,
+        ...(cols ? { cols } : {}),
+        maxPoints: 3000,
+      }),
+    enabled: Boolean(runId) && enabled,
+    staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}

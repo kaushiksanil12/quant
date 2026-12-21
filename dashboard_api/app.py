@@ -19,6 +19,7 @@ from dashboard_api.schemas import (
     EquityResponse,
     ErrorDetailResponse,
     FeaturesResponse,
+    FillsResponse,
     ForecastsResponse,
     HealthResponse,
     ParameterGridResponse,
@@ -170,6 +171,25 @@ def create_app(
     def get_run_trade_detail(run_id: str, trade_id: str) -> TradeDetailResponse:
         """Return trade inspector timeline, legs/hedges, itemized costs, and attribution."""
         return service.get_trade_detail(run_id, trade_id)
+
+    @app.get("/runs/{run_id}/fills", response_model=FillsResponse, tags=["trades"])
+    def get_run_fills(
+        run_id: str,
+        from_date: Annotated[date | None, Query(alias="from")] = None,
+        to_date: Annotated[date | None, Query(alias="to")] = None,
+        trade_tag: Annotated[str | None, Query()] = None,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=5000)] = 2000,
+    ) -> FillsResponse:
+        """Return paginated per-fill cost_breakdown rows (entries, exits, delta hedges)."""
+        return service.get_fills(
+            run_id,
+            from_date=from_date,
+            to_date=to_date,
+            trade_tag=trade_tag,
+            offset=offset,
+            limit=limit,
+        )
 
     @app.get("/runs/{run_id}/features", response_model=FeaturesResponse, tags=["series"])
     def get_run_features(

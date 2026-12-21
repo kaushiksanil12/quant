@@ -52,6 +52,7 @@ from dashboard_api.schemas import (
     EquityPoint,
     EquityResponse,
     FeaturesResponse,
+    FillsResponse,
     FoldBoundary,
     ForecastPoint,
     ForecastsResponse,
@@ -1488,7 +1489,7 @@ class DashboardDataService:
         )
 
         # Optional join of y_true & forecast_error from raw_oos_predictions.parquet (HAR-RV).
-        err_map: dict[tuple[str, int], tuple[float | None, float | None]] = {}
+        err_map: dict[tuple[str, int], tuple[float | None, float | None, float | None]] = {}
         if rp.raw_predictions is not None and rp.raw_predictions.exists():
             validate_parquet_schema(rp.raw_predictions, RAW_PREDICTIONS_SCHEMA)
             pred_rows = query_parquet_dicts(
@@ -1500,16 +1501,57 @@ class DashboardDataService:
                 yt = _safe_float(pr.get("y_true"))
                 yp = _safe_float(pr.get("y_pred"))
                 err = (yt - yp) if (yt is not None and yp is not None) else None
+                f_minus_r = (yp - yt) if (yt is not None and yp is not None) else None
                 fid = _safe_int(pr.get("fold_id"))
                 if fid is not None:
-                    err_map[(str(pr["date"]), fid)] = (yt, err)
+                    err_map[(str(pr["date"]), fid)] = (yt, err, f_minus_r)
+
+        horizon = (
+            _safe_int(_meta.get("label_horizon_days"))
+            if _meta.get("label_horizon_days") is not None
+            else rp.entry.label_horizon_days
+        )
+        purge_days = (
+            _safe_int(_meta.get("purge_days"))
+            if _meta.get("purge_days") is not None
+            else rp.entry.purge_days
+        )
+        embargo_days = (
+            _safe_int(_meta.get("embargo_days"))
+            if _meta.get("embargo_days") is not None
+            else rp.entry.embargo_days
+        )
+
+        # Resolve trading-day calendar for outcome_known_date = date[idx + horizon].
+        trading_cal: list[str] = []
+        if horizon is not None and horizon > 0:
+            if rp.equity_curve.exists():
+                cal_rows = query_parquet_dicts(
+                    'SELECT DISTINCT CAST(trade_date AS DATE) AS d '
+                    'FROM read_parquet(?) ORDER BY d ASC',
+                    [str(rp.equity_curve)],
+                )
+                trading_cal = [str(cr["d"]) for cr in cal_rows]
+            if not trading_cal:
+                cal_rows = query_parquet_dicts(
+                    'SELECT DISTINCT CAST("date" AS DATE) AS d '
+                    'FROM read_parquet(?) ORDER BY d ASC',
+                    [str(rp.forecasts)],
+                )
+                trading_cal = [str(cr["d"]) for cr in cal_rows]
+        cal_index = {d: i for i, d in enumerate(trading_cal)}
 
         enriched: list[dict[str, Any]] = []
         fold_buckets: dict[int, list[str]] = {}
         for row in raw_fc:
             d_iso = str(row["date"])
             fid = int(row["fold_id"])
-            yt, err = err_map.get((d_iso, fid), (None, None))
+            yt, err, f_minus_r = err_map.get((d_iso, fid), (None, None, None))
+            known_dt: str | None = None
+            if horizon is not None and horizon > 0:
+                idx_d = cal_index.get(d_iso)
+                if idx_d is not None and idx_d + horizon < len(trading_cal):
+                    known_dt = trading_cal[idx_d + horizon]
             enriched.append(
                 {
                     "date": d_iso,
@@ -1517,6 +1559,8 @@ class DashboardDataService:
                     "fold_id": fid,
                     "y_true": yt,
                     "forecast_error": err,
+                    "forecast_minus_realized": f_minus_r,
+                    "outcome_known_date": known_dt,
                 }
             )
             fold_buckets.setdefault(fid, []).append(d_iso)
@@ -1554,9 +1598,112 @@ class DashboardDataService:
             total_points=total_points,
             returned_points=len(points),
             downsampled=downsampled,
+            label_horizon_days=horizon,
+            purge_days=purge_days,
+            embargo_days=embargo_days,
             folds=folds,
             points=points,
             walk_forward_metrics=wf_metrics,
+            banners=banners,
+        )
+
+    def get_fills(
+        self,
+        run_id: str,
+        *,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        trade_tag: str | None = None,
+        offset: int = 0,
+        limit: int = 2000,
+    ) -> FillsResponse:
+        """Return paginated per-fill rows from ``cost_breakdown.parquet``."""
+        _validate_date_range(from_date, to_date)
+        rp = self._get_run(run_id)
+        is_syn, is_ph, _vers, _meta = self._run_flags(rp)
+        banners = self._build_banners(
+            is_synthetic=is_syn,
+            is_placeholder_costs=is_ph,
+            kind=rp.entry.kind,
+        )
+        if not rp.cost_breakdown.exists():
+            return FillsResponse(
+                run_id=run_id,
+                available=False,
+                total_fills=0,
+                offset=offset,
+                limit=limit,
+                fills=[],
+                empty_state_message=f"No cost_breakdown.parquet found for run {run_id!r}.",
+                banners=banners,
+            )
+
+        validate_parquet_schema(rp.cost_breakdown, COST_BREAKDOWN_SCHEMA)
+        params: list[Any] = [str(rp.cost_breakdown)]
+        clauses: list[str] = []
+        if from_date is not None:
+            clauses.append("CAST(fill_date AS DATE) >= ?")
+            params.append(from_date)
+        if to_date is not None:
+            clauses.append("CAST(fill_date AS DATE) <= ?")
+            params.append(to_date)
+        if trade_tag:
+            clauses.append("UPPER(trade_tag) = UPPER(?)")
+            params.append(trade_tag)
+        where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+
+        cnt_rows = query_parquet_dicts(
+            f"SELECT COUNT(*) AS n FROM read_parquet(?){where_sql}",
+            params,
+        )
+        total_fills = _safe_int(cnt_rows[0]["n"]) or 0
+        rows = query_parquet_dicts(
+            f"SELECT * FROM read_parquet(?){where_sql} "
+            "ORDER BY fill_date ASC, fill_id ASC LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        )
+        fills = [
+            LegCostRow(
+                fill_id=str(c["fill_id"]),
+                leg_id=c.get("leg_id"),
+                trade_tag=c.get("trade_tag"),
+                signal_date=str(c["signal_date"]),
+                fill_date=str(c["fill_date"]),
+                quote_date=c.get("quote_date"),
+                contract_symbol=str(c["contract_symbol"]),
+                instrument_type=str(c["instrument_type"]),
+                side=str(c["side"]),
+                execution_channel=c.get("execution_channel"),
+                quantity_lots=int(c["quantity_lots"]),
+                lot_size=int(c["lot_size"]),
+                quantity_units=_safe_int(c.get("quantity_units")),
+                reference_price=_safe_float(c.get("reference_price")) or 0.0,
+                effective_fill_price=_safe_float(c.get("effective_fill_price")) or 0.0,
+                turnover_inr=_safe_float(c.get("turnover_inr")),
+                slippage_per_unit_inr=_safe_float(c.get("slippage_per_unit_inr")),
+                slippage_inr=_safe_float(c.get("slippage_inr")) or 0.0,
+                brokerage_inr=_safe_float(c.get("brokerage_inr")) or 0.0,
+                stt_inr=_safe_float(c.get("stt_inr")) or 0.0,
+                exchange_txn_inr=_safe_float(c.get("exchange_txn_inr")) or 0.0,
+                sebi_turnover_inr=_safe_float(c.get("sebi_turnover_inr")) or 0.0,
+                stamp_duty_inr=_safe_float(c.get("stamp_duty_inr")) or 0.0,
+                gst_inr=_safe_float(c.get("gst_inr")) or 0.0,
+                total_charges_inr=_safe_float(c.get("total_charges_inr")) or 0.0,
+                total_cost_with_slippage_inr=(
+                    _safe_float(c.get("total_cost_with_slippage_inr")) or 0.0
+                ),
+                cost_schedule_version=c.get("cost_schedule_version"),
+                is_placeholder_schedule=c.get("is_placeholder_schedule"),
+            )
+            for c in rows
+        ]
+        return FillsResponse(
+            run_id=run_id,
+            available=True,
+            total_fills=total_fills,
+            offset=offset,
+            limit=limit,
+            fills=fills,
             banners=banners,
         )
 

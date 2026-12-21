@@ -654,7 +654,33 @@ def _build_full_run_artifacts(
             "mz_r2": 0.62,
             "mz_wald_stat": 1.15,
             "mz_wald_pvalue": 0.56,
-        }
+        },
+        {
+            "scope": "AGGREGATE",
+            "fold_id": 0,
+            "model_name": "ewma_rv",
+            "n_obs": len(fc_rows),
+            "rmse": 0.0079,
+            "qlike": 0.0158,
+            "mz_alpha": 0.03,
+            "mz_beta": 0.78,
+            "mz_r2": 0.51,
+            "mz_wald_stat": 5.42,
+            "mz_wald_pvalue": 0.06,
+        },
+        {
+            "scope": "AGGREGATE",
+            "fold_id": 0,
+            "model_name": "naive_last_rv",
+            "n_obs": len(fc_rows),
+            "rmse": 0.0085,
+            "qlike": 0.0172,
+            "mz_alpha": 0.04,
+            "mz_beta": 0.71,
+            "mz_r2": 0.44,
+            "mz_wald_stat": 8.91,
+            "mz_wald_pvalue": 0.01,
+        },
     ]
     pl.DataFrame(wf_rows).write_parquet(out_dir / "walk_forward_metrics.parquet")
 
@@ -692,6 +718,9 @@ def _build_full_run_artifacts(
         "in_sample_note": "Synthetic fixture data demonstrates pipeline/UI mechanics only.",
         "holdout_start": "2025-02-01" if not is_paper else None,
         "holdout_end": "2025-03-31" if not is_paper else None,
+        "label_horizon_days": 21,
+        "purge_days": 21,
+        "embargo_days": 21,
     }
     (out_dir / "run_metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     (out_dir / "summary_report.md").write_text(

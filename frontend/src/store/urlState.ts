@@ -22,6 +22,8 @@ export interface DashboardUrlState {
   datePreset: DatePreset;
   palette: PaletteMode;
   tradeId: string | null;
+  zoomFrom: string | null;
+  zoomTo: string | null;
 }
 
 const VALID_VIEWS: ReadonlySet<string> = new Set<DashboardViewId>([
@@ -55,6 +57,8 @@ export const DEFAULT_DASHBOARD_STATE: DashboardUrlState = {
   datePreset: "All",
   palette: "colorblind",
   tradeId: null,
+  zoomFrom: null,
+  zoomTo: null,
 };
 
 export function encodeDashboardUrlState(state: DashboardUrlState): string {
@@ -76,6 +80,12 @@ export function encodeDashboardUrlState(state: DashboardUrlState): string {
   if (state.tradeId) {
     qs.set("trade", state.tradeId);
   }
+  if (state.zoomFrom) {
+    qs.set("zfrom", state.zoomFrom);
+  }
+  if (state.zoomTo) {
+    qs.set("zto", state.zoomTo);
+  }
   return `?${qs.toString()}`;
 }
 
@@ -87,6 +97,9 @@ export function decodeDashboardUrlState(search: string): DashboardUrlState {
   const rawRun = qs.get("run");
   const rawCmp = qs.get("cmp");
   const rawTrade = qs.get("trade");
+  const rawZFrom = qs.get("zfrom");
+  const rawZTo = qs.get("zto");
+  const isoRe = /^\d{4}-\d{2}-\d{2}$/;
 
   return {
     view: VALID_VIEWS.has(rawView) ? (rawView as DashboardViewId) : DEFAULT_DASHBOARD_STATE.view,
@@ -100,5 +113,7 @@ export function decodeDashboardUrlState(search: string): DashboardUrlState {
       ? (rawPalette as PaletteMode)
       : DEFAULT_DASHBOARD_STATE.palette,
     tradeId: rawTrade && rawTrade.trim() ? rawTrade.trim() : null,
+    zoomFrom: rawZFrom && isoRe.test(rawZFrom) ? rawZFrom : null,
+    zoomTo: rawZTo && isoRe.test(rawZTo) ? rawZTo : null,
   };
 }

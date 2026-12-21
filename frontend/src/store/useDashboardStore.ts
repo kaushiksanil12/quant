@@ -17,6 +17,7 @@ interface DashboardStore extends DashboardUrlState {
   setDatePreset: (preset: DatePreset) => void;
   setPalette: (palette: PaletteMode) => void;
   setTradeId: (tradeId: string | null) => void;
+  setZoomRange: (zoomFrom: string | null, zoomTo: string | null) => void;
   openTradePlaceholder: (tradeId: string) => void;
   syncFromWindowUrl: () => void;
 }
@@ -52,6 +53,8 @@ export const useDashboardStore = create<DashboardStore>((set, get) => {
       datePreset: curr.datePreset,
       palette: curr.palette,
       tradeId: curr.tradeId,
+      zoomFrom: curr.zoomFrom,
+      zoomTo: curr.zoomTo,
     });
   };
 
@@ -63,12 +66,13 @@ export const useDashboardStore = create<DashboardStore>((set, get) => {
   return {
     ...initial,
     setView: (view) => apply({ view }),
-    setRunId: (runId) => apply({ runId, tradeId: null }),
+    setRunId: (runId) => apply({ runId, tradeId: null, zoomFrom: null, zoomTo: null }),
     setCompareEnabled: (compareEnabled) => apply({ compareEnabled }),
     setCompareRunId: (compareRunId) => apply({ compareRunId }),
-    setDatePreset: (datePreset) => apply({ datePreset }),
+    setDatePreset: (datePreset) => apply({ datePreset, zoomFrom: null, zoomTo: null }),
     setPalette: (palette) => apply({ palette }),
     setTradeId: (tradeId) => apply({ tradeId }),
+    setZoomRange: (zoomFrom, zoomTo) => apply({ zoomFrom, zoomTo }),
     openTradePlaceholder: (tradeId) => apply({ view: "trades", tradeId }),
     syncFromWindowUrl: () => {
       const parsed = readInitialState();

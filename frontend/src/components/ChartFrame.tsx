@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ColorType,
   CrosshairMode,
@@ -7,10 +7,12 @@ import {
   type IChartApi,
   type ISeriesApi,
   type MouseEventParams,
+  type SeriesMarker,
   type Time,
 } from "lightweight-charts";
 import type { PeriodTag } from "../api/types";
 import type { PaletteMode } from "../store/urlState";
+import type { ShadedBand, StrategyMarker } from "../utils/strategyCharts";
 
 export interface ChartSeriesSpec {
   id: string;
@@ -22,10 +24,31 @@ export interface ChartSeriesSpec {
   formatValue: (value: number) => string;
 }
 
+export interface CandlestickPoint {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+export interface HorizontalRefLine {
+  value: number;
+  color: string;
+  label: string;
+  dashed?: boolean;
+}
+
 export interface PeriodSegment {
   startDate: string;
   endDate: string;
   tag: PeriodTag | "out_of_sample";
+}
+
+export interface ZoomCommand {
+  action: "in" | "out" | "reset" | "date";
+  seq: number;
+  targetDate?: string;
 }
 
 export interface ChartFrameProps {
@@ -33,14 +56,24 @@ export interface ChartFrameProps {
   subtitle?: string;
   height?: number;
   series: ChartSeriesSpec[];
+  candlesticks?: CandlestickPoint[];
+  markers?: StrategyMarker[];
+  onMarkerClick?: (marker: StrategyMarker) => void;
+  horizontalLines?: HorizontalRefLine[];
   periodSegments?: PeriodSegment[];
+  customShadeBands?: ShadedBand[];
   palette: PaletteMode;
   csvFilename: string;
   csvRows: Record<string, string | number | boolean | null | undefined>[];
   syncDate?: string | null;
   onSyncDateChange?: (date: string | null) => void;
+  visibleRange?: { from: string; to: string } | null;
+  onVisibleRangeChange?: (range: { from: string; to: string } | null) => void;
+  zoomCommand?: ZoomCommand | null;
   formatAxisValue?: (value: number) => string;
   emptyMessage?: string;
+  renderExtraTooltip?: (activeDate: string) => ReactNode;
+  selectedTradeId?: string | null;
 }
 
 function escapeCsvCell(value: string | number | boolean | null | undefined): string {
@@ -103,77 +136,117 @@ interface ShadeBandPx {
   key: string;
   left: number;
   width: number;
-  tag: PeriodSegment["tag"];
+  color: string;
 }
 
 /**
- * Reusable Lightweight Charts wrapper with synced crosshair, period shading,
- * CSV/PNG export, and consistent tooltip. Plots points strictly at their own date.
+ * Reusable Lightweight Charts wrapper supporting lines, candlesticks, markers,
+ * trade/fold shading, horizontal threshold lines, synced crosshair/zoom, and CSV/PNG export.
+ * Plots every point strictly at its own date without shifting.
  */
 export function ChartFrame({
   title,
   subtitle,
   height = 240,
   series,
+  candlesticks,
+  markers = [],
+  onMarkerClick,
+  horizontalLines = [],
   periodSegments = [],
+  customShadeBands = [],
   palette,
   csvFilename,
   csvRows,
   syncDate = null,
   onSyncDateChange,
+  visibleRange = null,
+  onVisibleRangeChange,
+  zoomCommand = null,
   formatAxisValue,
   emptyMessage = "No chart data available for the selected range.",
+  renderExtraTooltip,
+  selectedTradeId = null,
 }: ChartFrameProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const seriesRefs = useRef<Map<string, ISeriesApi<"Line">>>(new Map());
+  const primarySeriesRef = useRef<ISeriesApi<"Line"> | ISeriesApi<"Candlestick"> | null>(null);
   const seriesLookupRef = useRef<Map<string, Map<string, number>>>(new Map());
   const applyingSyncRef = useRef(false);
+  const applyingRangeRef = useRef(false);
+  const lastZoomSeqRef = useRef<number>(-1);
 
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
   const [shadeBands, setShadeBands] = useState<ShadeBandPx[]>([]);
 
-  const hasData = useMemo(() => series.some((s) => s.data.length > 0), [series]);
-  const primarySeries = series[0];
+  const hasCandles = Boolean(candlesticks && candlesticks.length > 0);
+  const hasData = useMemo(
+    () => hasCandles || series.some((s) => s.data.length > 0),
+    [hasCandles, series],
+  );
+  const primaryLine = series[0];
 
-  const seriesTagsPresent = useMemo(() => {
-    const seen = new Set<PeriodSegment["tag"]>();
-    for (const seg of periodSegments) {
-      seen.add(seg.tag);
+  const markersByDate = useMemo(() => {
+    const map = new Map<string, StrategyMarker[]>();
+    for (const m of markers) {
+      const list = map.get(m.time) ?? [];
+      list.push(m);
+      map.set(m.time, list);
     }
-    return Array.from(seen);
-  }, [periodSegments]);
+    return map;
+  }, [markers]);
+
+  const combinedLegendLabels = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const seg of periodSegments) {
+      seen.set(TAG_LABELS[seg.tag], `var(${SHADE_VAR_BY_TAG[seg.tag]})`);
+    }
+    for (const b of customShadeBands) {
+      if (!seen.has(b.label)) {
+        seen.set(b.label, b.color);
+      }
+    }
+    return Array.from(seen.entries());
+  }, [periodSegments, customShadeBands]);
 
   const recomputeShades = useCallback((): void => {
     const chart = chartRef.current;
     const host = hostRef.current;
-    if (!chart || !host || periodSegments.length === 0) {
+    if (!chart || !host) {
       setShadeBands([]);
       return;
     }
     const maxW = host.clientWidth;
     const ts = chart.timeScale();
     const nextBands: ShadeBandPx[] = [];
-    for (const seg of periodSegments) {
-      const x1 = ts.timeToCoordinate(seg.startDate as Time);
-      const x2 = ts.timeToCoordinate(seg.endDate as Time);
+
+    const pushBand = (key: string, startDate: string, endDate: string, color: string) => {
+      const x1 = ts.timeToCoordinate(startDate as Time);
+      const x2 = ts.timeToCoordinate(endDate as Time);
       if (x1 === null && x2 === null) {
-        continue;
+        return;
       }
       const left = Math.max(0, Math.min(x1 ?? 0, x2 ?? maxW));
       const right = Math.min(maxW, Math.max(x1 ?? maxW, x2 ?? 0));
       const width = Math.max(2, right - left);
       if (width > 0 && right > 0 && left < maxW) {
-        nextBands.push({
-          key: `${seg.tag}-${seg.startDate}-${seg.endDate}`,
-          left,
-          width,
-          tag: seg.tag,
-        });
+        nextBands.push({ key, left, width, color });
       }
+    };
+
+    for (const seg of periodSegments) {
+      pushBand(
+        `${seg.tag}-${seg.startDate}-${seg.endDate}`,
+        seg.startDate,
+        seg.endDate,
+        `var(${SHADE_VAR_BY_TAG[seg.tag]})`,
+      );
+    }
+    for (const cb of customShadeBands) {
+      pushBand(cb.key, cb.startDate, cb.endDate, cb.color);
     }
     setShadeBands(nextBands);
-  }, [periodSegments]);
+  }, [periodSegments, customShadeBands]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -185,6 +258,8 @@ export function ChartFrame({
     const textMuted = readCssVar("--text-muted", "#7f91a8");
     const borderHair = readCssVar("--border-hairline", "#263140");
     const borderStrong = readCssVar("--border-strong", "#344358");
+    const gainColor = readCssVar("--gain", "#2cb5b0");
+    const lossColor = readCssVar("--loss", "#e08d38");
 
     const chart = createChart(host, {
       width: Math.max(host.clientWidth, 300),
@@ -199,13 +274,8 @@ export function ChartFrame({
         vertLines: { color: borderHair },
         horzLines: { color: borderHair },
       },
-      rightPriceScale: {
-        borderColor: borderStrong,
-      },
-      timeScale: {
-        borderColor: borderStrong,
-        timeVisible: false,
-      },
+      rightPriceScale: { borderColor: borderStrong },
+      timeScale: { borderColor: borderStrong, timeVisible: false },
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: { color: borderStrong, width: 1, style: LineStyle.Dashed },
@@ -215,8 +285,26 @@ export function ChartFrame({
     });
 
     chartRef.current = chart;
-    const refs = new Map<string, ISeriesApi<"Line">>();
     const lookup = new Map<string, Map<string, number>>();
+    let primary: ISeriesApi<"Line"> | ISeriesApi<"Candlestick"> | null = null;
+
+    if (candlesticks && candlesticks.length > 0) {
+      const candleApi = chart.addCandlestickSeries({
+        upColor: gainColor,
+        downColor: lossColor,
+        borderUpColor: gainColor,
+        borderDownColor: lossColor,
+        wickUpColor: gainColor,
+        wickDownColor: lossColor,
+      });
+      candleApi.setData(candlesticks);
+      primary = candleApi;
+      const cMap = new Map<string, number>();
+      for (const c of candlesticks) {
+        cMap.set(c.time, c.close);
+      }
+      lookup.set("spot_ohlc", cMap);
+    }
 
     for (const spec of series) {
       const lineStyle =
@@ -225,7 +313,7 @@ export function ChartFrame({
           : spec.lineStyle === "dotted"
             ? LineStyle.Dotted
             : LineStyle.Solid;
-      const lineSeries = chart.addLineSeries({
+      const lineApi = chart.addLineSeries({
         color: spec.color,
         lineWidth: spec.lineWidth ?? 2,
         lineStyle,
@@ -233,8 +321,10 @@ export function ChartFrame({
         lastValueVisible: true,
         title: spec.label,
       });
-      lineSeries.setData(spec.data);
-      refs.set(spec.id, lineSeries);
+      lineApi.setData(spec.data);
+      if (!primary) {
+        primary = lineApi;
+      }
       const map = new Map<string, number>();
       for (const pt of spec.data) {
         map.set(pt.time, pt.value);
@@ -242,9 +332,48 @@ export function ChartFrame({
       lookup.set(spec.id, map);
     }
 
-    seriesRefs.current = refs;
+    if (primary) {
+      for (const hl of horizontalLines) {
+        primary.createPriceLine({
+          price: hl.value,
+          color: hl.color,
+          lineWidth: 1,
+          lineStyle: hl.dashed === false ? LineStyle.Solid : LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: hl.label,
+        });
+      }
+      if (markers.length > 0) {
+        const lwMarkers: SeriesMarker<Time>[] = markers.map((m) => ({
+          time: m.time as Time,
+          position: m.position,
+          shape: m.shape,
+          color: m.color,
+          text: m.text,
+          size: m.size,
+        }));
+        primary.setMarkers(lwMarkers);
+      }
+    }
+
+    primarySeriesRef.current = primary;
     seriesLookupRef.current = lookup;
-    chart.timeScale().fitContent();
+
+    if (visibleRange) {
+      applyingRangeRef.current = true;
+      try {
+        chart.timeScale().setVisibleRange({
+          from: visibleRange.from as Time,
+          to: visibleRange.to as Time,
+        });
+      } catch {
+        chart.timeScale().fitContent();
+      } finally {
+        applyingRangeRef.current = false;
+      }
+    } else {
+      chart.timeScale().fitContent();
+    }
     recomputeShades();
 
     const handleMove = (param: MouseEventParams<Time>): void => {
@@ -256,12 +385,36 @@ export function ChartFrame({
       onSyncDateChange?.(iso);
     };
 
+    const handleClick = (param: MouseEventParams<Time>): void => {
+      if (!onMarkerClick) {
+        return;
+      }
+      const iso = timeToIso(param.time);
+      if (!iso) {
+        return;
+      }
+      const atDate = markersByDate.get(iso);
+      if (atDate && atDate[0]) {
+        onMarkerClick(atDate[0]);
+      }
+    };
+
     const handleRange = (): void => {
       recomputeShades();
+      if (applyingRangeRef.current || !onVisibleRangeChange) {
+        return;
+      }
+      const vr = chart.timeScale().getVisibleRange();
+      const fromIso = timeToIso(vr?.from);
+      const toIso = timeToIso(vr?.to);
+      if (fromIso && toIso) {
+        onVisibleRangeChange({ from: fromIso, to: toIso });
+      }
     };
 
     chart.subscribeCrosshairMove(handleMove);
-    chart.timeScale().subscribeVisibleLogicalRangeChange(handleRange);
+    chart.subscribeClick(handleClick);
+    chart.timeScale().subscribeVisibleTimeRangeChange(handleRange);
 
     const observer = new ResizeObserver(() => {
       if (!hostRef.current || !chartRef.current) {
@@ -275,25 +428,78 @@ export function ChartFrame({
     return () => {
       observer.disconnect();
       chart.unsubscribeCrosshairMove(handleMove);
-      chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleRange);
+      chart.unsubscribeClick(handleClick);
+      chart.timeScale().unsubscribeVisibleTimeRangeChange(handleRange);
       chart.remove();
       chartRef.current = null;
-      seriesRefs.current.clear();
+      primarySeriesRef.current = null;
       seriesLookupRef.current.clear();
     };
-  }, [series, height, palette, hasData, formatAxisValue, onSyncDateChange, recomputeShades]);
+  }, [
+    series,
+    candlesticks,
+    markers,
+    horizontalLines,
+    height,
+    palette,
+    hasData,
+    formatAxisValue,
+    onSyncDateChange,
+    onMarkerClick,
+    onVisibleRangeChange,
+    recomputeShades,
+    markersByDate,
+    visibleRange,
+  ]);
 
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || !primarySeries) {
+    if (!chart || !zoomCommand || zoomCommand.seq === lastZoomSeqRef.current) {
       return;
     }
-    const primaryRef = seriesRefs.current.get(primarySeries.id);
-    const primaryMap = seriesLookupRef.current.get(primarySeries.id);
-    if (!primaryRef || !primaryMap) {
+    lastZoomSeqRef.current = zoomCommand.seq;
+    const ts = chart.timeScale();
+    if (zoomCommand.action === "reset") {
+      ts.fitContent();
+      recomputeShades();
       return;
     }
-    if (syncDate === hoveredDate) {
+    const logical = ts.getVisibleLogicalRange();
+    if (!logical) {
+      return;
+    }
+    const span = logical.to - logical.from;
+    const center = (logical.from + logical.to) * 0.5;
+    if (zoomCommand.action === "in") {
+      const nextSpan = Math.max(5, span * 0.65);
+      ts.setVisibleLogicalRange({ from: center - nextSpan * 0.5, to: center + nextSpan * 0.5 });
+    } else if (zoomCommand.action === "out") {
+      const nextSpan = span * 1.45;
+      ts.setVisibleLogicalRange({ from: center - nextSpan * 0.5, to: center + nextSpan * 0.5 });
+    } else if (zoomCommand.action === "date" && zoomCommand.targetDate) {
+      const targetMs = Date.parse(`${zoomCommand.targetDate}T00:00:00Z`);
+      if (Number.isFinite(targetMs)) {
+        const fromIso = new Date(targetMs - 20 * 86_400_000).toISOString().slice(0, 10);
+        const toIso = new Date(targetMs + 20 * 86_400_000).toISOString().slice(0, 10);
+        try {
+          ts.setVisibleRange({ from: fromIso as Time, to: toIso as Time });
+        } catch {
+          ts.fitContent();
+        }
+      }
+    }
+    recomputeShades();
+  }, [zoomCommand, recomputeShades]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    const primary = primarySeriesRef.current;
+    if (!chart || !primary) {
+      return;
+    }
+    const lookupKey = hasCandles ? "spot_ohlc" : primaryLine?.id;
+    const primaryMap = lookupKey ? seriesLookupRef.current.get(lookupKey) : undefined;
+    if (!primaryMap || syncDate === hoveredDate) {
       return;
     }
     applyingSyncRef.current = true;
@@ -301,7 +507,7 @@ export function ChartFrame({
       if (syncDate && primaryMap.has(syncDate)) {
         const yVal = primaryMap.get(syncDate);
         if (yVal !== undefined) {
-          chart.setCrosshairPosition(yVal, syncDate as Time, primaryRef);
+          chart.setCrosshairPosition(yVal, syncDate as Time, primary);
         }
       } else if (syncDate === null) {
         chart.clearCrosshairPosition();
@@ -309,9 +515,10 @@ export function ChartFrame({
     } finally {
       applyingSyncRef.current = false;
     }
-  }, [syncDate, hoveredDate, primarySeries]);
+  }, [syncDate, hoveredDate, primaryLine, hasCandles]);
 
   const activeDate = hoveredDate ?? syncDate;
+  const activeMarkers = activeDate ? (markersByDate.get(activeDate) ?? []) : [];
   const activePeriodTag = useMemo(() => {
     if (!activeDate) {
       return null;
@@ -342,12 +549,16 @@ export function ChartFrame({
       return;
     }
     const canvas = chart.takeScreenshot();
-    const dataUrl = canvas.toDataURL("image/png");
     const link = document.createElement("a");
-    link.href = dataUrl;
-    link.download = csvFilename.replace(/\.csv$/i, "") + ".png";
+    link.href = canvas.toDataURL("image/png");
+    link.download = `${csvFilename.replace(/\.csv$/i, "")}.png`;
     link.click();
   };
+
+  const entryExitQuickMarkers = useMemo(
+    () => markers.filter((m) => m.kind !== "hedge").slice(0, 60),
+    [markers],
+  );
 
   return (
     <section className="panel" aria-label={title}>
@@ -375,15 +586,15 @@ export function ChartFrame({
         </div>
       </div>
 
-      {seriesTagsPresent.length > 0 && (
+      {combinedLegendLabels.length > 0 && (
         <div className="chart-legend">
-          {seriesTagsPresent.map((tag) => (
-            <span key={tag}>
+          {combinedLegendLabels.map(([lbl, col]) => (
+            <span key={lbl}>
               <span
                 className="legend-swatch"
-                style={{ background: `var(${SHADE_VAR_BY_TAG[tag]})`, border: "1px solid var(--border-strong)" }}
+                style={{ background: col, border: "1px solid var(--border-strong)" }}
               />
-              {TAG_LABELS[tag]}
+              {lbl}
             </span>
           ))}
         </div>
@@ -404,7 +615,7 @@ export function ChartFrame({
                   style={{
                     left: band.left,
                     width: band.width,
-                    background: `var(${SHADE_VAR_BY_TAG[band.tag]})`,
+                    background: band.color,
                   }}
                 />
               ))}
@@ -412,7 +623,10 @@ export function ChartFrame({
             <div ref={hostRef} className="chart-canvas-host" />
           </div>
 
-          <div className="chart-tooltip" data-testid={`tooltip-${title.toLowerCase().replace(/\s+/g, "-")}`}>
+          <div
+            className="chart-tooltip"
+            data-testid={`tooltip-${title.toLowerCase().replace(/\s+/g, "-")}`}
+          >
             {activeDate ? (
               <>
                 <span>
@@ -427,11 +641,40 @@ export function ChartFrame({
                     </span>
                   );
                 })}
+                {activeMarkers.map((m) => (
+                  <span key={m.id} style={{ color: m.color }}>
+                    [{m.tradeTag ?? m.kind}] sig={m.signalDate} fill={m.fillDate}
+                    {m.fillPrice !== null ? ` px=${m.fillPrice.toFixed(2)}` : ""}
+                    {m.slippageInr !== null ? ` slip=₹${Math.round(m.slippageInr)}` : ""}
+                    {m.totalChargesInr !== null ? ` chg=₹${Math.round(m.totalChargesInr)}` : ""}
+                  </span>
+                ))}
+                {renderExtraTooltip?.(activeDate)}
               </>
             ) : (
               <span className="text-muted">Hover chart to inspect exact values and period.</span>
             )}
           </div>
+
+          {onMarkerClick && entryExitQuickMarkers.length > 0 && (
+            <div className="marker-strip" aria-label="Trade marker selector">
+              {entryExitQuickMarkers.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  data-testid={`marker-btn-${m.id}`}
+                  className={`marker-chip ${selectedTradeId === m.tradeId ? "active" : ""}`}
+                  onClick={() => onMarkerClick(m)}
+                  title={`${m.tradeId} | sig=${m.signalDate} fill=${m.fillDate}`}
+                >
+                  <span className="marker-dot" style={{ background: m.color }} />
+                  <span>
+                    {m.kind === "entry" ? "E" : "X"} {m.tradeId} ({m.fillDate})
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </>
       )}
     </section>

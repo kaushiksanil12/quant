@@ -4,5 +4,8 @@
   "sample_status": "SYNTHETIC_PAPER_FIXTURE",
   "in_sample_note": "Synthetic fixture data demonstrates pipeline/UI mechanics only.",
   "holdout_start": null,
-  "holdout_end": null
+  "holdout_end": null,
+  "label_horizon_days": 21,
+  "purge_days": 21,
+  "embargo_days": 21
 }

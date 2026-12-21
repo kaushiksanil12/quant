@@ -1,6 +1,8 @@
 import type {
   EquityResponse,
   ErrorDetailResponse,
+  FeaturesResponse,
+  FillsResponse,
   ForecastsResponse,
   HealthResponse,
   RunListResponse,
@@ -120,5 +122,32 @@ export const dashboardApi = {
       max_points: opts?.maxPoints ?? 2500,
     });
     return getJson<ForecastsResponse>(`/runs/${encodeURIComponent(runId)}/forecasts${qs}`);
+  },
+
+  getFills: (
+    runId: string,
+    opts?: DateFilterParams & { tradeTag?: string | null; limit?: number; offset?: number },
+  ): Promise<FillsResponse> => {
+    const qs = buildQueryString({
+      from: opts?.from,
+      to: opts?.to,
+      trade_tag: opts?.tradeTag,
+      limit: opts?.limit ?? 2000,
+      offset: opts?.offset ?? 0,
+    });
+    return getJson<FillsResponse>(`/runs/${encodeURIComponent(runId)}/fills${qs}`);
+  },
+
+  getFeatures: (
+    runId: string,
+    opts?: DateFilterParams & { cols?: string[]; maxPoints?: number },
+  ): Promise<FeaturesResponse> => {
+    const qs = buildQueryString({
+      from: opts?.from,
+      to: opts?.to,
+      cols: opts?.cols?.join(","),
+      max_points: opts?.maxPoints ?? 3000,
+    });
+    return getJson<FeaturesResponse>(`/runs/${encodeURIComponent(runId)}/features${qs}`);
   },
 };

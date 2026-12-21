@@ -800,6 +800,8 @@ class ForecastPoint(_StrictModel):
     fold_id: int
     y_true: float | None = None
     forecast_error: float | None = None
+    forecast_minus_realized: float | None = None
+    outcome_known_date: str | None = None
 
 
 class WalkForwardMetricRow(_StrictModel):
@@ -830,9 +832,26 @@ class ForecastsResponse(_StrictModel):
     total_points: int
     returned_points: int
     downsampled: bool
+    label_horizon_days: int | None = None
+    purge_days: int | None = None
+    embargo_days: int | None = None
     folds: list[FoldBoundary]
     points: list[ForecastPoint]
     walk_forward_metrics: list[WalkForwardMetricRow] = Field(default_factory=list)
+    empty_state_message: str | None = None
+    banners: list[BannerMessage] = Field(default_factory=list)
+    footer_disclaimer: str = FOOTER_DISCLAIMER
+
+
+class FillsResponse(_StrictModel):
+    """Paginated per-fill rows from ``cost_breakdown.parquet`` (entries, exits, hedges)."""
+
+    run_id: str
+    available: bool
+    total_fills: int
+    offset: int
+    limit: int
+    fills: list[LegCostRow]
     empty_state_message: str | None = None
     banners: list[BannerMessage] = Field(default_factory=list)
     footer_disclaimer: str = FOOTER_DISCLAIMER

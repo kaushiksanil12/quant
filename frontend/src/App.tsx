@@ -1,10 +1,17 @@
-import { useEffect, useMemo } from "react";
+import { Suspense, lazy, useEffect, useMemo } from "react";
 import { useRunSummaryQuery, useRunsQuery } from "./api/hooks";
 import { AppShell } from "./components/AppShell";
 import { ErrorPanel } from "./components/ErrorPanel";
 import { useDashboardStore } from "./store/useDashboardStore";
 import { OverviewPage } from "./views/OverviewPage";
 import { PlaceholderPage } from "./views/PlaceholderPage";
+
+const StrategyPage = lazy(() =>
+  import("./views/StrategyPage").then((m) => ({ default: m.StrategyPage })),
+);
+const VolatilityPage = lazy(() =>
+  import("./views/VolatilityPage").then((m) => ({ default: m.VolatilityPage })),
+);
 
 export function App() {
   const view = useDashboardStore((s) => s.view);
@@ -68,12 +75,19 @@ export function App() {
         </div>
       )}
 
-      {activeRun &&
-        (view === "overview" ? (
-          <OverviewPage activeRun={activeRun} runs={runs} />
-        ) : (
-          <PlaceholderPage viewId={view} />
-        ))}
+      {activeRun && (
+        <Suspense fallback={<div className="empty-state">Loading pane…</div>}>
+          {view === "overview" ? (
+            <OverviewPage activeRun={activeRun} runs={runs} />
+          ) : view === "strategy" ? (
+            <StrategyPage activeRun={activeRun} />
+          ) : view === "volatility" ? (
+            <VolatilityPage activeRun={activeRun} />
+          ) : (
+            <PlaceholderPage viewId={view} />
+          )}
+        </Suspense>
+      )}
     </AppShell>
   );
 }

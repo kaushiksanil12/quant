@@ -281,6 +281,22 @@ export interface ForecastPoint {
   fold_id: number;
   y_true: number | null;
   forecast_error: number | null;
+  forecast_minus_realized: number | null;
+  outcome_known_date: string | null;
+}
+
+export interface WalkForwardMetricRow {
+  scope: string;
+  fold_id: number | null;
+  model_name: string;
+  n_obs: number;
+  rmse: number | null;
+  qlike: number | null;
+  mz_alpha: number | null;
+  mz_beta: number | null;
+  mz_r2: number | null;
+  mz_wald_stat: number | null;
+  mz_wald_pvalue: number | null;
 }
 
 export interface ForecastsResponse {
@@ -291,8 +307,71 @@ export interface ForecastsResponse {
   total_points: number;
   returned_points: number;
   downsampled: boolean;
+  label_horizon_days: number | null;
+  purge_days: number | null;
+  embargo_days: number | null;
   folds: FoldBoundary[];
   points: ForecastPoint[];
+  walk_forward_metrics: WalkForwardMetricRow[];
+  empty_state_message: string | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface LegCostRow {
+  fill_id: string;
+  leg_id: string | null;
+  trade_tag: string | null;
+  signal_date: string;
+  fill_date: string;
+  quote_date: string | null;
+  contract_symbol: string;
+  instrument_type: string;
+  side: string;
+  execution_channel: string | null;
+  quantity_lots: number;
+  lot_size: number;
+  quantity_units: number | null;
+  reference_price: number;
+  effective_fill_price: number;
+  turnover_inr: number | null;
+  slippage_per_unit_inr: number | null;
+  slippage_inr: number;
+  brokerage_inr: number;
+  stt_inr: number;
+  exchange_txn_inr: number;
+  sebi_turnover_inr: number;
+  stamp_duty_inr: number;
+  gst_inr: number;
+  total_charges_inr: number;
+  total_cost_with_slippage_inr: number;
+  cost_schedule_version: string | null;
+  is_placeholder_schedule: boolean | null;
+}
+
+export interface FillsResponse {
+  run_id: string;
+  available: boolean;
+  total_fills: number;
+  offset: number;
+  limit: number;
+  fills: LegCostRow[];
+  empty_state_message: string | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface FeaturesResponse {
+  run_id: string;
+  available: boolean;
+  requested_columns: string[];
+  resolved_columns: Record<string, string>;
+  available_columns: string[];
+  missing_optional_columns: string[];
+  total_points: number;
+  returned_points: number;
+  downsampled: boolean;
+  rows: Record<string, string | number | boolean | null>[];
   empty_state_message: string | null;
   banners: BannerMessage[];
   footer_disclaimer: string;

@@ -15,6 +15,8 @@ describe("URL state encode/decode", () => {
       datePreset: "6M" as const,
       palette: "default" as const,
       tradeId: "POS-0001",
+      zoomFrom: "2024-08-01",
+      zoomTo: "2024-11-30",
     };
     const encoded = encodeDashboardUrlState(state);
     expect(encoded).toContain("view=overview");
@@ -24,6 +26,8 @@ describe("URL state encode/decode", () => {
     expect(encoded).toContain("range=6M");
     expect(encoded).toContain("palette=default");
     expect(encoded).toContain("trade=POS-0001");
+    expect(encoded).toContain("zfrom=2024-08-01");
+    expect(encoded).toContain("zto=2024-11-30");
     expect(decodeDashboardUrlState(encoded)).toEqual(state);
   });
 

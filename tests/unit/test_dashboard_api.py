@@ -191,6 +191,25 @@ def test_fixtures_endpoints_banners_empty_single_minimal_and_paper(tmp_path: Pat
     assert "date MADE" in fc["date_semantics"]
     assert len(fc["folds"]) >= 3
     assert fc["points"][0]["forecast_error"] is not None
+    assert fc["points"][0]["forecast_minus_realized"] == pytest.approx(
+        -fc["points"][0]["forecast_error"]
+    )
+    assert fc["points"][0]["outcome_known_date"] is not None
+    assert fc["points"][0]["outcome_known_date"] > fc["points"][0]["date"]
+    assert fc["label_horizon_days"] == 21
+    assert fc["purge_days"] == 21
+    assert fc["embargo_days"] == 21
+    assert {m["model_name"] for m in fc["walk_forward_metrics"]} == {
+        "har_rv",
+        "ewma_rv",
+        "naive_last_rv",
+    }
+
+    fills = client.get("/runs/standard/fills").json()
+    assert fills["available"] is True
+    assert fills["total_fills"] == 25
+    hedge_fills = client.get("/runs/standard/fills?trade_tag=HEDGE_REBAL").json()
+    assert hedge_fills["total_fills"] == 5
 
     q = client.get("/runs/standard/quality").json()
     assert q["available"] is True
@@ -430,6 +449,19 @@ def test_real_repo_artifacts_served_cleanly() -> None:
     fc = client.get("/runs/monthly_baseline/forecasts").json()
     assert fc["available"] is True
     assert fc["total_points"] == 2678
+    assert fc["label_horizon_days"] == 21
+    assert fc["purge_days"] == 21
+    assert fc["embargo_days"] == 21
+    assert {m["model_name"] for m in fc["walk_forward_metrics"] if m["scope"] == "AGGREGATE"} == {
+        "har_rv",
+        "ewma_rv",
+        "naive_last_rv",
+    }
+
+    fills = client.get("/runs/monthly_baseline/fills").json()
+    assert fills["available"] is True
+    assert fills["total_fills"] >= 100
+    assert any(f["trade_tag"] == "DELTA_HEDGE" for f in fills["fills"])
 
     q = client.get("/runs/monthly_baseline/quality").json()
     assert q["available"] is True
