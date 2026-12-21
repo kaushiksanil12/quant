@@ -574,3 +574,179 @@ def select_nearest_expiry_band(
         total_candidates_in_band=total_candidates,
         truncated_for_subscription_limit=truncated,
     )
+
+
+def select_nearest_futures_contract(
+    instruments_df: pl.DataFrame,
+    *,
+    as_of_date: date,
+) -> ScripMasterRecord | None:
+    """Select the nearest unexpired futures (``option_type == 'XX'``) contract, if present."""
+    if instruments_df.is_empty():
+        return None
+    futs = (
+        instruments_df.filter(pl.col("expiry_date") >= as_of_date)
+        .filter(pl.col("option_type") == "XX")
+        .sort(["expiry_date", "instrument_token"])
+    )
+    if futs.is_empty():
+        return None
+    return ScripMasterRecord.model_validate(next(futs.iter_rows(named=True)))
+
+
+def parse_futures_chain_payload(
+    payload: dict[str, Any],
+    *,
+    underlying_symbol: str = "NIFTY",
+    default_exchange_segment: str = "nse_fo",
+    default_tick_size: float = 0.05,
+) -> pl.DataFrame:
+    """Defensively parse Kotak ``option_chain(..., instrument_type='fut')`` payload."""
+    common = payload.get("common_data")
+    common_dict = common if isinstance(common, dict) else {}
+    raw_lot = common_dict.get("mktLot", 1)
+    try:
+        lot_size = max(1, int(float(str(raw_lot))))
+    except ValueError:
+        lot_size = 1
+    common_exch = str(common_dict.get("exSeg") or default_exchange_segment).strip().lower()
+    common_exp_str = str(common_dict.get("expiryDt") or "").strip()
+    target_symbol = str(common_dict.get("unlSymbol") or underlying_symbol).strip().upper()
+
+    candidate_items: list[dict[str, Any]] = []
+    for key in ("future", "futures", "fut", "data", "contracts"):
+        val = payload.get(key)
+        if isinstance(val, list):
+            candidate_items.extend(x for x in val if isinstance(x, dict))
+        elif isinstance(val, dict):
+            candidate_items.append(val)
+
+    records: list[dict[str, Any]] = []
+    for item in candidate_items:
+        raw_inst = item.get("inst")
+        inst: dict[str, Any] = raw_inst if isinstance(raw_inst, dict) else item
+        neo_sym = str(inst.get("neoSymbol") or inst.get("pSymbol") or "").strip()
+        if "|" in neo_sym:
+            exch_seg, tok = neo_sym.split("|", 1)
+            exch_seg = exch_seg.strip().lower() or common_exch
+            tok = tok.strip()
+        else:
+            exch_seg = common_exch
+            tok = neo_sym
+        trading_symbol = str(inst.get("symbol") or inst.get("pTrdSymbol") or "").strip()
+        exp_raw = str(inst.get("exp") or inst.get("expiryDt") or common_exp_str).strip()
+        if not tok or not trading_symbol or not exp_raw:
+            continue
+        try:
+            expiry_dt = _parse_expiry_value(exp_raw, epoch_tz="UTC")
+        except ScripMasterError:
+            continue
+        rec_lot = lot_size
+        raw_item_lot = inst.get("mktLot") or inst.get("lotSize")
+        if raw_item_lot is not None:
+            try:
+                rec_lot = max(1, int(float(str(raw_item_lot))))
+            except ValueError:
+                rec_lot = lot_size
+        rec = ScripMasterRecord(
+            exchange_segment=exch_seg,
+            instrument_token=tok,
+            trading_symbol=trading_symbol,
+            underlying_symbol=target_symbol,
+            option_type="XX",
+            expiry_date=expiry_dt,
+            strike_price=0.0,
+            lot_size=rec_lot,
+            tick_size=default_tick_size,
+        )
+        records.append(rec.model_dump())
+
+    if not records:
+        return pl.DataFrame(schema=SCRIP_MASTER_POLARS_SCHEMA)
+    return (
+        pl.DataFrame(records, schema=SCRIP_MASTER_POLARS_SCHEMA)
+        .unique(subset=["instrument_token"], keep="first")
+        .sort(["expiry_date", "instrument_token"])
+    )
+
+
+def ensure_daily_futures_contract(
+    client: KotakDataOnlyClient,
+    *,
+    trade_date: date,
+    cache_dir: Path,
+    exchange_segment: str = "nse_fo",
+    underlying_symbol: str = "NIFTY",
+    force_refresh: bool = False,
+) -> ScripMasterRecord | None:
+    """Best-effort load/cache of nearest unexpired NIFTY futures contract for spread capture."""
+    day_dir = cache_dir / f"date={trade_date.isoformat()}"
+    fut_parquet = day_dir / f"{underlying_symbol.lower()}_fut_{exchange_segment}.parquet"
+    csv_path = day_dir / f"{exchange_segment}.csv"
+
+    if fut_parquet.exists() and not force_refresh:
+        cached = pl.read_parquet(fut_parquet)
+        return select_nearest_futures_contract(cached, as_of_date=trade_date)
+
+    # 1. Reuse already-downloaded scrip master CSV if present (zero extra network calls).
+    if csv_path.exists():
+        try:
+            df = parse_nse_fo_scrip_master_csv(
+                csv_path.read_text(encoding="utf-8"),
+                underlying_symbol=underlying_symbol,
+                default_exchange_segment=exchange_segment,
+                include_futures=True,
+            )
+            fut_df = df.filter(pl.col("option_type") == "XX")
+            if not fut_df.is_empty():
+                _atomic_write_parquet(fut_parquet, fut_df)
+                return select_nearest_futures_contract(fut_df, as_of_date=trade_date)
+        except Exception as exc:
+            logger.debug("Could not extract futures from cached %s: %s", csv_path, exc)
+
+    # 2. Fall back to market-data futures expiries + futures chain endpoint.
+    try:
+        exp_payload = client.get_expiries(
+            exchange=exchange_segment,
+            underlying=underlying_symbol,
+            instrument_type="fut",
+        )
+        raw_expiries = exp_payload.get("expiries")
+        if isinstance(raw_expiries, list) and raw_expiries:
+            live_dates = sorted(
+                d
+                for d in (_parse_expiry_value(x, epoch_tz="UTC") for x in raw_expiries)
+                if d >= trade_date
+            )
+            if live_dates:
+                nearest_exp = live_dates[0]
+                chain_payload = client.get_option_chain(
+                    exchange=exchange_segment,
+                    underlying=underlying_symbol,
+                    expiry=nearest_exp.isoformat(),
+                    instrument_type="fut",
+                )
+                fut_df = parse_futures_chain_payload(
+                    chain_payload,
+                    underlying_symbol=underlying_symbol,
+                    default_exchange_segment=exchange_segment,
+                )
+                if not fut_df.is_empty():
+                    _atomic_write_parquet(fut_parquet, fut_df)
+                    rec = select_nearest_futures_contract(fut_df, as_of_date=trade_date)
+                    if rec is not None:
+                        logger.info(
+                            "Loaded nearest %s future %s (expiry=%s) for spread capture.",
+                            underlying_symbol,
+                            rec.trading_symbol,
+                            rec.expiry_date,
+                        )
+                        return rec
+    except Exception as exc:
+        logger.warning(
+            "Nearest %s futures contract unavailable for spread capture (%s); continuing "
+            "with spot + options only.",
+            underlying_symbol,
+            exc,
+        )
+    return None

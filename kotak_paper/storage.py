@@ -55,7 +55,7 @@ class MarketTick(BaseModel):
     exchange_time_ist: datetime
     has_exchange_time: bool = True
     trade_date: date
-    instrument_kind: Literal["SPOT", "OPTION"]
+    instrument_kind: Literal["SPOT", "OPTION", "FUTURE"]
     exchange_segment: str = Field(min_length=1)
     instrument_token: str = Field(min_length=1)
     trading_symbol: str = Field(min_length=1)

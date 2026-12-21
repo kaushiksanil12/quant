@@ -142,7 +142,7 @@ def normalize_scrip_message(
     sequence_no: int,
 ) -> MarketTick | None:
     """Convert an ``SFeedScrip`` L1 touch-line event into a normalized ``MarketTick``."""
-    if contract is None or contract.option_type not in {"CE", "PE"}:
+    if contract is None or contract.option_type not in {"CE", "PE", "XX"}:
         return None
     recv = normalize_naive_ist(received_at_ist)
     raw_exch = msg.last_update_time if msg.last_update_time is not None else msg.last_trade_time
@@ -153,18 +153,19 @@ def normalize_scrip_message(
     best_ask = _safe_nonneg_float(msg.sell[0].price) if msg.sell else 0.0
     best_ask_qty = _safe_nonneg_int(msg.sell[0].quantity) if msg.sell else 0
 
+    is_future = contract.option_type == "XX"
     return MarketTick(
         received_at_ist=recv,
         exchange_time_ist=exch_time,
         has_exchange_time=has_exch,
         trade_date=recv.date(),
-        instrument_kind="OPTION",
+        instrument_kind="FUTURE" if is_future else "OPTION",
         exchange_segment=contract.exchange_segment,
         instrument_token=contract.instrument_token,
         trading_symbol=contract.trading_symbol,
         expiry_date=contract.expiry_date,
-        strike_price=contract.strike_price,
-        option_type=contract.option_type,
+        strike_price=None if is_future else contract.strike_price,
+        option_type=None if is_future else contract.option_type,
         lot_size=contract.lot_size,
         ltp=_safe_nonneg_float(msg.last_traded_price),
         bid=best_bid,
@@ -211,6 +212,7 @@ class KotakMarketFeedRunner:
         tick_store: TickParquetStore,
         trade_date: date | None = None,
         initial_spot: float | None = None,
+        futures_contract: ScripMasterRecord | None = None,
         on_tick: TickCallback | None = None,
         clock_fn: Callable[[], datetime] | None = None,
         batch_flush_size: int = 25,
@@ -238,6 +240,7 @@ class KotakMarketFeedRunner:
             else max(0.0, float(reconnect_delay_override))
         )
         self._active_universe: SelectedOptionUniverse | None = None
+        self._futures_contract = futures_contract
         self._subscribed_option_tokens: dict[str, ScripMasterRecord] = {}
         self._sequence_no = 0
         self._buffer: list[MarketTick] = []
@@ -295,12 +298,13 @@ class KotakMarketFeedRunner:
                 await maybe_coro
 
     def _compute_universe(self, spot: float) -> SelectedOptionUniverse:
+        reserved = 1 + (1 if self._futures_contract is not None else 0)
         return select_nearest_expiry_band(
             self._scrip_df,
             as_of_date=self._trade_date,
             spot_price=spot,
             strike_band_points=self._config.strike_band_points,
-            max_subscriptions=self._config.max_subscriptions,
+            max_subscriptions=max(2, self._config.max_subscriptions - (reserved - 1)),
             include_spot_subscription=True,
         )
 
@@ -323,7 +327,8 @@ class KotakMarketFeedRunner:
         new_tokens = target_universe.token_to_contract
         old_tokens = self._subscribed_option_tokens
 
-        total_count = 1 + len(new_tokens)
+        reserved = 1 + (1 if self._futures_contract is not None else 0)
+        total_count = reserved + len(new_tokens)
         if total_count > self._config.max_subscriptions:
             raise ValueError(
                 f"Subscription count {total_count} exceeds configured max_subscriptions "
@@ -380,6 +385,15 @@ class KotakMarketFeedRunner:
                             )
                         ]
                     )
+                    if self._futures_contract is not None:
+                        await ws.subscribe_scrips(
+                            [
+                                WsToken(
+                                    self._futures_contract.exchange_segment,
+                                    self._futures_contract.instrument_token,
+                                )
+                            ]
+                        )
                     if self._latest_spot is not None and self._latest_spot > 0.0:
                         await self._sync_option_subscriptions(ws, self._latest_spot, force=True)
 
@@ -429,13 +443,16 @@ class KotakMarketFeedRunner:
                                     await self._sync_option_subscriptions(ws, tick.ltp, force=False)
                                 await self._emit_tick(tick)
                             elif isinstance(msg, SFeedScrip):
-                                contract = self._subscribed_option_tokens.get(
-                                    str(msg.instrument_token)
-                                )
+                                tok_key = str(msg.instrument_token)
+                                contract = self._subscribed_option_tokens.get(tok_key)
+                                if (
+                                    contract is None
+                                    and self._futures_contract is not None
+                                    and tok_key == self._futures_contract.instrument_token
+                                ):
+                                    contract = self._futures_contract
                                 if contract is None and self._active_universe is not None:
-                                    contract = self._active_universe.token_to_contract.get(
-                                        str(msg.instrument_token)
-                                    )
+                                    contract = self._active_universe.token_to_contract.get(tok_key)
                                 self._sequence_no += 1
                                 opt_tick = normalize_scrip_message(
                                     msg,

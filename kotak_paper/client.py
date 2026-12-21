@@ -7,6 +7,7 @@ historical-candle, authentication (2FA), and WebSocket feed streaming interfaces
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -19,7 +20,15 @@ from typing import Any, Literal, Protocol, runtime_checkable
 import httpx
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from kotak_paper.config import KotakCredentialError, KotakCredentials, prompt_totp
+from kotak_paper.config import (
+    AuthCheckItem,
+    AuthDiagnosticReport,
+    KotakCredentialError,
+    KotakCredentials,
+    inspect_credentials_format,
+    parse_dotenv_file,
+    prompt_totp,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -395,6 +404,8 @@ class KotakDataOnlyClient:
         tmp = session_path.with_suffix(f"{session_path.suffix}.tmp")
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         tmp.replace(session_path)
+        with contextlib.suppress(OSError):
+            os.chmod(session_path, 0o600)
         logger.info(
             "Saved reusable Kotak session metadata to %s (data_center=%s, base_url=%s).",
             session_path,
@@ -664,3 +675,72 @@ class KotakDataOnlyClient:
             ping_interval=ping_interval,
             max_subscriptions=max_subscriptions,
         )
+
+
+def diagnose_auth_setup(
+    *,
+    env_path: Path,
+    session_path: Path,
+    environ: dict[str, str] | None = None,
+    now_epoch: int | None = None,
+) -> AuthDiagnosticReport:
+    """Inspect ``kotak_paper/.env`` and cached session health without printing any secrets."""
+    checks = inspect_credentials_format(env_path=env_path, environ=environ)
+    env_source = os.environ if environ is None else environ
+    expected_ucc = (
+        env_source.get("NEO_UCC", "").strip()
+        or parse_dotenv_file(env_path).get("NEO_UCC", "").strip()
+    )
+
+    session_exists = session_path.exists()
+    now = int(time.time()) if now_epoch is None else now_epoch
+    if not session_exists:
+        checks.append(
+            AuthCheckItem(
+                check_name="SESSION_CACHE",
+                passed=True,
+                detail="absent (will prompt interactively for 6-digit TOTP on next live login)",
+            )
+        )
+    else:
+        try:
+            stored = _PersistedTradingSession.model_validate_json(
+                session_path.read_text(encoding="utf-8")
+            )
+            has_tok = bool(stored.trading_token.get_secret_value().strip())
+            has_sid = bool(stored.trading_sid.get_secret_value().strip())
+            ucc_match = (not expected_ucc) or (not stored.ucc) or (stored.ucc == expected_ucc)
+            ttl_sec = (
+                stored.expires_at_epoch - now if stored.expires_at_epoch is not None else None
+            )
+            not_expired = ttl_sec is None or ttl_sec > 60
+            detail = (
+                f"dc={stored.data_center or 'n/a'}, base_url={stored.base_url or 'n/a'}, "
+                f"feed_url={stored.feed_url or 'n/a'}, has_token={has_tok}, has_sid={has_sid}, "
+                f"ucc_match={ucc_match}, "
+                f"ttl_sec={ttl_sec if ttl_sec is not None else 'unknown'}"
+            )
+            checks.append(
+                AuthCheckItem(
+                    check_name="SESSION_CACHE",
+                    passed=has_tok and has_sid and ucc_match and not_expired,
+                    detail=detail,
+                )
+            )
+        except Exception as exc:
+            checks.append(
+                AuthCheckItem(
+                    check_name="SESSION_CACHE",
+                    passed=False,
+                    detail=f"unreadable cached session JSON ({type(exc).__name__})",
+                )
+            )
+
+    return AuthDiagnosticReport(
+        env_file_exists=env_path.exists(),
+        env_file_path=str(env_path),
+        session_file_exists=session_exists,
+        session_file_path=str(session_path),
+        all_checks_passed=all(item.passed for item in checks),
+        checks=checks,
+    )

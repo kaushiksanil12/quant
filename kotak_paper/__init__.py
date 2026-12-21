@@ -7,14 +7,25 @@ from kotak_paper.client import (
     KotakDataOnlyClient,
     KotakSessionMetadata,
     SdkAuthRequirement,
+    diagnose_auth_setup,
 )
 from kotak_paper.config import (
+    AuthCheckItem,
+    AuthDiagnosticReport,
     KotakCredentialError,
     KotakCredentials,
     KotakPaperConfig,
+    inspect_credentials_format,
     load_kotak_credentials,
     load_kotak_paper_config,
     prompt_totp,
+)
+from kotak_paper.dashboard_export import (
+    DashboardExportPaths,
+    build_paper_equity_curve_frame,
+    build_paper_trade_log_frame,
+    export_dashboard_artifacts,
+    upsert_daily_eod_snapshot,
 )
 from kotak_paper.feed import KotakMarketFeedRunner
 from kotak_paper.paper_broker import (
@@ -32,18 +43,30 @@ from kotak_paper.scrip_master import (
     ScripMasterError,
     ScripMasterRecord,
     SelectedOptionUniverse,
+    ensure_daily_futures_contract,
     ensure_daily_instruments,
     ensure_daily_scrip_master,
     extract_spot_from_option_chain_payload,
+    parse_futures_chain_payload,
     parse_nse_fo_scrip_master_csv,
     parse_option_chain_payload,
     select_nearest_expiry_band,
+    select_nearest_futures_contract,
+)
+from kotak_paper.spread_sampler import (
+    build_spread_calibration_report,
+    compute_spread_samples_frame,
+    persist_spread_artifacts,
+    summarize_spread_samples,
 )
 from kotak_paper.storage import MarketTick, TickParquetStore
 
 __all__ = [
     "AUTH_REQUIREMENTS",
+    "AuthCheckItem",
+    "AuthDiagnosticReport",
     "CandleBackfillResult",
+    "DashboardExportPaths",
     "EodReport",
     "KotakCredentialError",
     "KotakCredentials",
@@ -67,15 +90,28 @@ __all__ = [
     "SelectedOptionUniverse",
     "TickParquetStore",
     "backfill_today_candles",
+    "build_paper_equity_curve_frame",
+    "build_paper_trade_log_frame",
+    "build_spread_calibration_report",
+    "compute_spread_samples_frame",
+    "diagnose_auth_setup",
+    "ensure_daily_futures_contract",
     "ensure_daily_instruments",
     "ensure_daily_scrip_master",
+    "export_dashboard_artifacts",
     "extract_spot_from_option_chain_payload",
     "fetch_live_market_info",
+    "inspect_credentials_format",
     "load_kotak_credentials",
     "load_kotak_paper_config",
+    "parse_futures_chain_payload",
     "parse_nse_fo_scrip_master_csv",
     "parse_option_chain_payload",
+    "persist_spread_artifacts",
     "prompt_totp",
     "replay_saved_ticks",
     "select_nearest_expiry_band",
+    "select_nearest_futures_contract",
+    "summarize_spread_samples",
+    "upsert_daily_eod_snapshot",
 ]

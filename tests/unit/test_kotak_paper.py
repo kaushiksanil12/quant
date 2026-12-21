@@ -933,3 +933,302 @@ def test_silent_after_hours_ws_stops_cleanly_on_stop_event(tmp_path: Path) -> No
     count = asyncio.run(_run_then_stop())
     assert count == 0
     assert closed
+
+
+def test_auth_diagnostics_validates_formats_and_never_leaks_secrets(tmp_path: Path) -> None:
+    """Auth diagnostics catch malformed env/session fields without exposing raw secrets."""
+    import json
+
+    from kotak_paper.client import diagnose_auth_setup
+
+    bad_env = tmp_path / "bad.env"
+    bad_env.write_text(
+        "\n".join(
+            [
+                "NEO_CONSUMER_KEY=your_consumer_key_here",
+                "NEO_MOBILE_NUMBER=9876543210",
+                "NEO_UCC=00000000-0000-0000-0000-000000000000",
+                "NEO_MPIN=12ab",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    sess_file = tmp_path / "session_state.json"
+    sess_file.write_text(
+        json.dumps(
+            {
+                "trading_token": "secret-jwt-tok",
+                "trading_sid": "secret-sid-val",
+                "base_url": "https://e43.kotaksecurities.com",
+                "feed_url": "wss://sfeed.kotaksecurities.com/apifeed",
+                "data_center": "E43",
+                "expires_at_epoch": 1_000,
+                "ucc": "OTHER1",
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep = diagnose_auth_setup(env_path=bad_env, session_path=sess_file, environ={}, now_epoch=5_000)
+    assert not rep.all_checks_passed
+    by_name = {c.check_name: c for c in rep.checks}
+    assert not by_name["NEO_CONSUMER_KEY"].passed
+    assert not by_name["NEO_MOBILE_NUMBER"].passed
+    assert not by_name["NEO_UCC"].passed
+    assert not by_name["NEO_MPIN"].passed
+    assert not by_name["SESSION_CACHE"].passed
+
+    rep_json = rep.model_dump_json()
+    for secret in ("9876543210", "00000000-0000", "12ab", "secret-jwt-tok", "secret-sid-val"):
+        assert secret not in rep_json
+
+    good_env = tmp_path / "good.env"
+    good_env.write_text(
+        "\n".join(
+            [
+                "NEO_CONSUMER_KEY=abcd1234-5678-90ef-1234-567890abcdef",
+                "NEO_MOBILE_NUMBER=+919876543210",
+                "NEO_UCC=AB123",
+                "NEO_MPIN=654321",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    good_sess = tmp_path / "good_session.json"
+    good_sess.write_text(
+        json.dumps(
+            {
+                "trading_token": "secret-jwt-tok",
+                "trading_sid": "secret-sid-val",
+                "base_url": "https://e43.kotaksecurities.com",
+                "data_center": "E43",
+                "expires_at_epoch": 9_000,
+                "ucc": "AB123",
+            }
+        ),
+        encoding="utf-8",
+    )
+    ok_rep = diagnose_auth_setup(
+        env_path=good_env,
+        session_path=good_sess,
+        environ={},
+        now_epoch=5_000,
+    )
+    assert ok_rep.all_checks_passed
+    assert "abcd1234" not in ok_rep.model_dump_json()
+    assert "654321" not in ok_rep.model_dump_json()
+
+
+def test_candle_backfill_skips_cached_flushes_and_pauses_on_429(tmp_path: Path) -> None:
+    """Resumable backfill skips cached symbols, flushes incrementally, and pauses on 429s."""
+    import polars as pl
+
+    from kotak_paper.candles import CANDLE_POLARS_SCHEMA
+
+    parsed = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv())
+    universe = select_nearest_expiry_band(
+        parsed, as_of_date=date(2026, 4, 8), spot_price=24500.0, strike_band_points=500.0
+    )
+
+    # Pre-cache spot + option 1001 with 2 bars each (>= min_cached_bars_complete=2).
+    cached_rows = [
+        {
+            "timestamp_ist": datetime(2026, 4, 8, 9, 15, 0),
+            "trade_date": date(2026, 4, 8),
+            "exchange_segment": "nse_cm",
+            "instrument_token": "Nifty 50",
+            "trading_symbol": "Nifty 50",
+            "interval": "1min",
+            "open": 24500.0,
+            "high": 24510.0,
+            "low": 24490.0,
+            "close": 24505.0,
+            "volume": 0,
+            "open_interest": 0,
+            "fetched_at_ist": datetime(2026, 4, 8, 9, 20, 0),
+        },
+        {
+            "timestamp_ist": datetime(2026, 4, 8, 9, 16, 0),
+            "trade_date": date(2026, 4, 8),
+            "exchange_segment": "nse_cm",
+            "instrument_token": "Nifty 50",
+            "trading_symbol": "Nifty 50",
+            "interval": "1min",
+            "open": 24505.0,
+            "high": 24515.0,
+            "low": 24500.0,
+            "close": 24510.0,
+            "volume": 0,
+            "open_interest": 0,
+            "fetched_at_ist": datetime(2026, 4, 8, 9, 20, 0),
+        },
+        {
+            "timestamp_ist": datetime(2026, 4, 8, 9, 15, 0),
+            "trade_date": date(2026, 4, 8),
+            "exchange_segment": "nse_fo",
+            "instrument_token": "1001",
+            "trading_symbol": "NIFTY09APR24000CE",
+            "interval": "1min",
+            "open": 520.0,
+            "high": 525.0,
+            "low": 518.0,
+            "close": 522.0,
+            "volume": 100,
+            "open_interest": 5000,
+            "fetched_at_ist": datetime(2026, 4, 8, 9, 20, 0),
+        },
+        {
+            "timestamp_ist": datetime(2026, 4, 8, 9, 16, 0),
+            "trade_date": date(2026, 4, 8),
+            "exchange_segment": "nse_fo",
+            "instrument_token": "1001",
+            "trading_symbol": "NIFTY09APR24000CE",
+            "interval": "1min",
+            "open": 522.0,
+            "high": 528.0,
+            "low": 520.0,
+            "close": 525.0,
+            "volume": 150,
+            "open_interest": 5100,
+            "fetched_at_ist": datetime(2026, 4, 8, 9, 20, 0),
+        },
+    ]
+    existing_df = pl.DataFrame(cached_rows, schema=CANDLE_POLARS_SCHEMA)
+
+    class _RateLimitSdk(_MockFakeSdk):
+        def __init__(self) -> None:
+            super().__init__(csv_text="")
+            self.tok_1002_hits = 0
+
+        def historical_data(
+            self,
+            neosymbol: str,
+            interval: str,
+            from_date: str,
+            to_date: str,
+        ) -> dict[str, Any]:
+            self.historical_calls.append(neosymbol)
+            if neosymbol.endswith("|1002"):
+                self.tok_1002_hits += 1
+                if self.tok_1002_hits == 1:
+                    return {"error": True, "message": "429 Rate limit exceeded"}
+                return {
+                    "data": {
+                        "candles": [
+                            ["2026-04-08 09:15:00", 12.0, 13.0, 11.5, 12.5, 500, 1000],
+                        ]
+                    }
+                }
+            # Remaining tokens always return 429 to trigger circuit breaker
+            return {"error": True, "message": "429 Rate limit exceeded"}
+
+    sdk = _RateLimitSdk()
+    creds = load_kotak_credentials(env_path=_make_dummy_env_creds(tmp_path), environ={})
+    client = KotakDataOnlyClient(creds, sdk_client=sdk)
+
+    sleeps: list[float] = []
+    flushed_counts: list[int] = []
+    res = backfill_today_candles(
+        client,
+        trade_date=date(2026, 4, 8),
+        spot_exchange_segment="nse_cm",
+        spot_instrument_token="Nifty 50",
+        universe=universe,
+        request_delay_sec=0.5,
+        existing_candles_df=existing_df,
+        skip_cached_symbols=True,
+        min_cached_bars_complete=2,
+        max_retries=1,
+        retry_backoff_sec=2.0,
+        max_delay_sec=5.0,
+        flush_every_n_symbols=1,
+        max_consecutive_rate_limits=2,
+        on_chunk_fn=lambda chunk: flushed_counts.append(chunk.height),
+        sleep_fn=sleeps.append,
+    )
+    assert "nse_cm|Nifty 50" not in sdk.historical_calls
+    assert "nse_fo|1001" not in sdk.historical_calls
+    assert res.spot_bars_count == 2
+    assert res.option_symbols_skipped_cached == 1
+    assert res.option_symbols_succeeded == 1
+    assert flushed_counts == [1]
+    assert res.stopped_early_on_rate_limit is True
+    # 1003, 1004 hit 429 (circuit breaker trips at 2); 1005, 1006 deferred
+    assert len(res.rate_limited_symbols) == 4
+    assert 2.0 in sleeps  # Exponential retry backoff used on 429
+
+
+def test_futures_spread_subscription_and_normalization(tmp_path: Path) -> None:
+    """Runner subscribes nearest future and tags its L1 ticks as instrument_kind='FUTURE'."""
+    from kotak_paper.scrip_master import (
+        parse_futures_chain_payload,
+        select_nearest_futures_contract,
+    )
+
+    parsed_all = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv(), include_futures=True)
+    fut = select_nearest_futures_contract(parsed_all, as_of_date=date(2026, 4, 8))
+    assert fut is not None
+    assert fut.instrument_token == "1010"
+    assert fut.option_type == "XX"
+
+    chain_df = parse_futures_chain_payload(
+        {
+            "common_data": {"mktLot": "65", "unlSymbol": "NIFTY", "exSeg": "nse_fo"},
+            "futures": [
+                {
+                    "inst": {
+                        "neoSymbol": "nse_fo|77777",
+                        "symbol": "NIFTY09APRFUT",
+                        "exp": "2026-04-09",
+                    }
+                }
+            ],
+        }
+    )
+    assert chain_df.height == 1
+    assert chain_df.get_column("option_type").to_list() == ["XX"]
+
+    stop_event = asyncio.Event()
+    t_base = 1775620200
+    fut_tick_msg = _make_sfeed_scrip(
+        token="1010",
+        symbol="NIFTY09APRFUT",
+        ltp=24550.0,
+        bid=24549.5,
+        ask=24550.5,
+        ts_epoch=t_base + 1,
+    )
+    ws = _MockWebSocket([fut_tick_msg], fail_after=False, stop_event=stop_event)
+    fake_sdk = _MockFakeSdk(csv_text=_sample_nse_fo_csv(), ws_sequence=[ws])
+    creds = load_kotak_credentials(env_path=_make_dummy_env_creds(tmp_path), environ={})
+    client = KotakDataOnlyClient(creds, sdk_client=fake_sdk)
+    client.authenticate_2fa(totp="123456")
+
+    cfg = KotakPaperConfig(
+        data_paths=KotakPaperDataPathsConfig(
+            scrip_master_dir=tmp_path / "scrip",
+            ticks_dir=tmp_path / "ticks",
+            paper_state_dir=tmp_path / "paper",
+        ),
+        ws_max_reconnect_attempts=0,
+    )
+    scrip_df = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv())
+    store = TickParquetStore(cfg.data_paths.ticks_dir)
+    runner = KotakMarketFeedRunner(
+        client=client,
+        config=cfg,
+        scrip_df=scrip_df,
+        tick_store=store,
+        trade_date=date(2026, 4, 8),
+        initial_spot=24500.0,
+        futures_contract=fut,
+        clock_fn=lambda: datetime(2026, 4, 8, 9, 20, 1),
+    )
+    count = asyncio.run(runner.run(stop_event=stop_event))
+    assert count == 1
+    saved = store.load_ticks(date(2026, 4, 8))
+    assert saved.get_column("instrument_kind").to_list() == ["FUTURE"]
+    assert saved.get_column("bid").to_list() == [24549.5]
+    assert saved.get_column("ask").to_list() == [24550.5]
+    # Futures subscription sent alongside spot + options.
+    all_sub_toks = {tok for batch in ws.scrip_subscriptions for _seg, tok in batch}
+    assert "1010" in all_sub_toks

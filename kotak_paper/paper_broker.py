@@ -21,6 +21,10 @@ from contracts.market_data import InstrumentType
 from contracts.processing import PricingConfig
 from data_processing.pricing import black76_greeks, implied_volatility_from_config
 from kotak_paper.config import KotakPaperBrokerConfig
+from kotak_paper.dashboard_export import (
+    export_dashboard_artifacts,
+    upsert_daily_eod_snapshot,
+)
 from kotak_paper.storage import MarketTick, normalize_naive_ist
 from models.config import load_strategy_config
 
@@ -850,5 +854,30 @@ class PaperOptionsBroker:
                     self._state_dir / f"eod_positions_{report_date.isoformat()}.parquet",
                     pos_df,
                 )
+            tot_theta = sum((v.theta_per_day or 0.0) * v.lots * v.lot_size for v in valuations)
+            tot_vega = sum((v.vega_per_pct or 0.0) * v.lots * v.lot_size for v in valuations)
+            upsert_daily_eod_snapshot(
+                self._state_dir,
+                trade_date=report_date,
+                as_of_ist=report.as_of_ist,
+                starting_cash_inr=report.starting_cash_inr,
+                underlying_spot=self._last_spot,
+                cash_inr=report.ending_cash_inr,
+                option_mtm_inr=report.open_market_value_inr,
+                equity_net_inr=report.equity_inr,
+                realized_gross_pnl_cum_inr=report.realized_gross_pnl_inr,
+                unrealized_gross_pnl_inr=report.unrealized_gross_pnl_inr,
+                total_costs_cum_inr=report.total_costs_inr,
+                net_pnl_cum_inr=report.net_pnl_inr,
+                open_positions_count=report.open_positions_count,
+                primary_open_symbol=valuations[0].trading_symbol if valuations else None,
+                net_portfolio_delta_units=report.net_portfolio_delta_units,
+                portfolio_theta_per_day_inr=tot_theta,
+                portfolio_vega_inr=tot_vega,
+            )
+            export_dashboard_artifacts(
+                self._state_dir,
+                starting_cash_inr=report.starting_cash_inr,
+            )
 
         return report

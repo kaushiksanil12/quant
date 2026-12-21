@@ -433,3 +433,263 @@ def test_restart_recovery_matches_uninterrupted_replay(tmp_path: Path) -> None:
     assert split_eod.realized_gross_pnl_inr == pytest.approx(ref_eod.realized_gross_pnl_inr)
     assert split_eod.total_costs_inr == pytest.approx(ref_eod.total_costs_inr)
     assert len(part2.fills) == len(ref_broker.fills) == 2
+
+
+def test_spread_sampler_buckets_flags_and_future_rejected_by_broker(tmp_path: Path) -> None:
+    """Spread sampler computes exact bps across buckets; paper broker rejects FUTURE ticks."""
+    from kotak_paper.spread_sampler import persist_spread_artifacts
+
+    tick_store = TickParquetStore(tmp_path / "ticks")
+    state_dir = tmp_path / "paper_state"
+    expiry = date(2026, 4, 16)
+    t0 = datetime(2026, 4, 8, 9, 30, 0)
+
+    fut_tick = MarketTick(
+        received_at_ist=t0,
+        exchange_time_ist=t0,
+        has_exchange_time=True,
+        trade_date=date(2026, 4, 8),
+        instrument_kind="FUTURE",
+        exchange_segment="nse_fo",
+        instrument_token="1010",
+        trading_symbol="NIFTY16APRFUT",
+        expiry_date=expiry,
+        strike_price=None,
+        option_type=None,
+        lot_size=65,
+        ltp=24550.0,
+        bid=24549.0,
+        bid_qty=650,
+        ask=24551.0,
+        ask_qty=650,
+        spot_at_tick=24500.0,
+        sequence_no=1,
+    )
+    atm_tick = _opt_tick(
+        t0,
+        token="1003",
+        symbol="NIFTY16APR24500CE",
+        option_type="CE",
+        strike=24500.0,
+        expiry=expiry,
+        lot_size=65,
+        bid=198.0,
+        ask=202.0,
+        spot=24500.0,
+        seq=2,
+    )
+    near_tick = _opt_tick(
+        t0,
+        token="1005",
+        symbol="NIFTY16APR24700CE",
+        option_type="CE",
+        strike=24700.0,
+        expiry=expiry,
+        lot_size=65,
+        bid=99.0,
+        ask=101.0,
+        spot=24500.0,
+        seq=3,
+    )
+    wing_tick = _opt_tick(
+        t0,
+        token="1007",
+        symbol="NIFTY16APR24950CE",
+        option_type="CE",
+        strike=24950.0,
+        expiry=expiry,
+        lot_size=65,
+        bid=24.0,
+        ask=26.0,
+        spot=24500.0,
+        seq=4,
+    )
+    zero_tick = _opt_tick(
+        t0,
+        token="1008",
+        symbol="NIFTY16APR24500PE",
+        option_type="PE",
+        strike=24500.0,
+        expiry=expiry,
+        lot_size=65,
+        bid=0.0,
+        ask=180.0,
+        spot=24500.0,
+        seq=5,
+    )
+    stale_tick = _opt_tick(
+        t0,
+        token="1009",
+        symbol="NIFTY16APR24450PE",
+        option_type="PE",
+        strike=24450.0,
+        expiry=expiry,
+        lot_size=65,
+        bid=150.0,
+        ask=152.0,
+        spot=24500.0,
+        seq=6,
+        exch_time=t0 - timedelta(seconds=30),
+    )
+    tick_store.append_ticks([fut_tick, atm_tick, near_tick, wing_tick, zero_tick, stale_tick])
+
+    # PaperOptionsBroker must refuse trading FUTURE quotes (long-only options invariant).
+    broker = PaperOptionsBroker.load_or_create(
+        broker_config=KotakPaperBrokerConfig(starting_cash_inr=100_000.0),
+        state_dir=state_dir,
+        warn_on_placeholder_costs=False,
+    )
+    broker.on_tick(fut_tick)
+    fut_res = broker.submit_trade(
+        PaperTradeRequest(side="BUY", instrument_token="1010", lots=1),
+        as_of_ist=t0,
+    )
+    assert not fut_res.accepted
+    assert fut_res.reason == "OPTIONS_ONLY"
+
+    report = persist_spread_artifacts(
+        tick_store,
+        state_dir,
+        trade_date=date(2026, 4, 8),
+        atm_band_points=75.0,
+        near_band_points=250.0,
+        max_quote_age_sec=15.0,
+    )
+    assert (tick_store.base_dir / "date=2026-04-08" / "spread_samples.parquet").exists()
+    assert (state_dir / "spread_summary.parquet").exists()
+    assert (state_dir / "spread_calibration_report.json").exists()
+    assert report["total_valid_quotes"] == 4
+    assert report["distinct_trading_days"] == 1
+    assert report["calibration_ready"] is False
+    # Hand-checked: ATM spread = 4 / 200 * 10000 = 200 bps; half = 100 bps.
+    assert report["observed_by_bucket"]["ATM_OPTION"]["median_spread_bps"] == pytest.approx(200.0)
+    assert report["observed_by_bucket"]["ATM_OPTION"]["median_half_spread_bps"] == pytest.approx(
+        100.0
+    )
+    # Hand-checked: FUTURE spread = 2 / 24550 * 10000 bps.
+    expected_fut_bps = 10_000.0 * 2.0 / 24550.0
+    assert report["observed_by_bucket"]["FUTURE"]["median_spread_bps"] == pytest.approx(
+        expected_fut_bps, rel=1e-4
+    )
+    assert "NEAR_ATM_OPTION" in report["observed_by_bucket"]
+    assert "WING_OPTION" in report["observed_by_bucket"]
+
+
+def test_dashboard_export_compatible_with_dashboard_api(tmp_path: Path) -> None:
+    """Exported paper_live Parquet tables pass dashboard_api strict schemas end-to-end."""
+    from fastapi.testclient import TestClient
+
+    from dashboard_api.app import create_app
+
+    state_dir = tmp_path / "paper_state"
+    expiry = date(2026, 4, 16)
+    broker = PaperOptionsBroker.load_or_create(
+        broker_config=KotakPaperBrokerConfig(starting_cash_inr=100_000.0),
+        state_dir=state_dir,
+        warn_on_placeholder_costs=False,
+    )
+
+    d1 = datetime(2026, 4, 8, 10, 0, 0)
+    d2 = datetime(2026, 4, 9, 14, 0, 0)
+    # Day 1: Buy 2 lots CE, close 1 lot same day -> 1 closed + 1 open FIFO lot.
+    broker.on_tick(
+        _opt_tick(
+            d1,
+            token="1003",
+            symbol="NIFTY16APR24500CE",
+            option_type="CE",
+            strike=24500.0,
+            expiry=expiry,
+            lot_size=65,
+            bid=150.0,
+            ask=152.0,
+            spot=24500.0,
+            seq=1,
+        )
+    )
+    assert broker.submit_trade(
+        PaperTradeRequest(side="BUY", instrument_token="1003", lots=2),
+        as_of_ist=d1,
+    ).accepted
+    broker.on_tick(
+        _opt_tick(
+            d1 + timedelta(minutes=5),
+            token="1003",
+            symbol="NIFTY16APR24500CE",
+            option_type="CE",
+            strike=24500.0,
+            expiry=expiry,
+            lot_size=65,
+            bid=170.0,
+            ask=172.0,
+            spot=24540.0,
+            seq=2,
+        )
+    )
+    assert broker.submit_trade(
+        PaperTradeRequest(side="SELL", instrument_token="1003", lots=1),
+        as_of_ist=d1 + timedelta(minutes=5),
+    ).accepted
+    broker.generate_eod_report(trade_date=d1.date(), as_of_ist=d1 + timedelta(minutes=10))
+    # Idempotent upsert on same date keeps 1 row for day 1.
+    broker.generate_eod_report(trade_date=d1.date(), as_of_ist=d1 + timedelta(minutes=15))
+
+    # Day 2: Close remaining 1 lot.
+    broker.on_tick(
+        _opt_tick(
+            d2,
+            token="1003",
+            symbol="NIFTY16APR24500CE",
+            option_type="CE",
+            strike=24500.0,
+            expiry=expiry,
+            lot_size=65,
+            bid=185.0,
+            ask=187.0,
+            spot=24600.0,
+            seq=3,
+        )
+    )
+    assert broker.submit_trade(
+        PaperTradeRequest(side="SELL", instrument_token="1003", lots=1),
+        as_of_ist=d2,
+    ).accepted
+    broker.generate_eod_report(trade_date=d2.date(), as_of_ist=d2 + timedelta(minutes=5))
+
+    cfg_path = tmp_path / "runs.yaml"
+    cfg_path.write_text(
+        "\n".join(
+            [
+                'schema_version: "1.0.0"',
+                'default_run_id: "paper_live"',
+                "runs:",
+                '  - id: "paper_live"',
+                '    name: "Kotak Paper Export"',
+                '    kind: "paper"',
+                f'    folder: "{state_dir.as_posix()}"',
+                '    paper_trades_file: "trades.parquet"',
+                '    costs_yaml_path: "backtest/configs/costs.yaml"',
+                "    is_synthetic: false",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    client = TestClient(create_app(config_path=cfg_path))
+    summary = client.get("/runs/paper_live/summary")
+    assert summary.status_code == 200
+    s_json = summary.json()
+    assert s_json["sample_size"]["num_trading_days"] == 2
+    assert s_json["sample_size"]["num_trades"] == 2
+    assert any(b["code"] == "PAPER_RUN" for b in s_json["banners"])
+
+    eq = client.get("/runs/paper_live/equity")
+    assert eq.status_code == 200
+    assert eq.json()["available"] is True
+    assert eq.json()["total_points"] == 2
+
+    trades = client.get("/runs/paper_live/trades")
+    assert trades.status_code == 200
+    t_json = trades.json()
+    assert t_json["total_trades"] == 2
+    assert all(row["period_tag"] == "paper" for row in t_json["trades"])
+    assert all(row["is_closed"] for row in t_json["trades"])

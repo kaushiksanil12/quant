@@ -12,7 +12,12 @@ from pathlib import Path
 import polars as pl
 
 from kotak_paper.candles import backfill_today_candles
-from kotak_paper.client import AUTH_REQUIREMENTS, KotakDataClientError, KotakDataOnlyClient
+from kotak_paper.client import (
+    AUTH_REQUIREMENTS,
+    KotakDataClientError,
+    KotakDataOnlyClient,
+    diagnose_auth_setup,
+)
 from kotak_paper.config import (
     DEFAULT_KOTAK_ENV_PATH,
     DEFAULT_KOTAK_PAPER_CONFIG_PATH,
@@ -25,10 +30,12 @@ from kotak_paper.paper_broker import EodReport, PaperOptionsBroker
 from kotak_paper.replay import ReplayStrategyHook, replay_saved_ticks
 from kotak_paper.scrip_master import (
     SelectedOptionUniverse,
+    ensure_daily_futures_contract,
     ensure_daily_instruments,
     extract_spot_from_option_chain_payload,
     select_nearest_expiry_band,
 )
+from kotak_paper.spread_sampler import persist_spread_artifacts
 from kotak_paper.storage import MarketTick, TickParquetStore
 
 logger = logging.getLogger(__name__)
@@ -245,6 +252,7 @@ def fetch_live_market_info(
     spot_bars = 0
     if config.backfill_intraday_candles:
         tick_store = TickParquetStore(config.data_paths.ticks_dir)
+        existing_candles = tick_store.load_candles(today)
         backfill = backfill_today_candles(
             client,
             trade_date=today,
@@ -253,7 +261,16 @@ def fetch_live_market_info(
             universe=universe,
             interval=config.candle_interval,
             now_ist=now_ist,
-            request_delay_sec=0.2,
+            request_delay_sec=config.candle_request_delay_sec,
+            existing_candles_df=existing_candles,
+            skip_cached_symbols=config.candle_skip_cached_symbols,
+            min_cached_bars_complete=config.candle_min_cached_bars_complete,
+            max_retries=config.candle_max_retries,
+            retry_backoff_sec=config.candle_retry_backoff_sec,
+            max_delay_sec=config.candle_max_delay_sec,
+            flush_every_n_symbols=config.candle_flush_every_n_symbols,
+            max_consecutive_rate_limits=config.candle_max_consecutive_rate_limits,
+            on_chunk_fn=tick_store.save_candles,
         )
         tick_store.save_candles(backfill.candles_df)
         spot_bars = backfill.spot_bars_count
@@ -323,6 +340,7 @@ async def run_live_session(
 
     tick_store = TickParquetStore(config.data_paths.ticks_dir)
     if config.backfill_intraday_candles:
+        existing_candles = tick_store.load_candles(today)
         backfill = backfill_today_candles(
             client,
             trade_date=today,
@@ -331,9 +349,29 @@ async def run_live_session(
             universe=initial_universe,
             interval=config.candle_interval,
             now_ist=now_ist,
-            request_delay_sec=0.2,
+            request_delay_sec=config.candle_request_delay_sec,
+            existing_candles_df=existing_candles,
+            skip_cached_symbols=config.candle_skip_cached_symbols,
+            min_cached_bars_complete=config.candle_min_cached_bars_complete,
+            max_retries=config.candle_max_retries,
+            retry_backoff_sec=config.candle_retry_backoff_sec,
+            max_delay_sec=config.candle_max_delay_sec,
+            flush_every_n_symbols=config.candle_flush_every_n_symbols,
+            max_consecutive_rate_limits=config.candle_max_consecutive_rate_limits,
+            on_chunk_fn=tick_store.save_candles,
         )
         tick_store.save_candles(backfill.candles_df)
+
+    futures_contract = None
+    if config.capture_futures_spread:
+        futures_contract = ensure_daily_futures_contract(
+            client,
+            trade_date=today,
+            cache_dir=config.data_paths.scrip_master_dir,
+            exchange_segment=config.fo_exchange_segment,
+            underlying_symbol=config.underlying_symbol,
+            force_refresh=force_refresh_scrip_master,
+        )
 
     broker = PaperOptionsBroker.load_or_create(
         broker_config=config.paper_broker,
@@ -355,6 +393,7 @@ async def run_live_session(
         tick_store=tick_store,
         trade_date=today,
         initial_spot=initial_spot,
+        futures_contract=futures_contract,
         on_tick=_on_live_tick,
     )
     if initial_spot is None:
@@ -373,6 +412,16 @@ async def run_live_session(
     finally:
         if timer_task is not None and not timer_task.done():
             timer_task.cancel()
+
+    if tick_store.tick_path(today).exists():
+        persist_spread_artifacts(
+            tick_store,
+            config.data_paths.paper_state_dir,
+            trade_date=today,
+            atm_band_points=config.atm_option_band_points,
+            near_band_points=config.near_option_band_points,
+            max_quote_age_sec=config.paper_broker.max_quote_age_sec,
+        )
 
     end_ist = datetime.now(IST_ZONE).replace(tzinfo=None)
     return broker.generate_eod_report(trade_date=today, as_of_ist=end_ist, persist=True)
@@ -440,6 +489,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print token-only vs TOTP+MPIN endpoint table and exit.",
     )
+    mode.add_argument(
+        "--check-auth",
+        action="store_true",
+        help="Verify kotak_paper/.env syntax and cached session metadata without printing secrets.",
+    )
+    mode.add_argument(
+        "--summarize-spreads",
+        action="store_true",
+        help="Aggregate saved Parquet ticks into spread_summary.parquet & calibration JSON.",
+    )
+    mode.add_argument(
+        "--export-dashboard",
+        action="store_true",
+        help="Export dashboard_api-compatible Parquet tables from saved paper state/fills.",
+    )
+    parser.add_argument(
+        "--spread-date",
+        type=date.fromisoformat,
+        default=None,
+        help="Optional YYYY-MM-DD filter used with --summarize-spreads.",
+    )
     parser.add_argument(
         "--duration-seconds",
         type=float,
@@ -471,6 +541,51 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.show_auth_matrix:
         logger.info("\n%s", format_auth_matrix_summary())
+        return 0
+
+    if args.check_auth:
+        session_path = cfg.data_paths.paper_state_dir / "session_state.json"
+        diag = diagnose_auth_setup(env_path=args.env_file, session_path=session_path)
+        lines = [
+            f"Kotak auth diagnostics (env_exists={diag.env_file_exists}, "
+            f"env_path={diag.env_file_path}, session_exists={diag.session_file_exists}):"
+        ]
+        for item in diag.checks:
+            status = "PASS" if item.passed else "FAIL"
+            lines.append(f"  [{status}] {item.check_name:18s} : {item.detail}")
+        logger.info("\n%s", "\n".join(lines))
+        return 0 if diag.all_checks_passed else 1
+
+    if args.summarize_spreads:
+        tick_store = TickParquetStore(cfg.data_paths.ticks_dir)
+        spread_report = persist_spread_artifacts(
+            tick_store,
+            cfg.data_paths.paper_state_dir,
+            trade_date=args.spread_date,
+            atm_band_points=cfg.atm_option_band_points,
+            near_band_points=cfg.near_option_band_points,
+            max_quote_age_sec=cfg.paper_broker.max_quote_age_sec,
+        )
+        logger.info(
+            "Spread report: valid_quotes=%d days=%d calibration_ready=%s warnings=%d",
+            spread_report["total_valid_quotes"],
+            spread_report["distinct_trading_days"],
+            spread_report["calibration_ready"],
+            len(spread_report["warnings"]),
+        )
+        return 0
+
+    if args.export_dashboard:
+        broker = PaperOptionsBroker.load_or_create(
+            broker_config=cfg.paper_broker,
+            state_dir=cfg.data_paths.paper_state_dir,
+            tick_size=cfg.pricing.tick_size,
+        )
+        broker.generate_eod_report(persist=True)
+        logger.info(
+            "Exported paper_live dashboard artifacts to %s.",
+            cfg.data_paths.paper_state_dir,
+        )
         return 0
 
     if args.info:

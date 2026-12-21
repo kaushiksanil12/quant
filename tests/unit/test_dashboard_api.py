@@ -437,4 +437,7 @@ def test_real_repo_artifacts_served_cleanly() -> None:
 
     paper_summary = client.get("/runs/paper_live/summary").json()
     assert any(b["code"] == "PAPER_RUN" for b in paper_summary["banners"])
-    assert paper_summary["empty_state_message"] is not None
+    if paper_summary["available_sources"]["equity_curve"]:
+        assert paper_summary["sample_size"]["num_trading_days"] >= 1
+    else:
+        assert paper_summary["empty_state_message"] is not None
