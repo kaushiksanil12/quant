@@ -1,0 +1,303 @@
+// Aligned strictly with dashboard_api/schemas.py (Pass A Pydantic v2 models).
+
+export type RunKind = "backtest" | "paper";
+export type BannerSeverity = "warning" | "caution" | "info";
+export type PeriodTag = "in_sample" | "holdout" | "paper";
+
+export interface BannerMessage {
+  severity: BannerSeverity;
+  code: string;
+  message: string;
+}
+
+export interface SchemaMismatchDetails {
+  table?: string;
+  file_path?: string;
+  missing_columns?: string[];
+  expected_required?: string[];
+  actual_columns?: string[];
+}
+
+export interface ErrorDetailResponse {
+  error: string;
+  message: string;
+  details: SchemaMismatchDetails;
+}
+
+export interface HealthResponse {
+  status: "ok";
+  read_only: boolean;
+  version: string;
+  disclaimer: string;
+}
+
+export interface RunListItem {
+  id: string;
+  name: string;
+  description: string;
+  kind: RunKind;
+  available: boolean;
+  is_synthetic: boolean;
+  is_placeholder_costs: boolean;
+  sample_status: string;
+  period_start: string | null;
+  period_end: string | null;
+  holdout_start: string | null;
+  holdout_end: string | null;
+  num_trading_days: number | null;
+  num_trades: number | null;
+  banners: BannerMessage[];
+  available_sources: Record<string, boolean>;
+  empty_state_message: string | null;
+  equity_curve_matches_trade_log: boolean;
+}
+
+export interface RunListResponse {
+  runs: RunListItem[];
+  footer_disclaimer: string;
+}
+
+export interface SampleSizeMeta {
+  num_trades: number;
+  num_trading_days: number;
+  low_sample_warning: boolean;
+  threshold: number;
+}
+
+export interface MetricScopeRecord {
+  scope: string;
+  num_trading_days: number;
+  starting_capital_inr: number | null;
+  ending_equity_inr: number | null;
+  total_pnl_inr: number | null;
+  total_return_pct: number | null;
+  cagr_pct: number | null;
+  annualized_vol_pct: number | null;
+  sharpe_ratio: number | null;
+  excess_sharpe_ratio: number | null;
+  excess_cagr_pct: number | null;
+  excess_risk_free_rate_annual: number | null;
+  collateralized_total_return_pct: number | null;
+  collateralized_cagr_pct: number | null;
+  return_on_avg_active_margin_pct: number | null;
+  ann_return_on_avg_active_margin_pct: number | null;
+  ann_return_on_avg_margin_pct: number | null;
+  sortino_ratio: number | null;
+  max_drawdown_pct: number | null;
+  max_drawdown_duration_days: number | null;
+  calmar_ratio: number | null;
+  num_trades: number;
+  winning_trades: number | null;
+  losing_trades: number | null;
+  win_rate_pct: number | null;
+  profit_factor: number | null;
+  avg_win_inr: number | null;
+  avg_loss_inr: number | null;
+  expectancy_inr: number | null;
+  time_in_market_pct: number | null;
+  avg_margin_utilization_pct: number | null;
+  avg_active_margin_utilization_pct: number | null;
+  max_margin_utilization_pct: number | null;
+  total_explicit_charges_inr: number | null;
+  total_slippage_inr: number | null;
+  total_costs_with_slippage_inr: number | null;
+}
+
+export interface BootstrapCiBand {
+  metric: string;
+  point_estimate: number | null;
+  ci_lower: number | null;
+  ci_upper: number | null;
+  confidence_level: number;
+  n_bootstrap: number;
+  block_length: number;
+  source: "metadata" | "computed_daily_block_bootstrap";
+}
+
+export interface DsrAssumptionRow {
+  trials: number;
+  trial_sr_std_label: string;
+  trial_sr_std: number;
+  observed_sharpe: number;
+  benchmark_sharpe: number;
+  dsr: number;
+  z_score: number;
+}
+
+export interface RunSummaryResponse {
+  run_id: string;
+  name: string;
+  description: string;
+  kind: RunKind;
+  is_synthetic: boolean;
+  is_placeholder_costs: boolean;
+  placeholder_cost_versions: string[];
+  sample_status: string;
+  in_sample_note: string | null;
+  period_start: string | null;
+  period_end: string | null;
+  holdout_start: string | null;
+  holdout_end: string | null;
+  banners: BannerMessage[];
+  sample_size: SampleSizeMeta | null;
+  metrics_gross: MetricScopeRecord | null;
+  metrics_net: MetricScopeRecord | null;
+  bootstrap_cis: BootstrapCiBand[];
+  dsr_table: DsrAssumptionRow[];
+  missing_optional_columns: Record<string, string[]>;
+  available_sources: Record<string, boolean>;
+  available_reports: string[];
+  empty_state_message: string | null;
+  equity_curve_matches_trade_log: boolean;
+  model_role_label: string;
+  footer_disclaimer: string;
+}
+
+export interface EquityPoint {
+  trade_date: string;
+  underlying_spot: number | null;
+  cash_inr: number | null;
+  option_mtm_inr: number | null;
+  equity_net_inr: number | null;
+  equity_gross_inr: number | null;
+  drawdown_net_pct: number | null;
+  drawdown_gross_pct: number | null;
+  daily_gross_pnl_inr: number | null;
+  daily_net_pnl_inr: number | null;
+  daily_option_gross_pnl_inr: number | null;
+  daily_hedge_gross_pnl_inr: number | null;
+  daily_explicit_charges_inr: number | null;
+  daily_slippage_inr: number | null;
+  daily_total_costs_inr: number | null;
+  theta_pnl_inr: number | null;
+  vega_pnl_inr: number | null;
+  option_delta_pnl_inr: number | null;
+  option_gamma_pnl_inr: number | null;
+  hedged_delta_gamma_pnl_inr: number | null;
+  residual_higher_order_pnl_inr: number | null;
+  rolling_sharpe_63d: number | null;
+  rolling_sharpe_252d: number | null;
+  has_open_position: boolean;
+  open_position_id: string | null;
+  hedge_signed_lots: number | null;
+  net_delta_lots: number | null;
+  portfolio_gamma_units: number | null;
+  portfolio_theta_per_day_inr: number | null;
+  portfolio_vega_inr: number | null;
+  required_span_inr: number | null;
+  required_exposure_inr: number | null;
+  total_required_margin_inr: number | null;
+  margin_utilization_pct: number | null;
+  margin_approved: boolean | null;
+  signal_action: string | null;
+  entry_skip_reason: string | null;
+  exit_reason: string | null;
+  period_tag: PeriodTag;
+}
+
+export interface MarginShortfallEvent {
+  trade_date: string;
+  open_position_id: string | null;
+  total_required_margin_inr: number | null;
+  margin_utilization_pct: number | null;
+  exit_reason: string | null;
+}
+
+export interface DailyPnlDistribution {
+  count: number;
+  mean_inr: number | null;
+  std_inr: number | null;
+  skewness: number | null;
+  excess_kurtosis: number | null;
+  min_inr: number | null;
+  max_inr: number | null;
+}
+
+export interface EquityResponse {
+  run_id: string;
+  available: boolean;
+  total_points: number;
+  filtered_points: number;
+  returned_points: number;
+  downsampled: boolean;
+  missing_optional_columns: string[];
+  points: EquityPoint[];
+  margin_shortfall_events: MarginShortfallEvent[];
+  daily_pnl_stats: DailyPnlDistribution | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface TradeSummaryRow {
+  position_id: string;
+  structure_type: string;
+  entry_signal_date: string;
+  entry_date: string;
+  exit_date: string | null;
+  exit_reason: string | null;
+  target_expiry: string | null;
+  atm_strike: number | null;
+  lots: number | null;
+  lot_size: number | null;
+  initial_credit_ref_inr: number | null;
+  initial_credit_exec_inr: number | null;
+  gross_option_pnl_inr: number | null;
+  gross_hedge_pnl_inr: number | null;
+  explicit_charges_inr: number | null;
+  slippage_inr: number | null;
+  total_costs_inr: number | null;
+  net_pnl_inr: number | null;
+  holding_trading_days: number | null;
+  hedge_rebalance_count: number | null;
+  is_closed: boolean;
+  period_tag: PeriodTag;
+}
+
+export interface TradesResponse {
+  run_id: string;
+  available: boolean;
+  is_paper: boolean;
+  total_trades: number;
+  offset: number;
+  limit: number;
+  trades: TradeSummaryRow[];
+  paper_fills: Record<string, unknown>[];
+  missing_optional_columns: string[];
+  empty_state_message: string | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface FoldBoundary {
+  fold_id: number;
+  start_date: string;
+  end_date: string;
+  n_obs: number;
+}
+
+export interface ForecastPoint {
+  date: string;
+  rv_forecast: number | null;
+  fold_id: number;
+  y_true: number | null;
+  forecast_error: number | null;
+}
+
+export interface ForecastsResponse {
+  run_id: string;
+  available: boolean;
+  model_role_label: string;
+  date_semantics: string;
+  total_points: number;
+  returned_points: number;
+  downsampled: boolean;
+  folds: FoldBoundary[];
+  points: ForecastPoint[];
+  empty_state_message: string | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export const SYNTHETIC_BANNER_TEXT = "SYNTHETIC DATA - NOT EVIDENCE OF EDGE";
+export const PLACEHOLDER_COST_BANNER_TEXT = "COST AND SPREAD ASSUMPTIONS ARE PLACEHOLDERS";
+export const FOOTER_DISCLAIMER_TEXT = "Research tool, not investment advice.";
