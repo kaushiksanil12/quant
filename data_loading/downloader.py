@@ -20,6 +20,13 @@ from pathlib import Path
 
 import polars as pl
 
+from contracts.paths import (
+    india_vix_csv_path,
+    nifty_spot_csv_path,
+    nse_fo_bronze_dir,
+    nse_indices_bronze_dir,
+    nse_indices_daily_bronze_dir,
+)
 from data_loading.config import (
     DEFAULT_BHAVCOPY_CONFIG_PATH,
     DEFAULT_REFERENCE_DIR,
@@ -298,7 +305,7 @@ def download_nse_archive_range(
     *,
     start_date: date,
     end_date: date,
-    raw_dir: Path = Path("data/raw"),
+    raw_dir: Path | None = None,
     bhavcopy_config_path: Path = DEFAULT_BHAVCOPY_CONFIG_PATH,
     reference_dir: Path = DEFAULT_REFERENCE_DIR,
     delay_sec: float = 0.10,
@@ -306,7 +313,7 @@ def download_nse_archive_range(
     use_missing_cache: bool = True,
     retry_missing: bool = False,
 ) -> DownloadSummary:
-    """Download public NSE F&O bhavcopy archives & daily index closes cleanly into ``raw_dir``."""
+    """Download public NSE F&O bhavcopy archives & daily index closes cleanly."""
     if end_date < start_date:
         raise ValueError("end_date must be >= start_date.")
     if max_workers < 1:
@@ -316,12 +323,21 @@ def download_nse_archive_range(
     ref_tables = load_reference_tables(reference_dir, warn_on_placeholder=False)
     days = expected_trading_days(start_date, end_date, ref_tables.holidays)
 
-    fo_dir = raw_dir / "fo"
-    idx_dir = raw_dir / "indices"
+    if raw_dir is None:
+        fo_dir = nse_fo_bronze_dir()
+        idx_dir = nse_indices_daily_bronze_dir()
+        missing_path = nse_indices_bronze_dir() / _MISSING_CACHE_FILENAME
+        spot_out = nifty_spot_csv_path()
+        vix_out = india_vix_csv_path()
+    else:
+        fo_dir = raw_dir / "fo"
+        idx_dir = raw_dir / "indices"
+        missing_path = raw_dir / _MISSING_CACHE_FILENAME
+        spot_out = raw_dir / "nifty_spot.csv"
+        vix_out = raw_dir / "india_vix.csv"
     fo_dir.mkdir(parents=True, exist_ok=True)
     idx_dir.mkdir(parents=True, exist_ok=True)
 
-    missing_path = raw_dir / _MISSING_CACHE_FILENAME
     fo_missing_known, ind_missing_known = _load_missing_cache(missing_path)
     fresh_cutoff = end_date - timedelta(days=7)
 
@@ -480,8 +496,6 @@ def download_nse_archive_range(
             (ind_missing_known - recovered_ind) | new_ind_404,
         )
 
-    spot_out = raw_dir / "nifty_spot.csv"
-    vix_out = raw_dir / "india_vix.csv"
     n_spot, n_vix = _extract_spot_and_vix_from_index_csvs(
         idx_dir, spot_out=spot_out, vix_out=vix_out
     )
@@ -524,7 +538,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--start-date", type=date.fromisoformat, required=True)
     parser.add_argument("--end-date", type=date.fromisoformat, required=True)
-    parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
+    parser.add_argument(
+        "--raw-dir",
+        type=Path,
+        default=None,
+        help="Optional override root; defaults to QUAT_DATA_ROOT/bronze layout.",
+    )
     parser.add_argument("--bhavcopy-config", type=Path, default=DEFAULT_BHAVCOPY_CONFIG_PATH)
     parser.add_argument("--reference-dir", type=Path, default=DEFAULT_REFERENCE_DIR)
     parser.add_argument("--delay-sec", type=float, default=0.10)

@@ -1,4 +1,4 @@
-.PHONY: sync lint typecheck test test-unit test-integration test-properties test-stress check backtest rv-model
+.PHONY: sync lint typecheck boundaries test test-unit test-integration test-properties test-stress test-arch check backtest rv-model
 
 UV ?= uv run --no-sync
 
@@ -11,8 +11,14 @@ lint:
 typecheck:
 	$(UV) mypy .
 
+boundaries:
+	$(UV) tach check
+
 test:
 	$(UV) pytest -v
+
+test-arch:
+	$(UV) pytest tests/architecture -v
 
 test-unit:
 	$(UV) pytest tests/unit -v

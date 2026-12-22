@@ -1,0 +1,43 @@
+# ==============================================================================
+# UNIFIED L1 BID/ASK SPREAD SAMPLING & CALIBRATION SPECIFICATION
+# ==============================================================================
+# Single canonical owner replacing legacy data_loading/spread_logger.py and
+# kotak_paper/spread_sampler.py threshold conflicts.
+#
+# Paths resolve under ${QUAT_DATA_ROOT}:
+#   - silver/spread_samples/date=YYYY-MM-DD/spread_samples.parquet (tick samples)
+#   - silver/spread_samples/year=YYYY/snapshots.parquet (file-drop snapshots)
+#   - gold/spreads/spread_summary.parquet & spread_calibration_report.json
+# ==============================================================================
+
+schema_version: "1.0.0"
+
+capture_schedule_ist:
+  - "09:30:00"
+  - "12:30:00"
+  - "15:15:00"
+
+instruments:
+  futures:
+    contract_tiers:
+      - "NEAR_MONTHLY"
+  options:
+    expiries:
+      - "FRONT_WEEKLY"
+      - "NEAR_MONTHLY"
+    moneyness_band_pct: 2.5
+
+buckets:
+  atm_option_band_points: 75.0
+  near_option_band_points: 250.0
+  atm_moneyness_band_pct: 2.0
+  max_quote_age_sec: 15.0
+
+calibration_thresholds:
+  min_trading_days: 15
+  min_samples_per_bucket: 30
+  min_total_valid_quotes: 100
+  recommended_percentile: "p75_spread_bps"
+
+silver_samples_dir: "${QUAT_DATA_ROOT}/silver/spread_samples"
+gold_spreads_dir: "${QUAT_DATA_ROOT}/gold/spreads"

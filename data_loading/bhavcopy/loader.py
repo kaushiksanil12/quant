@@ -23,6 +23,7 @@ from contracts.market_data import (
     validate_eod_chain_frame,
 )
 from contracts.models import StrategyConfig
+from contracts.paths import nse_fo_bronze_dir, nse_fo_silver_dir, quality_silver_dir
 from contracts.processing import BhavcopyConfig, BhavcopyQualityReport, DataQualityChecker
 from data_loading.bhavcopy.formats import BhavcopyFormatKind, parse_bhavcopy_file
 from data_loading.bhavcopy.spot import IndexSpotLoader, join_spot_by_trade_date
@@ -372,15 +373,24 @@ class BhavcopyLoader(MarketDataLoader):
             self._reference_dir,
             warn_on_placeholder=warn_on_placeholder_reference,
         )
+        is_default_bronze = self._bhavcopy_dir.resolve() == nse_fo_bronze_dir().resolve()
         self._cache_dir = (
             Path(cache_dir)
             if cache_dir is not None
-            else (self._bhavcopy_dir / "_parquet_cache")
+            else (
+                nse_fo_silver_dir()
+                if is_default_bronze
+                else self._bhavcopy_dir / "_parquet_cache"
+            )
         )
         self._quality_dir = (
             Path(quality_report_dir)
             if quality_report_dir is not None
-            else (self._cache_dir / "_quality")
+            else (
+                quality_silver_dir()
+                if is_default_bronze and cache_dir is None
+                else self._cache_dir / "_quality"
+            )
         )
         self._last_quality_report: BhavcopyQualityReport | None = None
         self._last_coverage_summary: BhavcopyCoverageSummary | None = None

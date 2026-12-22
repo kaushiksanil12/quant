@@ -70,7 +70,7 @@ export function App() {
         <div className="empty-state">
           <h3>No runs configured</h3>
           <p style={{ margin: 0 }}>
-            Add a run entry in <code>dashboard_api/configs/runs.yaml</code> and restart the API.
+            Add a run entry in <code>configs/dashboard/runs.yaml</code> and restart the API.
           </p>
         </div>
       )}

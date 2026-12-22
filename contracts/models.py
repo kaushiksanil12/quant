@@ -144,7 +144,7 @@ class StrategyConfig(BaseModel):
 
 
 class ModelConfigBundle(BaseModel):
-    """Dedicated configuration for the forecasting model microservice (models/configs/)."""
+    """Dedicated configuration for the forecasting model microservice (configs/models/)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

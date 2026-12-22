@@ -47,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     stages: list[tuple[str, list[str]]] = [
         ("ruff", [py, "-m", "ruff", "check", "."]),
         ("mypy", [py, "-m", "mypy", "."]),
+        ("tach", [py, "-m", "tach", "check"]),
         ("pytest", pytest_cmd),
     ]
     for stage_name, cmd in stages:
@@ -54,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
         if rc != 0:
             return rc
 
-    print("\nALL CHECKS PASSED: ruff, mypy, and pytest succeeded.", flush=True)
+    print("\nALL CHECKS PASSED: ruff, mypy, tach, and pytest succeeded.", flush=True)
     return 0
 
 

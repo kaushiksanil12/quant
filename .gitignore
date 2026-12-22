@@ -16,17 +16,14 @@ build/
 !.env.example
 
 # Data & artifacts
+var/
 *.parquet
 *.arrow
 *.ipc
 *.duckdb
 *.duckdb.wal
 artifacts/
-data/raw/
-data/live_spreads/
-data/kotak_ticks/
-data/kotak_scrip_master/
-data/kotak_paper/
+data/
 data_cache/
 logs/
 

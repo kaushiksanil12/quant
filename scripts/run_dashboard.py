@@ -14,7 +14,7 @@ FRONTEND_DIR = ROOT_DIR / "frontend"
 
 
 def _ensure_fixtures_exist() -> None:
-    std_eq = ROOT_DIR / "dashboard_api" / "fixtures" / "standard_run" / "equity_curve.parquet"
+    std_eq = ROOT_DIR / "tests" / "fixtures" / "standard_run" / "equity_curve.parquet"
     if std_eq.exists():
         return
     print("Generating synthetic dashboard fixtures...", flush=True)

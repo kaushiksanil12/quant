@@ -28,19 +28,22 @@ dev = [
     "pytest>=8.3.0",
     "pytest-cov>=5.0.0",
     "ruff>=0.7.0",
+    "tach>=0.24.0",
     "types-pyyaml>=6.0.12",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = [
+    "adapters_kotak",
+    "backtest",
     "contracts",
     "dashboard_api",
     "data_loading",
     "data_processing",
-    "kotak_paper",
     "models",
-    "backtest",
+    "paper_runner",
     "pipelines",
+    "spreads",
 ]
 
 [tool.pytest.ini_options]

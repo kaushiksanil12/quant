@@ -8,12 +8,12 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from contracts.config_base import ConfigLoadError, read_yaml_mapping
+from contracts.paths import CONFIGS_DOMAIN_DIR
 from contracts.processing import LiquidityFilterConfig, PricingConfig
 
 logger = logging.getLogger(__name__)
 
-DATA_PROCESSING_DIR = Path(__file__).resolve().parent
-DEFAULT_PROCESSING_CONFIG_PATH = DATA_PROCESSING_DIR / "configs" / "processing.yaml"
+DEFAULT_PROCESSING_CONFIG_PATH = CONFIGS_DOMAIN_DIR / "processing.yaml"
 
 
 class LiquidityFilterSchema(BaseModel):
@@ -56,7 +56,7 @@ class ProcessingServiceConfig(BaseModel):
 def load_processing_config(
     path: Path = DEFAULT_PROCESSING_CONFIG_PATH,
 ) -> ProcessingServiceConfig:
-    """Load and validate ``data_processing/configs/processing.yaml``."""
+    """Load and validate ``configs/domain/processing.yaml``."""
     raw = read_yaml_mapping(path)
     try:
         cfg = ProcessingServiceConfig.model_validate(raw)

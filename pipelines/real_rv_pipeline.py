@@ -12,6 +12,11 @@ import numpy as np
 import polars as pl
 from polars.testing import assert_frame_equal
 
+from contracts.paths import (
+    gold_models_dir,
+    nifty_spot_csv_path,
+    nse_fo_bronze_dir,
+)
 from data_loading.bhavcopy.loader import BhavcopyLoader
 from data_loading.config import DEFAULT_REFERENCE_DIR
 from models.config import DEFAULT_MODEL_CONFIG_PATH
@@ -298,21 +303,23 @@ def _format_report(
 
 def run_real_rv_pipeline(
     *,
-    bhavcopy_dir: Path = Path("data/raw/fo"),
-    spot_csv_path: Path | None = Path("data/raw/nifty_spot.csv"),
+    bhavcopy_dir: Path | None = None,
+    spot_csv_path: Path | None = None,
     cache_dir: Path | None = None,
     model_config_path: Path = DEFAULT_MODEL_CONFIG_PATH,
     symbol: str = "NIFTY",
-    output_dir: Path | None = Path("artifacts/models"),
+    output_dir: Path | None = None,
 ) -> RealRvPipelineOutput:
     """Train & benchmark HAR-RV and baselines across cached real NSE NIFTY futures OHLC."""
+    eff_bhavcopy_dir = nse_fo_bronze_dir() if bhavcopy_dir is None else bhavcopy_dir
+    eff_spot_csv = nifty_spot_csv_path() if spot_csv_path is None else spot_csv_path
     model_svc = ForecastModelService(model_config_path=model_config_path)
     mcfg = model_svc.get_model_config()
     eff_est = RvEstimatorKind(mcfg.rv_estimator)
 
     ohlc = _load_futures_ohlc_from_cache(
-        bhavcopy_dir=bhavcopy_dir,
-        spot_csv_path=spot_csv_path,
+        bhavcopy_dir=eff_bhavcopy_dir,
+        spot_csv_path=eff_spot_csv,
         cache_dir=cache_dir,
         symbol=symbol,
     )
@@ -594,12 +601,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Train and benchmark HAR-RV vs baselines on cached NSE bhavcopy data."
     )
-    parser.add_argument("--bhavcopy-dir", type=Path, default=Path("data/raw/fo"))
-    parser.add_argument("--spot-csv", type=Path, default=Path("data/raw/nifty_spot.csv"))
+    parser.add_argument("--bhavcopy-dir", type=Path, default=nse_fo_bronze_dir())
+    parser.add_argument("--spot-csv", type=Path, default=nifty_spot_csv_path())
     parser.add_argument("--cache-dir", type=Path, default=None)
     parser.add_argument("--model-config", type=Path, default=DEFAULT_MODEL_CONFIG_PATH)
     parser.add_argument("--symbol", type=str, default="NIFTY")
-    parser.add_argument("--output-dir", type=Path, default=Path("artifacts/models"))
+    parser.add_argument("--output-dir", type=Path, default=gold_models_dir() / "har_rv_h21")
     args = parser.parse_args(argv)
 
     out = run_real_rv_pipeline(

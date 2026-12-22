@@ -1,0 +1,47 @@
+schema_version: "1.0.0"
+environment: "prod"
+
+spot_exchange_segment: "nse_cm"
+spot_instrument_token: "Nifty 50"
+fo_exchange_segment: "nse_fo"
+underlying_symbol: "NIFTY"
+
+strike_band_points: 500.0
+rebalance_spot_move_points: 50.0
+max_subscriptions: 120
+
+ws_reconnect_delay_sec: 3
+ws_max_reconnect_attempts: 10
+ws_max_connect_retries: 3
+ws_ping_interval_sec: 20
+
+backfill_intraday_candles: true
+candle_interval: "1min"
+candle_request_delay_sec: 0.75
+candle_max_retries: 4
+candle_retry_backoff_sec: 2.0
+candle_max_delay_sec: 5.0
+candle_skip_cached_symbols: true
+candle_min_cached_bars_complete: 375
+candle_flush_every_n_symbols: 5
+candle_max_consecutive_rate_limits: 5
+
+capture_futures_spread: true
+
+data_paths:
+  scrip_master_dir: "${QUAT_DATA_ROOT}/bronze/kotak_scrip_master"
+  ticks_dir: "${QUAT_DATA_ROOT}/bronze/kotak_ticks"
+  paper_state_dir: "${QUAT_DATA_ROOT}/state/kotak_paper"
+  dashboard_export_dir: "${QUAT_DATA_ROOT}/gold/runs/paper_live"
+
+paper_broker:
+  starting_cash_inr: 100000.0
+  max_quote_age_sec: 15.0
+  reject_zero_or_crossed_quotes: true
+  allow_long_calls_and_puts_only: true
+  enforce_trading_costs: true
+  persist_on_every_fill: true
+
+pricing:
+  tick_size: 0.05
+  use_strategy_pricing_config: true

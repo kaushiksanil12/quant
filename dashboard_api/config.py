@@ -11,12 +11,17 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from contracts.config_base import ConfigLoadError, read_yaml_mapping
+from contracts.paths import (
+    CONFIGS_DASHBOARD_DIR,
+    REPO_ROOT,
+    expand_data_root_template,
+    resolve_data_root,
+)
 
 logger = logging.getLogger(__name__)
 
-DASHBOARD_API_DIR = Path(__file__).resolve().parent
-REPO_ROOT_DIR = DASHBOARD_API_DIR.parent
-DEFAULT_RUNS_CONFIG_PATH = DASHBOARD_API_DIR / "configs" / "runs.yaml"
+REPO_ROOT_DIR = REPO_ROOT
+DEFAULT_RUNS_CONFIG_PATH = CONFIGS_DASHBOARD_DIR / "runs.yaml"
 
 
 class RunEntryConfig(BaseModel):
@@ -47,7 +52,7 @@ class RunEntryConfig(BaseModel):
     walk_forward_metrics_file: str = "walk_forward_metrics.parquet"
     features_path: Path | None = None
     quality_path: Path | None = None
-    costs_yaml_path: Path | None = Path("backtest/configs/costs.yaml")
+    costs_yaml_path: Path | None = Path("configs/domain/costs.yaml")
 
     # Optional explicit metadata overrides when run_metadata.json is absent
     is_synthetic: bool | None = None
@@ -106,9 +111,17 @@ class ResolvedRunPaths:
     costs_yaml: Path | None
 
 
-def _resolve_path(raw: Path | None, base_dir: Path) -> Path | None:
+def _resolve_path(
+    raw: Path | None,
+    base_dir: Path,
+    *,
+    data_root: Path | None = None,
+) -> Path | None:
     if raw is None:
         return None
+    raw_str = str(raw)
+    if "${QUAT_DATA_ROOT}" in raw_str:
+        return expand_data_root_template(raw_str, data_root=data_root)
     return raw if raw.is_absolute() else (base_dir / raw).resolve()
 
 
@@ -131,10 +144,12 @@ def load_dashboard_config(
         seen_ids.add(entry.id)
 
     root = REPO_ROOT_DIR if base_dir is None else base_dir.resolve()
+    data_root = resolve_data_root()
     resolved: dict[str, ResolvedRunPaths] = {}
     for entry in cfg.runs:
-        folder = entry.folder if entry.folder.is_absolute() else (root / entry.folder).resolve()
-        fc_dir = _resolve_path(entry.forecasts_dir, root)
+        folder = _resolve_path(entry.folder, root, data_root=data_root)
+        assert folder is not None
+        fc_dir = _resolve_path(entry.forecasts_dir, root, data_root=data_root)
         resolved[entry.id] = ResolvedRunPaths(
             entry=entry,
             base_dir=root,
@@ -154,9 +169,9 @@ def load_dashboard_config(
             walk_forward_metrics=(
                 (fc_dir / entry.walk_forward_metrics_file) if fc_dir is not None else None
             ),
-            features=_resolve_path(entry.features_path, root),
-            quality=_resolve_path(entry.quality_path, root),
-            costs_yaml=_resolve_path(entry.costs_yaml_path, root),
+            features=_resolve_path(entry.features_path, root, data_root=data_root),
+            quality=_resolve_path(entry.quality_path, root, data_root=data_root),
+            costs_yaml=_resolve_path(entry.costs_yaml_path, root, data_root=data_root),
         )
 
     logger.info("Loaded dashboard config with %d configured runs from %s.", len(resolved), path)

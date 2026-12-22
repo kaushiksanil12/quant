@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from contracts.market_data import SYNTHETIC_DATA_WARNING_MESSAGE, SyntheticDataWarning
+from contracts.paths import gold_models_dir
 from data_loading.synthetic import SyntheticDataLoader
 from models.config import load_strategy_config
 from models.evaluate import (
@@ -106,7 +107,7 @@ def main() -> None:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("artifacts/oos_rv_forecasts.parquet"),
+        default=gold_models_dir() / "synthetic_oos_rv_forecasts.parquet",
         help="Destination Parquet path for (date, rv_forecast, fold_id).",
     )
     args = parser.parse_args()

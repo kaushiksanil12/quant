@@ -24,6 +24,7 @@ from contracts.market_data import (
     SyntheticDataWarning,
 )
 from contracts.models import StrategyConfig
+from contracts.paths import gold_runs_dir
 from contracts.rust_abi import BackendPreference
 from data_loading.bhavcopy import BhavcopyLoader
 from data_loading.config import (
@@ -436,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("artifacts/backtest"),
+        default=gold_runs_dir() / "backtest",
         help="Directory to write Parquet artifacts and summary report.",
     )
     parser.add_argument(

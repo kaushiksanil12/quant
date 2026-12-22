@@ -53,7 +53,7 @@ class DataLoadingService:
         *,
         start_date: date,
         end_date: date,
-        raw_dir: Path = Path("data/raw"),
+        raw_dir: Path | None = None,
         delay_sec: float = 0.10,
         max_workers: int = 4,
     ) -> DownloadSummary:

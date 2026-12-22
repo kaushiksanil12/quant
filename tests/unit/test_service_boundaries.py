@@ -22,6 +22,9 @@ _ISOLATED_SERVICES: tuple[str, ...] = (
     "data_processing",
     "models",
     "backtest",
+    "spreads",
+    "adapters_kotak",
+    "dashboard_api",
 )
 _ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -59,12 +62,20 @@ def test_microservices_have_zero_cross_service_imports() -> None:
 
 
 def test_each_microservice_owns_local_config_files() -> None:
-    """Every domain package stores its own YAML configurations cleanly alongside code."""
-    assert (_ROOT / "data_loading" / "configs" / "bhavcopy.yaml").exists()
-    assert (_ROOT / "data_processing" / "configs" / "processing.yaml").exists()
-    assert (_ROOT / "models" / "configs" / "strategy.yaml").exists()
-    assert (_ROOT / "models" / "configs" / "model.yaml").exists()
-    assert (_ROOT / "backtest" / "configs" / "costs.yaml").exists()
+    """All versioned YAMLs and reference CSVs live under canonical ``configs/``."""
+    assert (_ROOT / "configs" / "domain" / "market_data.yaml").exists()
+    assert (_ROOT / "configs" / "domain" / "processing.yaml").exists()
+    assert (_ROOT / "configs" / "domain" / "pricing.yaml").exists()
+    assert (_ROOT / "configs" / "domain" / "costs.yaml").exists()
+    assert (_ROOT / "configs" / "domain" / "spreads.yaml").exists()
+    assert (_ROOT / "configs" / "strategies" / "monthly_baseline.yaml").exists()
+    assert (_ROOT / "configs" / "strategies" / "w1_systematic_weekly.yaml").exists()
+    assert (_ROOT / "configs" / "strategies" / "w2_preregistered_paper.yaml").exists()
+    assert (_ROOT / "configs" / "models" / "har_rv_h21.yaml").exists()
+    assert (_ROOT / "configs" / "models" / "har_rv_h5.yaml").exists()
+    assert (_ROOT / "configs" / "adapters" / "kotak_neo.yaml").exists()
+    assert (_ROOT / "configs" / "dashboard" / "runs.yaml").exists()
+    assert (_ROOT / "configs" / "reference" / "nifty_lot_sizes.csv").exists()
 
 
 def test_rust_backend_modes_and_parity_verification(

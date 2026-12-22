@@ -11,14 +11,14 @@ from typing import Any
 import pytest
 from neo_api_client.websocket.feed.models import DepthLevel, SFeedIndex, SFeedScrip
 
-from kotak_paper.candles import backfill_today_candles
-from kotak_paper.client import (
+from adapters_kotak.candles import backfill_today_candles
+from adapters_kotak.client import (
     AUTH_REQUIREMENTS,
     KotakDataClientError,
     KotakDataOnlyClient,
     MarketDataSdkProtocol,
 )
-from kotak_paper.config import (
+from adapters_kotak.config import (
     DEFAULT_KOTAK_ENV_PATH,
     KotakCredentialError,
     KotakPaperBrokerConfig,
@@ -28,18 +28,20 @@ from kotak_paper.config import (
     load_kotak_paper_config,
     prompt_totp,
 )
-from kotak_paper.feed import KotakMarketFeedRunner
-from kotak_paper.scrip_master import (
+from adapters_kotak.feed import KotakMarketFeedRunner
+from adapters_kotak.scrip_master import (
     ScripMasterError,
     ensure_daily_instruments,
     ensure_daily_scrip_master,
     parse_nse_fo_scrip_master_csv,
     select_nearest_expiry_band,
 )
-from kotak_paper.storage import TickParquetStore
+from adapters_kotak.storage import TickParquetStore
+from contracts.paths import kotak_env_path
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
-_KOTAK_PACKAGE_DIR = _ROOT / "kotak_paper"
+_KOTAK_PACKAGE_DIR = _ROOT / "adapters_kotak"
+_PAPER_RUNNER_DIR = _ROOT / "paper_runner"
 
 _FORBIDDEN_ORDER_IDENTIFIERS: tuple[str, ...] = (
     "place_order",
@@ -62,9 +64,10 @@ _FORBIDDEN_ORDER_IDENTIFIERS: tuple[str, ...] = (
 
 
 def test_kotak_paper_contains_zero_order_references() -> None:
-    """Guardrail: fail if any order-placement, modify, or cancel symbol exists in kotak_paper."""
+    """Guardrail: fail if any order-placement/modify/cancel symbol exists in adapter or runner."""
     code_files = [
         *list(_KOTAK_PACKAGE_DIR.rglob("*.py")),
+        *list(_PAPER_RUNNER_DIR.rglob("*.py")),
         _ROOT / "scripts" / "run_kotak_paper.py",
     ]
     assert len(code_files) >= 8
@@ -166,7 +169,7 @@ def test_live_runner_authenticates_2fa_before_rest_and_captures_base_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Runner executes 2FA first (resolving data_center + base_url) before scrip_master/REST."""
-    from kotak_paper.runner import run_live_session
+    from paper_runner.cli import run_live_session
 
     future_exp_ts = int(datetime(date.today().year + 1, 1, 29, tzinfo=UTC).timestamp())
     header = (
@@ -233,20 +236,27 @@ def test_live_runner_authenticates_2fa_before_rest_and_captures_base_url(
         sdk_client=sdk,
         http_get_fn=lambda _url: future_csv,
     )
-    monkeypatch.setattr("kotak_paper.runner.KotakDataOnlyClient", lambda *a, **k: real_client)
-    monkeypatch.setattr("kotak_paper.client.prompt_totp", lambda input_fn=None: "123456")
+    monkeypatch.setenv("QUAT_DATA_ROOT", str(tmp_path / "quat_data"))
+    monkeypatch.setattr("paper_runner.cli.KotakDataOnlyClient", lambda *a, **k: real_client)
+    monkeypatch.setattr("adapters_kotak.client.prompt_totp", lambda input_fn=None: "123456")
 
     cfg = KotakPaperConfig(
         data_paths=KotakPaperDataPathsConfig(
             scrip_master_dir=tmp_path / "scrip",
             ticks_dir=tmp_path / "ticks",
             paper_state_dir=tmp_path / "paper",
+            dashboard_export_dir=tmp_path / "gold_paper_live",
         ),
         ws_max_reconnect_attempts=0,
         backfill_intraday_candles=False,
     )
     report = asyncio.run(
-        run_live_session(config=cfg, env_path=env_file, stop_event=stop_ws_now)
+        run_live_session(
+            config=cfg,
+            env_path=env_file,
+            session_path=tmp_path / "paper" / "session_state.json",
+            stop_event=stop_ws_now,
+        )
     )
     assert sdk.logged_in
     assert sdk.call_order[:4] == ["totp_login", "totp_validate", "scrip_master", "quotes"]
@@ -267,7 +277,7 @@ def test_trading_session_headers_persistence_and_fetch_info(
     import json
     from types import SimpleNamespace
 
-    from kotak_paper.runner import fetch_live_market_info
+    from paper_runner.cli import fetch_live_market_info
 
     future_exp_ts = int(datetime(date.today().year + 1, 1, 29, tzinfo=UTC).timestamp())
     header = (
@@ -345,18 +355,19 @@ def test_trading_session_headers_persistence_and_fetch_info(
         sdk_client=sdk2,
         http_get_fn=lambda _url: future_csv,
     )
-    monkeypatch.setattr("kotak_paper.runner.KotakDataOnlyClient", lambda *a, **k: restored_client)
+    monkeypatch.setattr("paper_runner.cli.KotakDataOnlyClient", lambda *a, **k: restored_client)
 
     cfg = KotakPaperConfig(
         data_paths=KotakPaperDataPathsConfig(
             scrip_master_dir=tmp_path / "scrip",
             ticks_dir=tmp_path / "ticks",
             paper_state_dir=tmp_path / "paper",
+            dashboard_export_dir=tmp_path / "gold_paper_live",
         ),
         backfill_intraday_candles=False,
     )
     # Must fetch scrip_master + quotes using cached TRADING_TOKEN/SID/BASE_URL without TOTP prompt
-    snap = fetch_live_market_info(config=cfg, env_path=env_file)
+    snap = fetch_live_market_info(config=cfg, env_path=env_file, session_path=session_file)
     assert snap.data_center == "E43"
     assert snap.base_url == "https://e43.kotaksecurities.com"
     assert snap.scrip_contracts_count == 2
@@ -450,7 +461,7 @@ def test_totp_validation_and_auth_matrix_completeness() -> None:
     cfg = load_kotak_paper_config()
     assert cfg.paper_broker.starting_cash_inr == pytest.approx(100_000.0)
     assert cfg.strike_band_points == pytest.approx(500.0)
-    assert DEFAULT_KOTAK_ENV_PATH == _KOTAK_PACKAGE_DIR / ".env"
+    assert kotak_env_path() == DEFAULT_KOTAK_ENV_PATH
 
     token_only = {r.method_name for r in AUTH_REQUIREMENTS if r.auth_tier == "token_only"}
     two_fa = {r.method_name for r in AUTH_REQUIREMENTS if r.auth_tier == "totp_mpin_2fa"}
@@ -939,7 +950,7 @@ def test_auth_diagnostics_validates_formats_and_never_leaks_secrets(tmp_path: Pa
     """Auth diagnostics catch malformed env/session fields without exposing raw secrets."""
     import json
 
-    from kotak_paper.client import diagnose_auth_setup
+    from adapters_kotak.client import diagnose_auth_setup
 
     bad_env = tmp_path / "bad.env"
     bad_env.write_text(
@@ -1022,7 +1033,7 @@ def test_candle_backfill_skips_cached_flushes_and_pauses_on_429(tmp_path: Path) 
     """Resumable backfill skips cached symbols, flushes incrementally, and pauses on 429s."""
     import polars as pl
 
-    from kotak_paper.candles import CANDLE_POLARS_SCHEMA
+    from adapters_kotak.candles import CANDLE_POLARS_SCHEMA
 
     parsed = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv())
     universe = select_nearest_expiry_band(
@@ -1159,7 +1170,7 @@ def test_candle_backfill_skips_cached_flushes_and_pauses_on_429(tmp_path: Path) 
 
 def test_futures_spread_subscription_and_normalization(tmp_path: Path) -> None:
     """Runner subscribes nearest future and tags its L1 ticks as instrument_kind='FUTURE'."""
-    from kotak_paper.scrip_master import (
+    from adapters_kotak.scrip_master import (
         parse_futures_chain_payload,
         select_nearest_futures_contract,
     )

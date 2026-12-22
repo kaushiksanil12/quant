@@ -9,16 +9,16 @@ from typing import Literal
 import numpy as np
 import pytest
 
+from adapters_kotak.config import KotakPaperBrokerConfig
+from adapters_kotak.storage import MarketTick, TickParquetStore
 from backtest.config import load_cost_config, resolve_cost_schedule
 from backtest.risk_costs.costs import ExecutionChannel, compute_fill_cost_pure
 from contracts.execution import OrderSide
 from contracts.market_data import InstrumentType
 from data_processing.pricing import black76_greeks, implied_volatility_from_config
-from kotak_paper.config import KotakPaperBrokerConfig
-from kotak_paper.paper_broker import PaperOptionsBroker, PaperTradeRequest
-from kotak_paper.replay import replay_saved_ticks
-from kotak_paper.storage import MarketTick, TickParquetStore
 from models.config import load_strategy_config
+from paper_runner.paper_broker import PaperOptionsBroker, PaperTradeRequest
+from paper_runner.replay import replay_saved_ticks
 
 
 def _spot_tick(ts: datetime, spot: float, seq: int) -> MarketTick:
@@ -437,7 +437,7 @@ def test_restart_recovery_matches_uninterrupted_replay(tmp_path: Path) -> None:
 
 def test_spread_sampler_buckets_flags_and_future_rejected_by_broker(tmp_path: Path) -> None:
     """Spread sampler computes exact bps across buckets; paper broker rejects FUTURE ticks."""
-    from kotak_paper.spread_sampler import persist_spread_artifacts
+    from spreads.sampler import persist_spread_artifacts
 
     tick_store = TickParquetStore(tmp_path / "ticks")
     state_dir = tmp_path / "paper_state"
@@ -550,6 +550,7 @@ def test_spread_sampler_buckets_flags_and_future_rejected_by_broker(tmp_path: Pa
     report = persist_spread_artifacts(
         tick_store,
         state_dir,
+        samples_root_dir=tick_store.base_dir,
         trade_date=date(2026, 4, 8),
         atm_band_points=75.0,
         near_band_points=250.0,
@@ -668,7 +669,7 @@ def test_dashboard_export_compatible_with_dashboard_api(tmp_path: Path) -> None:
                 '    kind: "paper"',
                 f'    folder: "{state_dir.as_posix()}"',
                 '    paper_trades_file: "trades.parquet"',
-                '    costs_yaml_path: "backtest/configs/costs.yaml"',
+                '    costs_yaml_path: "configs/domain/costs.yaml"',
                 "    is_synthetic: false",
             ]
         ),

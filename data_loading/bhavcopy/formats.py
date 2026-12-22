@@ -94,7 +94,7 @@ def detect_bhavcopy_format(
     raise BhavcopyFormatError(
         f"Unrecognized bhavcopy columns in {source_name} (closest schema: {closest_name}). "
         f"Unknown columns={unknown}, missing expected columns={missing}. "
-        "Verify real file column headers against data_loading/configs/bhavcopy.yaml."
+        "Verify real file column headers against configs/domain/market_data.yaml."
     )
 
 

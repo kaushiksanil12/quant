@@ -1,0 +1,77 @@
+# Strict module DAG and public-interface enforcement (powered by Rust `tach`).
+# Run: uv run --no-sync tach check
+
+exact = true
+source_roots = ["."]
+exclude = [
+    "**/__pycache__",
+    "frontend",
+    "tests",
+    "var",
+    "crates",
+    "docs",
+    "data",
+    "artifacts",
+]
+
+[[modules]]
+path = "contracts"
+depends_on = []
+
+[[modules]]
+path = "data_loading"
+depends_on = ["contracts"]
+
+[[modules]]
+path = "data_processing"
+depends_on = ["contracts"]
+
+[[modules]]
+path = "models"
+depends_on = ["contracts"]
+
+[[modules]]
+path = "backtest"
+depends_on = ["contracts"]
+
+[[modules]]
+path = "spreads"
+depends_on = ["contracts"]
+
+[[modules]]
+path = "adapters_kotak"
+depends_on = ["contracts"]
+
+[[modules]]
+path = "dashboard_api"
+depends_on = ["contracts"]
+
+[[modules]]
+path = "paper_runner"
+depends_on = [
+    "adapters_kotak",
+    "backtest",
+    "contracts",
+    "data_processing",
+    "models",
+    "spreads",
+]
+
+[[modules]]
+path = "pipelines"
+depends_on = [
+    "backtest",
+    "contracts",
+    "data_loading",
+    "data_processing",
+    "models",
+]
+
+[[modules]]
+path = "scripts"
+depends_on = [
+    "data_loading",
+    "paper_runner",
+    "pipelines",
+    "spreads",
+]

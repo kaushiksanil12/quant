@@ -1,0 +1,20 @@
+# ==============================================================================
+# CANONICAL BLACK-76 PRICING & IV SOLVER PARAMETERS
+# ==============================================================================
+# Single source of truth consumed by strategies (merged when pricing is omitted)
+# and data_processing / paper_runner.
+# ==============================================================================
+
+schema_version: "1.0.0"
+
+pricing:
+  model: "black76"                       # Black-76 on futures/forward price
+  risk_free_rate: 0.065                  # Annualized continuous risk-free rate (configurable)
+  dividend_yield: 0.012                  # Annualized continuous index dividend yield proxy
+  trading_days_per_year: 252
+  calendar_days_per_year: 365
+  iv_solver_initial_guess: 0.18
+  iv_solver_tol: 1.0e-7
+  iv_solver_max_newton_iter: 25
+  iv_solver_min_vol: 1.0e-4
+  iv_solver_max_vol: 5.0

@@ -27,12 +27,14 @@ from dashboard_api.schemas import (
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _PKG_DIR = _ROOT / "dashboard_api"
 _FORBIDDEN_SIBLING_IMPORTS = {
+    "adapters_kotak",
     "data_loading",
     "data_processing",
     "models",
     "backtest",
+    "spreads",
+    "paper_runner",
     "pipelines",
-    "kotak_paper",
     "scripts",
 }
 
@@ -84,7 +86,7 @@ def _write_temp_runs_yaml(tmp_path: Path, fixtures_root: Path) -> Path:
             f'    forecasts_dir: "{_p("standard_run")}"',
             f'    features_path: "{_p("standard_run", "daily_features.parquet")}"',
             f'    quality_path: "{_p("standard_run", "daily_quality_report.parquet")}"',
-            '    costs_yaml_path: "backtest/configs/costs.yaml"',
+            '    costs_yaml_path: "configs/domain/costs.yaml"',
             "    is_synthetic: true",
             '    holdout_start: "2025-02-01"',
             '    holdout_end: "2025-03-31"',
@@ -95,7 +97,7 @@ def _write_temp_runs_yaml(tmp_path: Path, fixtures_root: Path) -> Path:
             f'    forecasts_dir: "{_p("empty_trades_run")}"',
             f'    features_path: "{_p("empty_trades_run", "daily_features.parquet")}"',
             f'    quality_path: "{_p("empty_trades_run", "daily_quality_report.parquet")}"',
-            '    costs_yaml_path: "backtest/configs/costs.yaml"',
+            '    costs_yaml_path: "configs/domain/costs.yaml"',
             "    is_synthetic: true",
             '  - id: "single"',
             '    name: "Single Trade Fixture"',
@@ -104,7 +106,7 @@ def _write_temp_runs_yaml(tmp_path: Path, fixtures_root: Path) -> Path:
             f'    forecasts_dir: "{_p("single_trade_run")}"',
             f'    features_path: "{_p("single_trade_run", "daily_features.parquet")}"',
             f'    quality_path: "{_p("single_trade_run", "daily_quality_report.parquet")}"',
-            '    costs_yaml_path: "backtest/configs/costs.yaml"',
+            '    costs_yaml_path: "configs/domain/costs.yaml"',
             "    is_synthetic: true",
             '  - id: "minimal"',
             '    name: "Missing Optional Fixture"',
@@ -119,7 +121,7 @@ def _write_temp_runs_yaml(tmp_path: Path, fixtures_root: Path) -> Path:
             f'    forecasts_dir: "{_p("paper_run")}"',
             f'    features_path: "{_p("paper_run", "daily_features.parquet")}"',
             f'    quality_path: "{_p("paper_run", "daily_quality_report.parquet")}"',
-            '    costs_yaml_path: "backtest/configs/costs.yaml"',
+            '    costs_yaml_path: "configs/domain/costs.yaml"',
             "    is_synthetic: true",
         ]
     )
@@ -426,15 +428,17 @@ def test_real_repo_artifacts_served_cleanly() -> None:
     """Default runs.yaml reads real bhavcopy_bt, models, quality report, and paper_live."""
     client = TestClient(create_app())
     runs = {r["id"]: r for r in client.get("/runs").json()["runs"]}
+    if not runs["monthly_baseline"]["available"]:
+        pytest.skip("External QUAT_DATA_ROOT artifacts not present in this environment.")
     assert runs["monthly_baseline"]["available"] is True
     assert runs["monthly_baseline"]["num_trading_days"] == 2951
     assert runs["monthly_baseline"]["num_trades"] == 27
     assert runs["monthly_baseline"]["is_placeholder_costs"] is True
     assert runs["monthly_baseline"]["is_synthetic"] is False
 
-    assert runs["w1_weekly"]["equity_curve_matches_trade_log"] is False
+    assert runs["w1_weekly"]["equity_curve_matches_trade_log"] is True
     assert runs["w1_weekly"]["num_trades"] == 403
-    assert runs["w2_weekly"]["equity_curve_matches_trade_log"] is False
+    assert runs["w2_weekly"]["equity_curve_matches_trade_log"] is True
     assert runs["w2_weekly"]["num_trades"] == 92
 
     summary = client.get("/runs/monthly_baseline/summary").json()

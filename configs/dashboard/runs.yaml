@@ -1,0 +1,144 @@
+schema_version: "1.0.0"
+default_run_id: "monthly_baseline"
+
+cors_origins:
+  - "http://localhost:5173"
+  - "http://127.0.0.1:5173"
+  - "http://localhost:4173"
+  - "http://127.0.0.1:4173"
+
+cache_max_entries: 128
+
+runs:
+  - id: "monthly_baseline"
+    name: "Monthly Baseline (Bhavcopy 2015–2026)"
+    description: "Short delta-hedged ATM monthly straddle on real NSE bhavcopy archive (1 lot)."
+    kind: "backtest"
+    folder: "${QUAT_DATA_ROOT}/gold/runs/monthly_baseline__c785edfc"
+    trade_log_file: "trade_log.parquet"
+    forecasts_dir: "${QUAT_DATA_ROOT}/gold/models/har_rv_h21__89262ac6"
+    quality_path: "${QUAT_DATA_ROOT}/silver/quality/daily_quality_report.parquet"
+    costs_yaml_path: "configs/domain/costs.yaml"
+    is_synthetic: false
+    sample_status: "HISTORICAL_ARCHIVE_SPENT_EXPLORATORY"
+    in_sample_note: "Historical 2015-2026 archive is exploratory; parameter grid cells are IN-SAMPLE only."
+    holdout_start: "2025-12-19"
+    holdout_end: "2026-12-18"
+    label_horizon_days: 21
+    purge_days: 21
+    embargo_days: 21
+    equity_curve_matches_trade_log: true
+
+  - id: "w1_weekly"
+    name: "W1 Systematic Weekly (h=5 HAR-RV)"
+    description: "Dedicated W1 weekly systematic short straddle run with matching equity curve & costs."
+    kind: "backtest"
+    folder: "${QUAT_DATA_ROOT}/gold/runs/w1_weekly__171b6536"
+    trade_log_file: "trade_log.parquet"
+    forecasts_dir: "${QUAT_DATA_ROOT}/gold/models/har_rv_h5__b27b2d98"
+    quality_path: "${QUAT_DATA_ROOT}/silver/quality/daily_quality_report.parquet"
+    costs_yaml_path: "configs/domain/costs.yaml"
+    is_synthetic: false
+    sample_status: "HISTORICAL_ARCHIVE_SPENT_EXPLORATORY"
+    in_sample_note: "Self-contained W1 weekly run (2019-02-11..2026-12-18); historical archive is exploratory."
+    holdout_start: "2025-12-19"
+    holdout_end: "2026-12-18"
+    label_horizon_days: 5
+    purge_days: 5
+    embargo_days: 5
+    equity_curve_matches_trade_log: true
+
+  - id: "w2_weekly"
+    name: "W2 VRP Weekly Candidate (Post-Hoc)"
+    description: "Dedicated post-hoc W2 weekly short straddle run with matching equity curve & costs."
+    kind: "backtest"
+    folder: "${QUAT_DATA_ROOT}/gold/runs/w2_weekly__60803439"
+    trade_log_file: "trade_log.parquet"
+    forecasts_dir: "${QUAT_DATA_ROOT}/gold/models/har_rv_h5__b27b2d98"
+    quality_path: "${QUAT_DATA_ROOT}/silver/quality/daily_quality_report.parquet"
+    costs_yaml_path: "configs/domain/costs.yaml"
+    is_synthetic: false
+    sample_status: "POST_HOC_CANDIDATE_SPENT_ARCHIVE"
+    in_sample_note: "W2 was formulated after inspecting W1 weak years (2021, 2023); treat strictly as a forward hypothesis."
+    holdout_start: "2025-12-19"
+    holdout_end: "2026-12-18"
+    label_horizon_days: 5
+    purge_days: 5
+    embargo_days: 5
+    equity_curve_matches_trade_log: true
+
+  - id: "paper_live"
+    name: "Kotak Neo Paper Run"
+    description: "Live forward long-only paper trading gold export folder (Rs 1,00,000 virtual cash)."
+    kind: "paper"
+    folder: "${QUAT_DATA_ROOT}/gold/runs/paper_live"
+    paper_trades_file: "trades.parquet"
+    costs_yaml_path: "configs/domain/costs.yaml"
+    is_synthetic: false
+    sample_status: "FORWARD_PAPER"
+    empty_state_hint: >-
+      No full backtest equity curve exists yet in ${QUAT_DATA_ROOT}/gold/runs/paper_live/.
+      Run `scripts/run_kotak_paper.py --live` during NSE market hours to collect ticks/fills,
+      or point a paper run entry in configs/dashboard/runs.yaml at a paper artifact folder.
+
+  - id: "fixture_standard"
+    name: "Fixture: Standard (Synthetic)"
+    description: "Deterministic synthetic fixture run with daily features, forecasts, quality, and 5 trades."
+    kind: "backtest"
+    folder: "tests/fixtures/standard_run"
+    forecasts_dir: "tests/fixtures/standard_run"
+    features_path: "tests/fixtures/standard_run/daily_features.parquet"
+    quality_path: "tests/fixtures/standard_run/daily_quality_report.parquet"
+    costs_yaml_path: "configs/domain/costs.yaml"
+    is_synthetic: true
+    sample_status: "SYNTHETIC_FIXTURE"
+    holdout_start: "2025-02-01"
+    holdout_end: "2025-03-31"
+    label_horizon_days: 21
+    purge_days: 21
+    embargo_days: 21
+
+  - id: "fixture_empty_trades"
+    name: "Fixture: Empty Trades (Synthetic)"
+    description: "Deterministic synthetic fixture with zero trades for empty-state UI tests."
+    kind: "backtest"
+    folder: "tests/fixtures/empty_trades_run"
+    forecasts_dir: "tests/fixtures/empty_trades_run"
+    features_path: "tests/fixtures/empty_trades_run/daily_features.parquet"
+    quality_path: "tests/fixtures/empty_trades_run/daily_quality_report.parquet"
+    costs_yaml_path: "configs/domain/costs.yaml"
+    is_synthetic: true
+    sample_status: "SYNTHETIC_FIXTURE"
+
+  - id: "fixture_single_trade"
+    name: "Fixture: Single Trade (Synthetic)"
+    description: "Deterministic synthetic fixture with exactly one closed short straddle."
+    kind: "backtest"
+    folder: "tests/fixtures/single_trade_run"
+    forecasts_dir: "tests/fixtures/single_trade_run"
+    features_path: "tests/fixtures/single_trade_run/daily_features.parquet"
+    quality_path: "tests/fixtures/single_trade_run/daily_quality_report.parquet"
+    costs_yaml_path: "configs/domain/costs.yaml"
+    is_synthetic: true
+    sample_status: "SYNTHETIC_FIXTURE"
+
+  - id: "fixture_missing_optional"
+    name: "Fixture: Missing Optional Columns (Synthetic)"
+    description: "Minimal-column fixture omitting optional columns and optional sidecar tables."
+    kind: "backtest"
+    folder: "tests/fixtures/missing_optional_run"
+    costs_yaml_path: null
+    is_synthetic: true
+    sample_status: "SYNTHETIC_FIXTURE"
+
+  - id: "fixture_paper"
+    name: "Fixture: Paper Run (Synthetic)"
+    description: "Synthetic paper-mode run fixture exercising PAPER badge and signal-vs-fill tables."
+    kind: "paper"
+    folder: "tests/fixtures/paper_run"
+    forecasts_dir: "tests/fixtures/paper_run"
+    features_path: "tests/fixtures/paper_run/daily_features.parquet"
+    quality_path: "tests/fixtures/paper_run/daily_quality_report.parquet"
+    costs_yaml_path: "configs/domain/costs.yaml"
+    is_synthetic: true
+    sample_status: "SYNTHETIC_PAPER_FIXTURE"

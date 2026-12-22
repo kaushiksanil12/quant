@@ -9,11 +9,11 @@ from pathlib import Path
 
 from contracts.config_base import ConfigLoadError, PlaceholderCostWarning, read_yaml_mapping
 from contracts.execution import CostConfig, CostScheduleVersion
+from contracts.paths import CONFIGS_DOMAIN_DIR
 
 logger = logging.getLogger(__name__)
 
-BACKTEST_DIR = Path(__file__).resolve().parent
-DEFAULT_COSTS_CONFIG_PATH = BACKTEST_DIR / "configs" / "costs.yaml"
+DEFAULT_COSTS_CONFIG_PATH = CONFIGS_DOMAIN_DIR / "costs.yaml"
 
 
 def load_cost_config(
@@ -21,7 +21,7 @@ def load_cost_config(
     *,
     warn_on_placeholder: bool = True,
 ) -> CostConfig:
-    """Load and validate the versioned cost & slippage YAML under ``backtest/configs/``."""
+    """Load and validate the versioned cost & slippage YAML under ``configs/domain/``."""
     raw = read_yaml_mapping(path)
     try:
         cfg = CostConfig.model_validate(raw)
