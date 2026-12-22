@@ -656,6 +656,8 @@ class _MockWebSocket:
         self.index_subscriptions: list[list[tuple[str, str]]] = []
         self.scrip_subscriptions: list[list[tuple[str, str]]] = []
         self.scrip_unsubscriptions: list[list[tuple[str, str]]] = []
+        self.depth_subscriptions: list[list[tuple[str, str]]] = []
+        self.depth_unsubscriptions: list[list[tuple[str, str]]] = []
         self._idx = 0
 
     async def __aenter__(self) -> _MockWebSocket:
@@ -676,6 +678,16 @@ class _MockWebSocket:
 
     async def unsubscribe_scrips(self, tokens: list[Any]) -> None:
         self.scrip_unsubscriptions.append(
+            [(t.exchange_segment, t.instrument_token) for t in tokens]
+        )
+
+    async def subscribe_depth(self, tokens: list[Any]) -> None:
+        self.depth_subscriptions.append(
+            [(t.exchange_segment, t.instrument_token) for t in tokens]
+        )
+
+    async def unsubscribe_depth(self, tokens: list[Any]) -> None:
+        self.depth_unsubscriptions.append(
             [(t.exchange_segment, t.instrument_token) for t in tokens]
         )
 
@@ -858,6 +870,7 @@ def test_websocket_feed_reconnect_resubscribe_and_rebalance(tmp_path: Path) -> N
         paper_broker=KotakPaperBrokerConfig(starting_cash_inr=100_000.0),
         ws_reconnect_delay_sec=1,
         ws_max_reconnect_attempts=3,
+        quote_level="touch",
     )
     scrip_df = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv())
     store = TickParquetStore(cfg.data_paths.ticks_dir)
@@ -930,6 +943,7 @@ def test_silent_after_hours_ws_stops_cleanly_on_stop_event(tmp_path: Path) -> No
             paper_state_dir=tmp_path / "paper",
         ),
         ws_max_reconnect_attempts=0,
+        quote_level="touch",
     )
     scrip_df = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv())
     store = TickParquetStore(cfg.data_paths.ticks_dir)
@@ -1228,6 +1242,7 @@ def test_futures_spread_subscription_and_normalization(tmp_path: Path) -> None:
             paper_state_dir=tmp_path / "paper",
         ),
         ws_max_reconnect_attempts=0,
+        quote_level="touch",
     )
     scrip_df = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv())
     store = TickParquetStore(cfg.data_paths.ticks_dir)
@@ -1306,4 +1321,176 @@ def test_scrip_master_parses_live_nse1980_expiry_epochs() -> None:
         date(2026, 12, 29),
         date(2027, 1, 25),
     ]
+
+
+def test_depth_mode_subscribes_level8_and_persists_5_levels(tmp_path: Path) -> None:
+    """Level-8 depth capture calls subscribe_depth and stores all 5 bid/ask levels."""
+    import json
+
+    from neo_api_client.websocket.feed.models import DepthLevel
+
+    from adapters_kotak.scrip_master import select_nearest_futures_contract
+
+    parsed = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv(), include_futures=True)
+    fut = select_nearest_futures_contract(parsed, as_of_date=date(2026, 4, 8))
+    assert fut is not None
+
+    stop_event = asyncio.Event()
+    t_base = 1775620200
+    msg = _make_sfeed_scrip(
+        token="1003",
+        symbol="NIFTY09APR24500CE",
+        ltp=150.0,
+        bid=149.9,
+        ask=150.1,
+        ts_epoch=t_base + 1,
+    )
+    msg = msg.model_copy(
+        update={
+            "level": 8,
+            "buy": [
+                DepthLevel(price=149.9 - i * 0.05, quantity=65 * (i + 1), orders=i + 1)
+                for i in range(5)
+            ],
+            "sell": [
+                DepthLevel(price=150.1 + i * 0.05, quantity=130 * (i + 1), orders=i + 2)
+                for i in range(5)
+            ],
+        }
+    )
+    ws = _MockWebSocket([msg], fail_after=False, stop_event=stop_event)
+    fake_sdk = _MockFakeSdk(csv_text=_sample_nse_fo_csv(), ws_sequence=[ws])
+    creds = load_kotak_credentials(env_path=_make_dummy_env_creds(tmp_path), environ={})
+    client = KotakDataOnlyClient(creds, sdk_client=fake_sdk)
+    client.authenticate_2fa(totp="123456")
+
+    cfg = KotakPaperConfig(
+        data_paths=KotakPaperDataPathsConfig(
+            scrip_master_dir=tmp_path / "scrip",
+            ticks_dir=tmp_path / "ticks",
+            paper_state_dir=tmp_path / "paper",
+        ),
+        ws_max_reconnect_attempts=0,
+        quote_level="depth",
+    )
+    store = TickParquetStore(cfg.data_paths.ticks_dir)
+    runner = KotakMarketFeedRunner(
+        client=client,
+        config=cfg,
+        scrip_df=parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv()),
+        tick_store=store,
+        trade_date=date(2026, 4, 8),
+        initial_spot=24500.0,
+        futures_contract=fut,
+        clock_fn=lambda: datetime(2026, 4, 8, 9, 20, 1),
+    )
+    assert asyncio.run(runner.run(stop_event=stop_event)) == 1
+    assert ws.depth_subscriptions
+    assert not ws.scrip_subscriptions
+    saved = store.load_ticks(date(2026, 4, 8))
+    assert saved.get_column("depth_level").to_list() == [8]
+    assert saved.get_column("bid_orders").to_list() == [1]
+    assert saved.get_column("ask_orders").to_list() == [2]
+    bids = json.loads(saved.get_column("depth_bids_json").to_list()[0])
+    asks = json.loads(saved.get_column("depth_asks_json").to_list()[0])
+    assert len(bids) == 5
+    assert len(asks) == 5
+    assert bids[0] == [149.9, 65, 1]
+    assert asks[4] == [pytest.approx(150.3), 650, 6]
+
+
+def test_multi_expiry_band_selection_and_budget_priority() -> None:
+    """expiry_count=2 returns both expiries and prioritizes front expiry on truncation."""
+    parsed = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv())
+    multi = select_nearest_expiry_band(
+        parsed,
+        as_of_date=date(2026, 4, 8),
+        spot_price=24500.0,
+        strike_band_points=500.0,
+        max_subscriptions=1000,
+        expiry_count=2,
+    )
+    assert multi.expiries == (date(2026, 4, 9), date(2026, 4, 16))
+    assert multi.nearest_expiry == date(2026, 4, 9)
+    assert len(multi.contracts) == 7  # 6 front expiry + 1 second expiry
+
+    capped = select_nearest_expiry_band(
+        parsed,
+        as_of_date=date(2026, 4, 8),
+        spot_price=24500.0,
+        strike_band_points=500.0,
+        max_subscriptions=4,  # 1 spot + 3 options -> front expiry only
+        expiry_count=2,
+    )
+    assert capped.truncated_for_subscription_limit
+    assert all(c.expiry_date == date(2026, 4, 9) for c in capped.contracts)
+
+
+def test_tick_store_loads_legacy_l1_and_depth_partitions(tmp_path: Path) -> None:
+    """Legacy L1-only Parquet partitions load seamlessly alongside level-8 partitions."""
+    import polars as pl
+
+    from adapters_kotak.storage import MarketTick
+
+    store = TickParquetStore(tmp_path / "ticks")
+    legacy_path = store.tick_path(date(2026, 4, 7))
+    legacy_path.parent.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame(
+        [
+            {
+                "received_at_ist": datetime(2026, 4, 7, 10, 0, 0),
+                "exchange_time_ist": datetime(2026, 4, 7, 10, 0, 0),
+                "has_exchange_time": True,
+                "trade_date": date(2026, 4, 7),
+                "instrument_kind": "OPTION",
+                "exchange_segment": "nse_fo",
+                "instrument_token": "1003",
+                "trading_symbol": "NIFTY09APR24500CE",
+                "expiry_date": date(2026, 4, 9),
+                "strike_price": 24500.0,
+                "option_type": "CE",
+                "lot_size": 65,
+                "ltp": 120.0,
+                "bid": 119.5,
+                "bid_qty": 65,
+                "ask": 120.5,
+                "ask_qty": 65,
+                "volume": 1000,
+                "open_interest": 5000,
+                "spot_at_tick": 24500.0,
+                "sequence_no": 1,
+            }
+        ]
+    ).write_parquet(legacy_path)
+
+    store.append_ticks(
+        [
+            MarketTick(
+                received_at_ist=datetime(2026, 4, 8, 10, 0, 0),
+                exchange_time_ist=datetime(2026, 4, 8, 10, 0, 0),
+                trade_date=date(2026, 4, 8),
+                instrument_kind="OPTION",
+                exchange_segment="nse_fo",
+                instrument_token="1003",
+                trading_symbol="NIFTY09APR24500CE",
+                expiry_date=date(2026, 4, 9),
+                strike_price=24500.0,
+                option_type="CE",
+                lot_size=65,
+                ltp=121.0,
+                bid=120.8,
+                bid_qty=130,
+                ask=121.2,
+                ask_qty=130,
+                bid_orders=2,
+                ask_orders=3,
+                depth_level=8,
+                depth_bids_json="[[120.8,130,2]]",
+                depth_asks_json="[[121.2,130,3]]",
+            )
+        ]
+    )
+    combined = store.load_ticks()
+    assert combined.height == 2
+    assert combined.get_column("depth_level").to_list() == [4, 8]
 

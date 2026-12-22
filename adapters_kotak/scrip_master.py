@@ -69,6 +69,7 @@ class SelectedOptionUniverse:
     lot_size: int
     total_candidates_in_band: int
     truncated_for_subscription_limit: bool
+    expiries: tuple[date, ...] = ()
 
 
 def _pick_first_column(columns: set[str], candidates: tuple[str, ...]) -> str | None:
@@ -512,14 +513,17 @@ def select_nearest_expiry_band(
     as_of_date: date,
     spot_price: float,
     strike_band_points: float = 500.0,
-    max_subscriptions: int = 120,
+    max_subscriptions: int = 1000,
     include_spot_subscription: bool = True,
+    expiry_count: int = 1,
 ) -> SelectedOptionUniverse:
-    """Select nearest-expiry CE and PE contracts within ``+-strike_band_points`` of spot."""
+    """Select CE/PE contracts across nearest ``expiry_count`` expiries within strike band."""
     if spot_price <= 0.0:
         raise ValueError(f"spot_price must be positive, got {spot_price}.")
     if max_subscriptions < 2:
         raise ValueError(f"max_subscriptions must be >= 2, got {max_subscriptions}.")
+    if expiry_count < 1:
+        raise ValueError(f"expiry_count must be >= 1, got {expiry_count}.")
 
     live_expiries = (
         options_df.filter(pl.col("expiry_date") >= as_of_date)
@@ -528,23 +532,26 @@ def select_nearest_expiry_band(
     if live_expiries.is_empty():
         raise ScripMasterError(f"No live option expiries found on or after {as_of_date}.")
 
-    nearest_expiry = live_expiries.get_column("expiry_date").min()
-    if not isinstance(nearest_expiry, date):
-        raise ScripMasterError(f"Unexpected nearest_expiry type: {type(nearest_expiry)}")
+    distinct_expiries = sorted(
+        d for d in live_expiries.get_column("expiry_date").unique().to_list() if isinstance(d, date)
+    )
+    if not distinct_expiries:
+        raise ScripMasterError(f"No valid expiry dates found on or after {as_of_date}.")
+    selected_expiries = tuple(distinct_expiries[:expiry_count])
 
-    in_band = live_expiries.filter(pl.col("expiry_date") == nearest_expiry).filter(
+    in_band = live_expiries.filter(pl.col("expiry_date").is_in(list(selected_expiries))).filter(
         (pl.col("strike_price") - spot_price).abs() <= strike_band_points + 1e-9
     )
     if in_band.is_empty():
         raise ScripMasterError(
             f"No options found within +-{strike_band_points} pts of spot {spot_price:.2f} "
-            f"for expiry {nearest_expiry}."
+            f"for expiries {list(selected_expiries)}."
         )
 
-    # Sort closest to spot first so if max_subscriptions truncates, ATM wings stay prioritized.
+    # Prioritize nearest expiry first, then closest to ATM so truncation protects front ATM wings.
     prioritized = in_band.with_columns(
         (pl.col("strike_price") - spot_price).abs().alias("_dist")
-    ).sort(["_dist", "strike_price", "option_type", "instrument_token"])
+    ).sort(["expiry_date", "_dist", "strike_price", "option_type", "instrument_token"])
 
     total_candidates = prioritized.height
     option_slots = max_subscriptions - (1 if include_spot_subscription else 0)
@@ -552,21 +559,22 @@ def select_nearest_expiry_band(
     if truncated:
         logger.warning(
             "Option candidate count (%d) exceeds remaining WS subscription budget (%d); "
-            "keeping nearest-to-ATM contracts only.",
+            "keeping nearest-expiry and nearest-to-ATM contracts only.",
             total_candidates,
             option_slots,
         )
         prioritized = prioritized.head(option_slots)
 
-    final_df = prioritized.drop("_dist").sort(["strike_price", "option_type"])
+    final_df = prioritized.drop("_dist").sort(["expiry_date", "strike_price", "option_type"])
     contracts: list[ScripMasterRecord] = [
         ScripMasterRecord.model_validate(row) for row in final_df.iter_rows(named=True)
     ]
+    actual_expiries = tuple(sorted({c.expiry_date for c in contracts}))
     lot_sizes = {c.lot_size for c in contracts}
     if len(lot_sizes) != 1:
         logger.warning(
-            "Multiple lot sizes found on nearest expiry %s: %s",
-            nearest_expiry,
+            "Multiple lot sizes found across selected expiries %s: %s",
+            list(actual_expiries),
             lot_sizes,
         )
 
@@ -575,7 +583,7 @@ def select_nearest_expiry_band(
 
     return SelectedOptionUniverse(
         as_of_date=as_of_date,
-        nearest_expiry=nearest_expiry,
+        nearest_expiry=actual_expiries[0],
         spot_reference=float(spot_price),
         strike_band_points=float(strike_band_points),
         contracts=tuple(contracts),
@@ -584,6 +592,7 @@ def select_nearest_expiry_band(
         lot_size=contracts[0].lot_size,
         total_candidates_in_band=total_candidates,
         truncated_for_subscription_limit=truncated,
+        expiries=actual_expiries,
     )
 
 

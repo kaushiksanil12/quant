@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import math
 from collections.abc import Awaitable, Callable
@@ -150,8 +151,41 @@ def normalize_scrip_message(
 
     best_bid = _safe_nonneg_float(msg.buy[0].price) if msg.buy else 0.0
     best_bid_qty = _safe_nonneg_int(msg.buy[0].quantity) if msg.buy else 0
+    best_bid_orders = _safe_nonneg_int(msg.buy[0].orders) if msg.buy else 0
     best_ask = _safe_nonneg_float(msg.sell[0].price) if msg.sell else 0.0
     best_ask_qty = _safe_nonneg_int(msg.sell[0].quantity) if msg.sell else 0
+    best_ask_orders = _safe_nonneg_int(msg.sell[0].orders) if msg.sell else 0
+    depth_level = _safe_nonneg_int(getattr(msg, "level", 4)) or 4
+    depth_bids_json = (
+        json.dumps(
+            [
+                [
+                    _safe_nonneg_float(lvl.price),
+                    _safe_nonneg_int(lvl.quantity),
+                    _safe_nonneg_int(lvl.orders),
+                ]
+                for lvl in msg.buy
+            ],
+            separators=(",", ":"),
+        )
+        if msg.buy
+        else None
+    )
+    depth_asks_json = (
+        json.dumps(
+            [
+                [
+                    _safe_nonneg_float(lvl.price),
+                    _safe_nonneg_int(lvl.quantity),
+                    _safe_nonneg_int(lvl.orders),
+                ]
+                for lvl in msg.sell
+            ],
+            separators=(",", ":"),
+        )
+        if msg.sell
+        else None
+    )
 
     is_future = contract.option_type == "XX"
     return MarketTick(
@@ -172,6 +206,11 @@ def normalize_scrip_message(
         bid_qty=best_bid_qty,
         ask=best_ask,
         ask_qty=best_ask_qty,
+        bid_orders=best_bid_orders,
+        ask_orders=best_ask_orders,
+        depth_level=depth_level,
+        depth_bids_json=depth_bids_json,
+        depth_asks_json=depth_asks_json,
         volume=_safe_nonneg_int(msg.volume_traded_today),
         open_interest=_safe_nonneg_int(msg.open_interest),
         spot_at_tick=latest_spot,
@@ -215,7 +254,7 @@ class KotakMarketFeedRunner:
         futures_contract: ScripMasterRecord | None = None,
         on_tick: TickCallback | None = None,
         clock_fn: Callable[[], datetime] | None = None,
-        batch_flush_size: int = 25,
+        batch_flush_size: int | None = None,
         max_outer_reconnects: int | None = None,
         reconnect_delay_override: float | None = None,
     ) -> None:
@@ -228,7 +267,8 @@ class KotakMarketFeedRunner:
         valid_initial = initial_spot if (initial_spot and initial_spot > 0.0) else None
         self._latest_spot: float | None = valid_initial
         self._on_tick = on_tick
-        self._batch_flush_size = max(1, batch_flush_size)
+        resolved_flush = config.batch_flush_size if batch_flush_size is None else batch_flush_size
+        self._batch_flush_size = max(1, resolved_flush)
         self._max_outer_reconnects = (
             config.ws_max_reconnect_attempts
             if max_outer_reconnects is None
@@ -306,7 +346,20 @@ class KotakMarketFeedRunner:
             strike_band_points=self._config.strike_band_points,
             max_subscriptions=max(2, self._config.max_subscriptions - (reserved - 1)),
             include_spot_subscription=True,
+            expiry_count=self._config.expiry_count,
         )
+
+    async def _subscribe_contracts(self, ws: Any, tokens: list[WsToken]) -> None:
+        if self._config.quote_level == "depth":
+            await ws.subscribe_depth(tokens)
+        else:
+            await ws.subscribe_scrips(tokens)
+
+    async def _unsubscribe_contracts(self, ws: Any, tokens: list[WsToken]) -> None:
+        if self._config.quote_level == "depth":
+            await ws.unsubscribe_depth(tokens)
+        else:
+            await ws.unsubscribe_scrips(tokens)
 
     async def _sync_option_subscriptions(
         self,
@@ -339,21 +392,25 @@ class KotakMarketFeedRunner:
         to_add = [new_tokens[tok] for tok in new_tokens if tok not in old_tokens]
 
         if to_remove:
-            await ws.unsubscribe_scrips(
-                [WsToken(c.exchange_segment, c.instrument_token) for c in to_remove]
+            await self._unsubscribe_contracts(
+                ws, [WsToken(c.exchange_segment, c.instrument_token) for c in to_remove]
             )
         if to_add:
-            await ws.subscribe_scrips(
-                [WsToken(c.exchange_segment, c.instrument_token) for c in to_add]
+            await self._subscribe_contracts(
+                ws, [WsToken(c.exchange_segment, c.instrument_token) for c in to_add]
             )
 
         self._active_universe = target_universe
         self._subscribed_option_tokens = dict(new_tokens)
+        exp_label = ",".join(d.isoformat() for d in target_universe.expiries) or str(
+            target_universe.nearest_expiry
+        )
         logger.info(
-            "Subscribed %d nearest-expiry (%s) NIFTY options around spot %.2f "
+            "Subscribed %d NIFTY options (level=%s, expiries=%s) around spot %.2f "
             "(+%d / -%d, total WS=%d).",
             len(new_tokens),
-            target_universe.nearest_expiry,
+            self._config.quote_level,
+            exp_label,
             spot,
             len(to_add),
             len(to_remove),
@@ -386,13 +443,14 @@ class KotakMarketFeedRunner:
                         ]
                     )
                     if self._futures_contract is not None:
-                        await ws.subscribe_scrips(
+                        await self._subscribe_contracts(
+                            ws,
                             [
                                 WsToken(
                                     self._futures_contract.exchange_segment,
                                     self._futures_contract.instrument_token,
                                 )
-                            ]
+                            ],
                         )
                     if self._latest_spot is not None and self._latest_spot > 0.0:
                         await self._sync_option_subscriptions(ws, self._latest_spot, force=True)

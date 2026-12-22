@@ -252,6 +252,7 @@ def fetch_live_market_info(
             strike_band_points=config.strike_band_points,
             max_subscriptions=config.max_subscriptions,
             include_spot_subscription=True,
+            expiry_count=config.expiry_count,
         )
 
     spot_bars = 0
@@ -344,6 +345,7 @@ async def run_live_session(
             strike_band_points=config.strike_band_points,
             max_subscriptions=config.max_subscriptions,
             include_spot_subscription=True,
+            expiry_count=config.expiry_count,
         )
 
     tick_store = TickParquetStore(config.data_paths.ticks_dir)

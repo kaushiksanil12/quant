@@ -112,7 +112,10 @@ class KotakPaperConfig(BaseModel):
 
     strike_band_points: float = Field(default=500.0, gt=0.0)
     rebalance_spot_move_points: float = Field(default=50.0, gt=0.0)
-    max_subscriptions: int = Field(default=120, ge=2, le=_MAX_SDK_WS_SUBSCRIPTIONS)
+    max_subscriptions: int = Field(default=1000, ge=2, le=_MAX_SDK_WS_SUBSCRIPTIONS)
+    quote_level: Literal["touch", "depth"] = "depth"
+    expiry_count: int = Field(default=1, ge=1, le=12)
+    batch_flush_size: int = Field(default=100, ge=1, le=10_000)
 
     ws_reconnect_delay_sec: int = Field(default=3, ge=1)
     ws_max_reconnect_attempts: int = Field(default=10, ge=0)

@@ -6,7 +6,7 @@ import logging
 from collections.abc import Iterator, Sequence
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,6 +32,11 @@ KOTAK_TICK_POLARS_SCHEMA: dict[str, pl.DataType] = {
     "bid_qty": pl.Int64(),
     "ask": pl.Float64(),
     "ask_qty": pl.Int64(),
+    "bid_orders": pl.Int64(),
+    "ask_orders": pl.Int64(),
+    "depth_level": pl.Int64(),
+    "depth_bids_json": pl.String(),
+    "depth_asks_json": pl.String(),
     "volume": pl.Int64(),
     "open_interest": pl.Int64(),
     "spot_at_tick": pl.Float64(),
@@ -68,6 +73,11 @@ class MarketTick(BaseModel):
     bid_qty: int = Field(default=0, ge=0)
     ask: float = Field(default=0.0, ge=0.0)
     ask_qty: int = Field(default=0, ge=0)
+    bid_orders: int = Field(default=0, ge=0)
+    ask_orders: int = Field(default=0, ge=0)
+    depth_level: int = Field(default=4, ge=1)
+    depth_bids_json: str | None = None
+    depth_asks_json: str | None = None
     volume: int = Field(default=0, ge=0)
     open_interest: int = Field(default=0, ge=0)
     spot_at_tick: float | None = None
@@ -103,6 +113,26 @@ def _atomic_write_parquet(path: Path, df: pl.DataFrame) -> None:
     tmp.replace(path)
 
 
+def _align_tick_schema(df: pl.DataFrame) -> pl.DataFrame:
+    """Backfill optional depth columns with defaults when reading legacy L1-only Parquet files."""
+    if df.is_empty():
+        return empty_tick_frame()
+    missing_exprs: list[pl.Expr] = []
+    defaults: dict[str, Any] = {
+        "bid_orders": 0,
+        "ask_orders": 0,
+        "depth_level": 4,
+        "depth_bids_json": None,
+        "depth_asks_json": None,
+    }
+    for col, dtype in KOTAK_TICK_POLARS_SCHEMA.items():
+        if col not in df.columns:
+            missing_exprs.append(pl.lit(defaults.get(col)).cast(dtype).alias(col))
+    if missing_exprs:
+        df = df.with_columns(missing_exprs)
+    return df.select(list(KOTAK_TICK_POLARS_SCHEMA.keys()))
+
+
 class TickParquetStore:
     """Date-partitioned Parquet repository under ``base_dir/date=YYYY-MM-DD/``."""
 
@@ -127,7 +157,7 @@ class TickParquetStore:
             assert isinstance(partition_date, date)
             out_path = self.tick_path(partition_date)
             if out_path.exists():
-                existing = pl.read_parquet(out_path)
+                existing = _align_tick_schema(pl.read_parquet(out_path))
                 merged = (
                     pl.concat([existing, part_df], how="vertical")
                     .sort(["received_at_ist", "sequence_no"])
@@ -179,12 +209,14 @@ class TickParquetStore:
             path = self.tick_path(trade_date)
             if not path.exists():
                 return empty_tick_frame()
-            return pl.read_parquet(path).sort(["received_at_ist", "sequence_no"])
+            return _align_tick_schema(pl.read_parquet(path)).sort(
+                ["received_at_ist", "sequence_no"]
+            )
 
         files = sorted(self.base_dir.glob("date=*/ticks.parquet"))
         if not files:
             return empty_tick_frame()
-        frames = [pl.read_parquet(f) for f in files]
+        frames = [_align_tick_schema(pl.read_parquet(f)) for f in files]
         return pl.concat(frames, how="vertical").sort(["received_at_ist", "sequence_no"])
 
     def load_candles(self, trade_date: date) -> pl.DataFrame:

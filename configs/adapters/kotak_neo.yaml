@@ -8,7 +8,10 @@ underlying_symbol: "NIFTY"
 
 strike_band_points: 500.0
 rebalance_spot_move_points: 50.0
-max_subscriptions: 120
+max_subscriptions: 1000
+quote_level: "depth"
+expiry_count: 3
+batch_flush_size: 100
 
 ws_reconnect_delay_sec: 3
 ws_max_reconnect_attempts: 10
