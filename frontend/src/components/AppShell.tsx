@@ -95,6 +95,9 @@ export function AppShell({
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true" />
@@ -211,7 +214,9 @@ export function AppShell({
           ))}
         </nav>
 
-        <main className="main-content">{children}</main>
+        <main id="main-content" className="main-content" tabIndex={-1}>
+          {children}
+        </main>
       </div>
 
       <footer className="app-footer">

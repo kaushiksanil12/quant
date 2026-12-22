@@ -1,0 +1,30 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff lint
+        entry: uv run --no-sync ruff check
+        language: system
+        types: [python]
+      - id: ruff-format-check
+        name: ruff format check
+        entry: uv run --no-sync ruff format --check
+        language: system
+        types: [python]
+      - id: tach-check
+        name: tach architectural boundaries
+        entry: uv run --no-sync tach check
+        language: system
+        pass_filenames: false
+      - id: frontend-eslint
+        name: frontend eslint
+        entry: npm --prefix frontend run lint
+        language: system
+        files: ^frontend/src/.*\.(ts|tsx)$
+        pass_filenames: false
+      - id: frontend-typecheck
+        name: frontend tsc --noEmit
+        entry: npm --prefix frontend run typecheck
+        language: system
+        files: ^frontend/src/.*\.(ts|tsx)$
+        pass_filenames: false

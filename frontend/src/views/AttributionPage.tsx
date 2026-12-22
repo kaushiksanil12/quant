@@ -324,7 +324,7 @@ export function AttributionPage({ activeRun }: AttributionPageProps) {
   }
 
   return (
-    <div>
+    <div data-testid="attribution-page">
       <div className="page-header">
         <h1 className="page-title">PnL Attribution</h1>
         <div className="page-meta">

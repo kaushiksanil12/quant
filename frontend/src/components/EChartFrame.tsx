@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import * as echarts from "echarts";
 import { exportRowsToCsv } from "../utils/passDAnalytics";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 export interface EChartFrameProps {
   title: string;
@@ -110,11 +111,15 @@ export function EChartFrame({
           {emptyMessage}
         </div>
       ) : (
-        <div
-          ref={hostRef}
-          data-testid={`echart-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
-          style={{ width: "100%", height }}
-        />
+        <ErrorBoundary scope="chart" title={title}>
+          <div
+            ref={hostRef}
+            role="img"
+            aria-label={`${title} visualization (${csvRows.length} rows)${subtitle ? ` — ${subtitle}` : ""}`}
+            data-testid={`echart-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+            style={{ width: "100%", height }}
+          />
+        </ErrorBoundary>
       )}
     </section>
   );

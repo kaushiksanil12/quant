@@ -396,7 +396,7 @@ export function EquityRiskPage({ activeRun, runs }: EquityRiskPageProps) {
   }
 
   return (
-    <div>
+    <div data-testid="equity-risk-page">
       <div className="page-header">
         <h1 className="page-title">Equity &amp; Risk</h1>
         <div className="page-meta">

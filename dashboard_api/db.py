@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -51,7 +52,33 @@ def resolve_parquet_target(path: Path) -> str | None:
     return None
 
 
+_FORBIDDEN_SQL_RE = re.compile(
+    r"\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|COPY|ATTACH|DETACH|EXPORT|IMPORT|"
+    r"TRUNCATE|REPLACE|MERGE|PRAGMA|VACUUM|CALL|INSTALL|LOAD)\b",
+    re.IGNORECASE,
+)
+_ALLOWED_SQL_PREFIX_RE = re.compile(r"^\s*(SELECT|WITH|DESCRIBE)\b", re.IGNORECASE)
+
+
+def assert_readonly_sql(sql: str) -> None:
+    """Enforce strictly read-only single-statement DuckDB SQL queries."""
+    stripped = sql.strip()
+    if not _ALLOWED_SQL_PREFIX_RE.match(stripped):
+        raise PermissionError(
+            "Non-read-only SQL rejected (must start with SELECT/WITH/DESCRIBE): "
+            f"{stripped[:80]!r}"
+        )
+    if ";" in stripped.rstrip(";"):
+        raise PermissionError("Multi-statement SQL rejected by read-only dashboard guard.")
+    if _FORBIDDEN_SQL_RE.search(stripped):
+        raise PermissionError(
+            f"Forbidden SQL keyword rejected by read-only dashboard guard: {stripped[:80]!r}"
+        )
+
+
 def _open_readonly_duckdb() -> duckdb.DuckDBPyConnection:
+    # DuckDB does not support ``read_only=True`` on ``:memory:``; read-only enforcement
+    # is guaranteed by ``assert_readonly_sql`` plus never opening a persistent DB file.
     return duckdb.connect(database=":memory:", read_only=False)
 
 
@@ -120,6 +147,7 @@ def query_parquet_dicts(
     params: list[Any],
 ) -> list[dict[str, Any]]:
     """Execute a read-only parameterized DuckDB query and return JSON-safe dict rows."""
+    assert_readonly_sql(sql)
     con = _open_readonly_duckdb()
     try:
         cursor = con.execute(sql, params)

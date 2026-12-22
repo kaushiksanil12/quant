@@ -1,114 +1,181 @@
-# NSE Equity Derivatives Quant Research & Backtesting System (Stage 1)
+# NSE Equity Derivatives Quant Research & Read-Only Dashboard
 
-Microservice-modular quantitative research, volatility forecasting, and event-driven end-of-day (EOD) backtesting framework for NIFTY 50 index options and futures, written in **Python 3.12** with isolated domain services communicating solely through shared **Arrow/Pydantic `contracts/`** and stateless `rust_bridge.py` ports for one-service-at-a-time **Rust (PyO3)** replacement.
+Microservice-modular quantitative research, volatility forecasting, event-driven end-of-day (EOD) backtesting, and **strictly read-only research dashboard** for NIFTY 50 index options and futures.
 
-> **SYNTHETIC DATA NOTICE:** Unless backed by verified historical NSE data, all synthetic data outputs (`SyntheticDataLoader`) demonstrate pipeline mechanics only and are **not evidence of trading edge**. In addition, all transaction cost and slippage rates in [`backtest/configs/costs.yaml`](backtest/configs/costs.yaml) carry `is_placeholder: true` and must be verified against official circulars before trusting net PnL figures.
+> **SYNTHETIC DATA & PLACEHOLDER COST NOTICE:** Synthetic fixtures (`SyntheticDataLoader`, `fixture_*` runs) demonstrate pipeline and UI mechanics only and are **not evidence of trading edge**. Rates in [`configs/domain/costs.yaml`](configs/domain/costs.yaml) carry `is_placeholder: true` and must be verified against official NSE/SEBI/RBI circulars before trusting net PnL figures.
 
 ---
 
-## Quick Setup (`uv` + Python 3.12)
+## Dashboard Setup & Quick Start (`uv` + `npm`)
 
 ```powershell
-# Install Python 3.12 and sync project + dev dependencies (Polars, DuckDB, NumPy/SciPy, Pydantic v2, pytest, Hypothesis, ruff, mypy)
+# 1. Install pinned Python 3.12 dependencies (exact pins in pyproject.toml + uv.lock)
 uv python install 3.12
-uv sync
+uv sync --locked
+
+# 2. Install pinned frontend dependencies (exact pins in frontend/package.json + package-lock.json)
+npm --prefix frontend ci
+
+# 3. Start read-only FastAPI backend (127.0.0.1:8000) + Vite frontend (127.0.0.1:5173) together
+uv run --no-sync python scripts/run_dashboard.py --ensure-fixtures
 ```
 
-Verify the full codebase quality gate (lint, strict typecheck, and complete test suite including AST service-isolation tests, Rust backend parity checks, Hypothesis property suites, and statistical/stress tests):
+Single-command verification (Python + Frontend + Coverage + Bundle Report + Playwright E2E + non-blocking Audits):
 
 ```powershell
-# Single-command check (cross-platform)
-uv run --no-sync python scripts/check.py
-
-# Or via Makefile targets
-make check
-```
-
-Individual checks:
-
-```powershell
-uv run --no-sync ruff check .
-uv run --no-sync mypy .
-uv run --no-sync pytest -v
+uv run --no-sync python scripts/check.py --all --audit
+# Or targeted:
+uv run --no-sync python scripts/check.py              # ruff + mypy + tach + pytest
+npm --prefix frontend run test:coverage              # vitest + fast-check + v8 coverage
+npm --prefix frontend run bundle:report              # chunk budgets
+npm --prefix frontend run test:e2e                   # Playwright + axe-core checks
+node frontend/scripts/capture_screenshots.mjs        # regenerate docs/screenshots/*.png
+uv run --no-sync python scripts/acceptance.py --run-id monthly_baseline
 ```
 
 ---
 
-## Microservice Architecture & Swapping Services to Native Rust
+## Dashboard Architecture (Read-Only, Isolated)
 
-Every functional domain lives in its own loosely coupled folder owning both its implementation and local `configs/`, importing **only** `contracts/` and itself (enforced by [`tests/unit/test_service_boundaries.py`](tests/unit/test_service_boundaries.py)):
+```mermaid
+flowchart LR
+  subgraph Data["QUAT_DATA_ROOT / Fixtures (Parquet + YAML)"]
+    GOLD["gold/runs/* (equity, trades, costs, metrics, stress, grid)"]
+    MOD["gold/models/* (oos_rv_forecasts, walk_forward_metrics)"]
+    SIL["silver/quality/* (daily_quality_report, quality_anomalies)"]
+    CFG["configs/dashboard/runs.yaml + costs.yaml + w2_preregistered_paper.yaml"]
+  end
 
-```text
-quat/
-├── contracts/                  # Shared wire schemas (Pydantic v2 / PyArrow / Polars), Protocol ports & rust_abi.py
-├── data_loading/               # Service 1: Archive downloading, OLD/UDiFF bhavcopy, spot/VIX, reference tables, Parquet cache
-│   ├── bhavcopy/               # formats.py, loader.py (DuckDB 'bhavcopy_eod'), spot.py
-│   ├── configs/bhavcopy.yaml   # Format headers, cutover date, unit rules, proxy spreads & quality thresholds
-│   ├── reference/              # Point-in-time CSV tables (2015+, marked PLACEHOLDER / TODO)
-│   ├── downloader.py           # Public nsearchives.nseindia.com downloader
-│   ├── service.py & rust_bridge.py
-├── data_processing/            # Service 2: Black-76 pricing, IV solver, Greeks, chain features & 7-gate QA audit
-│   ├── configs/processing.yaml # Pricing, IV solver tolerances, liquidity filters, CM-30D config
-│   ├── pricing.py, chain_features.py, quality.py
-│   ├── service.py & rust_bridge.py
-├── models/                     # Service 3: Realized vol estimators, HAR-RV, baselines, purged walk-forward & ALL model/strategy configs
-│   ├── configs/                # strategy.yaml & model.yaml stored directly alongside models
-│   ├── realized_vol.py, har_rv.py, baselines.py, walk_forward.py, evaluate.py
-│   ├── service.py & rust_bridge.py
-├── backtest/                   # Service 4: Event-driven t+1 simulator, portfolio, hedging, expiry, margin, costs & analytics
-│   ├── configs/costs.yaml      # Versioned effective-date cost & slippage rates (2015+)
-│   ├── portfolio/, risk_costs/, analytics/, engine.py
-│   ├── service.py & rust_bridge.py
-├── pipelines/                  # Composition root wiring services via contracts/ ports (backtest_runner, real_data_validation, synthetic_rv_pipeline)
-├── scripts/                    # Thin CLI wrappers: check.py, download_nse_data.py, validate_real_data.py, run_backtest.py, run_synthetic_rv.py
-├── data/raw/                   # Gitignored raw NSE downloads & _parquet_cache (non-package data directory)
-├── tests/                      # unit/, integration/, properties/, stress/
-└── docs/                       # data_sources.md & rust_cpp_port.md
+  subgraph API["dashboard_api/ (FastAPI · GET-only · 127.0.0.1:8000)"]
+    VAL["Schema Validator (15 TableSchemaSpec contracts)"]
+    DB["DuckDB (:memory:) + assert_readonly_sql()"]
+    DS["Min/Max Downsampler + Query Cache"]
+  end
+
+  subgraph UI["frontend/ (React 18 + TS strict + Vite · 127.0.0.1:5173)"]
+    SHELL["AppShell + Non-Dismissible HonestyBanners + ErrorBoundary"]
+    CHARTS["ChartFrame (Lightweight Charts) + EChartFrame (Apache ECharts)"]
+    VIEWS["10 Lazy-Loaded Views (Overview .. Paper Trading)"]
+  end
+
+  GOLD & MOD & SIL & CFG --> VAL --> DB --> DS --> SHELL --> VIEWS --> CHARTS
 ```
 
-Each service reads `backend_mode: "python" | "rust" | "auto"` (or env overrides `NSE_RUST_BACKEND` / `NSE_RUST_DATA_PROCESSING` / `NSE_RUST_MODELS` / `NSE_RUST_BACKTEST` / `NSE_RUST_DATA_LOADING`) through [`contracts/rust_abi.py`](contracts/rust_abi.py). Once Python modeling is tested, a single compiled `nse_rust_<service>` PyO3 module swaps cleanly behind the same contract and passes [`verify_array_kernel_parity`](contracts/rust_abi.py).
+- **Isolation:** `dashboard_api/` imports **only** `contracts/` (enforced by `tach.toml` and AST tests). Zero order-execution imports or broker modules exist in the dashboard or frontend.
+- **Read-only guarantees:** GET routes only (with deliberate-break POST test), `assert_readonly_sql()` allowlist on DuckDB queries, strict localhost binding (`127.0.0.1`), strict CORS allowlist (`allow_credentials=False`, `allow_methods=["GET"]`), and config-only file path resolution (path-traversal tested).
 
 ---
 
-## Running Downloads, Validation & Backtests
+## Pointing the Dashboard at a Run Folder (`configs/dashboard/runs.yaml`)
+
+Each entry maps a `run_id` to an artifact directory (`${QUAT_DATA_ROOT}` expands from the environment, defaulting to `<repo>/var`):
+
+```yaml
+schema_version: "1.0.0"
+default_run_id: "monthly_baseline"
+cors_origins:
+  - "http://localhost:5173"
+  - "http://127.0.0.1:5173"
+runs:
+  - id: "monthly_baseline"
+    name: "Monthly Baseline (Bhavcopy 2015–2026)"
+    kind: "backtest" # or "paper"
+    folder: "${QUAT_DATA_ROOT}/gold/runs/monthly_baseline__c785edfc"
+    forecasts_dir: "${QUAT_DATA_ROOT}/gold/models/har_rv_h21__89262ac6"
+    quality_path: "${QUAT_DATA_ROOT}/silver/quality/daily_quality_report.parquet"
+    costs_yaml_path: "configs/domain/costs.yaml"
+    is_synthetic: false
+    sample_status: "HISTORICAL_ARCHIVE_SPENT_EXPLORATORY"
+    holdout_start: "2025-12-19"
+    holdout_end: "2026-12-18"
+    label_horizon_days: 21
+    purge_days: 21
+    embargo_days: 21
+```
+
+See [`docs/artifact_schemas.md`](docs/artifact_schemas.md) for every Parquet file and column validated by the API, and [`docs/adding_a_view.md`](docs/adding_a_view.md) to add a new view or chart.
+
+---
+
+## Read-Only API Endpoints (`GET` Only)
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | API health check and read-only disclaimer |
+| `GET /runs` | Configured backtest, holdout, fixture, and paper runs |
+| `GET /runs/{id}/summary` | Headline metrics, sample sizes, bootstrap CIs, DSR table, banners |
+| `GET /runs/{id}/equity` | Downsampled equity curve, drawdown, rolling Sharpe, margin, skipped days |
+| `GET /runs/{id}/trades` | Paginated trades anchored at `t+1` fill dates (with signal dates) |
+| `GET /runs/{id}/trades/{trade_id}` | Single-trade timeline, fills, itemized costs, Greek attribution |
+| `GET /runs/{id}/fills` | Paginated per-fill `cost_breakdown.parquet` rows |
+| `GET /runs/{id}/features` | Daily options/futures features with alias resolution |
+| `GET /runs/{id}/forecasts` | Purged OOS volatility forecasts strictly anchored at the date MADE |
+| `GET /runs/{id}/attribution` | Cumulative & yearly Greek attribution + cost breakdown by type |
+| `GET /runs/{id}/parameter-grid` | Parameter sensitivity grid (explicitly flagged IN-SAMPLE) |
+| `GET /runs/{id}/cost-sensitivity` | Cost & slippage multiplier sensitivity table |
+| `GET /runs/{id}/stress` | Stress-scenario replay shocks & post-shock margin status |
+| `GET /runs/{id}/rejected-orders` | Pre-trade margin rejection log |
+| `GET /runs/{id}/quality` | Daily quality-gate summary, failure rates, cache freshness |
+| `GET /runs/{id}/quality/anomalies` | Filtered/paginated `quality_anomalies.parquet` explorer |
+| `GET /runs/{id}/paper/status` | Display-only kill-switch criteria, realized vs placeholder spreads, comparison |
+| `GET /runs/{id}/reports` | Allow-listed Markdown report filenames inside the run folder |
+| `GET /runs/{id}/reports/{name}` | Read one allow-listed Markdown report (traversal-blocked) |
+
+---
+
+## Dashboard Screenshots (Generated From Fixture Runs)
+
+> Generated from deterministic synthetic fixtures (`fixture_standard` / `fixture_paper`) via `node frontend/scripts/capture_screenshots.mjs`. Not real trading performance.
+
+| 1. Overview | 2. Strategy Chart |
+|---|---|
+| ![Overview](docs/screenshots/01_overview.png) | ![Strategy](docs/screenshots/02_strategy.png) |
+| 3. Volatility Forecast | 4. Equity & Risk |
+| ![Volatility](docs/screenshots/03_volatility.png) | ![Equity & Risk](docs/screenshots/04_equity_risk.png) |
+| 5. Trade Inspector | 6. Attribution |
+| ![Trade Inspector](docs/screenshots/05_trade_inspector.png) | ![Attribution](docs/screenshots/06_attribution.png) |
+| 7. Market Structure | 8. Robustness |
+| ![Market Structure](docs/screenshots/07_market_structure.png) | ![Robustness](docs/screenshots/08_robustness.png) |
+| 9. Data Quality | 10. Paper Trading |
+| ![Data Quality](docs/screenshots/09_data_quality.png) | ![Paper Trading](docs/screenshots/10_paper_trading.png) |
+
+---
+
+## Known Limitations
+
+1. **EOD data only:** Intraday gamma spikes, auction prints, bid-ask dynamics, and order-queue priority are not modeled.
+2. **Placeholder spreads and costs:** Statutory rates and proxy option/futures spreads in [`configs/domain/costs.yaml`](configs/domain/costs.yaml) carry `is_placeholder: true` pending measured live L1 quote calibration.
+3. **Approximate SPAN + exposure margin:** Margin utilization approximates NSE SPAN + exposure rather than replaying official NSE Clearing PRISMA risk arrays.
+4. **Post-hoc strategy selection:** Weekly candidate `W2` was formulated after observing `W1` weak years (`2021`, `2023`); parameter grid peaks are IN-SAMPLE only.
+5. **Already-inspected holdout:** The 2025-12-19 to 2026-12-18 holdout window has already been viewed across earlier research runs. Only forward, pre-registered paper data is untouched.
+6. **Research results only:** This dashboard displays historical research artifacts and simulated paper logs — **not live market data, order execution, or investment advice**.
+7. **Real-data dashboard gaps:** `silver/daily_features/` is not yet materialized for real runs, `w1_weekly`/`w2_weekly` lack standalone stress/cost/grid sidecar Parquets, and `pcr_volume`/annualized basis/expiry-cycle columns are absent from the current `daily_features` schema.
+
+## What to Verify Before Trusting Any Number
+
+- [ ] **Cost rates:** Reconcile brokerage, STT (incl. Oct 2024 & Apr 2026 revisions), exchange charges, SEBI fee, stamp duty, and GST in `configs/domain/costs.yaml` against broker contract notes and circulars.
+- [ ] **Lot sizes:** Verify point-in-time contract-series lot sizes (incl. the Dec 2025 revision from 75 → 65) against NSE circulars.
+- [ ] **Expiry rules:** Verify weekly/monthly expiry weekdays, cutover dates, and holiday shifts in `configs/reference/`.
+- [ ] **Spread measurements:** Replace placeholder 15 bps options / 1 bps futures spreads with live logged L1 bid/ask spreads (`spreads/`).
+- [ ] **Data freshness:** Confirm Parquet cache manifest version, `daily_quality_report.parquet` degraded days, and missing-day counts match the expected archive dates.
+- [ ] **Sample size:** Treat any run or cell with fewer than 100 trades (flagged by the low-sample chip) as inconclusive; inspect bootstrap CIs and DSR across multiple variance assumptions.
+
+---
+
+## Core Research Framework Commands & Docs
 
 ```powershell
-# 1) Fetch public NSE F&O bhavcopies, NIFTY 50 spot closes, & India VIX (e.g., 2015 to latest)
+# Download NSE archives, validate against India VIX, run backtest, or standalone HAR-RV
 uv run --no-sync python scripts/download_nse_data.py --start-date 2015-01-01 --end-date 2026-12-18
-
-# 2) Validate real NSE dataset (ATM IV vs India VIX, stress windows, & forward_source mix)
-uv run --no-sync python scripts/validate_real_data.py --bhavcopy-dir data/raw/fo --spot-csv data/raw/nifty_spot.csv --vix-csv data/raw/india_vix.csv
-
-# 3) Run end-to-end EOD strategy backtest (real bhavcopy or synthetic)
-uv run --no-sync python scripts/run_backtest.py --data-source bhavcopy --bhavcopy-dir data/raw/fo --spot-csv data/raw/nifty_spot.csv --output-dir artifacts/bhavcopy_bt
-uv run --no-sync python scripts/run_backtest.py --data-source synthetic --output-dir artifacts/backtest
-
-# 4) Standalone HAR-RV purged walk-forward synthetic run
+uv run --no-sync python scripts/validate_real_data.py
+uv run --no-sync python scripts/run_backtest.py --data-source synthetic
 uv run --no-sync python scripts/run_synthetic_rv.py
 ```
 
-When `--oos-forecasts` is omitted, [`pipelines/backtest_runner.py`](pipelines/backtest_runner.py) computes purged walk-forward HAR-RV out-of-sample forecasts first, runs the EOD event loop (signals generated at close of day `t`, filled at day `t+1` settlement or OHLC reference price adjusted for spread/size slippage), and writes Parquet + Markdown artifacts into `artifacts/backtest/`:
-
-- `oos_rv_forecasts.parquet`: Purged OOS HAR-RV forecasts (`date`, `rv_forecast`, `fold_id`).
-- `equity_curve.parquet`: Daily equity, Greek & hedge attribution, margin utilization, signal/skip/exit reasons.
-- `trade_log.parquet`: Position-level gross/net PnL, entry/exit dates, ATM strike, point-in-time lot size, exit reason.
-- `cost_breakdown.parquet`: Itemized fill-level slippage, brokerage, STT, NSE txn fees, SEBI turnover fee, stamp duty, and GST.
-- `metrics.parquet`: Paired `GROSS` vs `NET` Sharpe, Sortino, max drawdown, Calmar, CAGR, win rate, profit factor, and exposure.
-- `rejected_orders.parquet`: Pre-trade risk/margin rejections with utilization ratios and reasons.
-- `summary_report.md`: Human-readable Gross vs Net performance and Greek attribution summary.
-
----
-
-## Known Limitations & Pre-Live Checklist
-
-1. **EOD Frequency Only**: Intraday gamma spikes, auction prints, and limit-order queue priority are not modeled.
-2. **Approximate SPAN + Exposure Margin**: [`backtest/risk_costs/margin.py`](backtest/risk_costs/margin.py) approximates NSE SPAN + exposure rather than replaying full PRISMA risk arrays.
-3. **Synthetic Data Caveat**: [`data_loading/synthetic.py`](data_loading/synthetic.py) validates pipeline causality/accounting only and is **not evidence of live market edge**.
-4. **Placeholder Cost & Reference Tables**: Rates in [`backtest/configs/costs.yaml`](backtest/configs/costs.yaml), rules in [`data_loading/configs/bhavcopy.yaml`](data_loading/configs/bhavcopy.yaml), and CSV schedules in [`data_loading/reference/`](data_loading/reference/) carry explicit `PLACEHOLDER` / `TODO` markers and must be verified against official NSE/SEBI/RBI circulars before live sizing.
-
-## Documentation Index
-
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Complete system architecture diagram, microservice dependency rules, end-to-end dataflow, event-loop workflow diagrams, math specs, and Rust swap lifecycle.
-- [`docs/rust_cpp_port.md`](docs/rust_cpp_port.md) — Hot-path Python signatures, Arrow/array memory layouts, proposed Rust (PyO3) & C++20 signatures, and numerical parity test plan.
-- [`docs/data_sources.md`](docs/data_sources.md) — Legacy vs UDiFF NSE F&O Bhavcopy schema guide and point-in-time rules for lot sizes, expiry dates, and corporate actions.
-- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — Automated CI workflow running `ruff`, `mypy`, and `pytest` on every push and pull request.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — System architecture, service boundaries, and Rust/PyO3 swap path.
+- [`docs/artifact_schemas.md`](docs/artifact_schemas.md) — All 15 Parquet schemas validated by `dashboard_api`.
+- [`docs/adding_a_view.md`](docs/adding_a_view.md) — Guide for adding a read-only chart or view.
+- [`docs/data_sources.md`](docs/data_sources.md) — Old vs UDiFF Bhavcopy formats & point-in-time reference rules.
+- [`docs/rust_cpp_port.md`](docs/rust_cpp_port.md) — Rust/C++20 hot-path port specifications and parity plan.
+- [`docs/paper_trading_preregistration.md`](docs/paper_trading_preregistration.md) — Pre-registered W2 paper-trading stop rules.
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — Automated Python + Frontend + E2E + audit CI pipeline.

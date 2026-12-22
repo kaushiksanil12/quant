@@ -1,7 +1,9 @@
 import { Suspense, lazy, useEffect, useMemo } from "react";
 import { useRunSummaryQuery, useRunsQuery } from "./api/hooks";
 import { AppShell } from "./components/AppShell";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ErrorPanel } from "./components/ErrorPanel";
+import { PageSkeleton } from "./components/Skeleton";
 import { useDashboardStore } from "./store/useDashboardStore";
 import { OverviewPage } from "./views/OverviewPage";
 import { PlaceholderPage } from "./views/PlaceholderPage";
@@ -75,9 +77,7 @@ export function App() {
       isSynthetic={isSynthetic}
       isPlaceholderCosts={isPlaceholderCosts}
     >
-      {runsQ.isLoading && (
-        <div className="empty-state">Connecting to read-only dashboard API…</div>
-      )}
+      {runsQ.isLoading && <PageSkeleton label="Connecting to read-only dashboard API…" />}
 
       {runsQ.isError && (
         <ErrorPanel
@@ -97,31 +97,33 @@ export function App() {
       )}
 
       {activeRun && (
-        <Suspense fallback={<div className="empty-state">Loading pane…</div>}>
-          {view === "overview" ? (
-            <OverviewPage activeRun={activeRun} runs={runs} />
-          ) : view === "strategy" ? (
-            <StrategyPage activeRun={activeRun} />
-          ) : view === "volatility" ? (
-            <VolatilityPage activeRun={activeRun} />
-          ) : view === "equity" ? (
-            <EquityRiskPage activeRun={activeRun} runs={runs} />
-          ) : view === "trades" ? (
-            <TradeInspectorPage activeRun={activeRun} />
-          ) : view === "attribution" ? (
-            <AttributionPage activeRun={activeRun} />
-          ) : view === "structure" ? (
-            <MarketStructurePage activeRun={activeRun} />
-          ) : view === "robustness" ? (
-            <RobustnessPage activeRun={activeRun} />
-          ) : view === "quality" ? (
-            <DataQualityPage activeRun={activeRun} />
-          ) : view === "paper" ? (
-            <PaperTradingPage activeRun={activeRun} runs={runs} />
-          ) : (
-            <PlaceholderPage viewId={view} />
-          )}
-        </Suspense>
+        <ErrorBoundary key={`${view}:${activeRun.id}`} scope="page" title={view}>
+          <Suspense fallback={<PageSkeleton label={`Loading ${view} view…`} />}>
+            {view === "overview" ? (
+              <OverviewPage activeRun={activeRun} runs={runs} />
+            ) : view === "strategy" ? (
+              <StrategyPage activeRun={activeRun} />
+            ) : view === "volatility" ? (
+              <VolatilityPage activeRun={activeRun} />
+            ) : view === "equity" ? (
+              <EquityRiskPage activeRun={activeRun} runs={runs} />
+            ) : view === "trades" ? (
+              <TradeInspectorPage activeRun={activeRun} />
+            ) : view === "attribution" ? (
+              <AttributionPage activeRun={activeRun} />
+            ) : view === "structure" ? (
+              <MarketStructurePage activeRun={activeRun} />
+            ) : view === "robustness" ? (
+              <RobustnessPage activeRun={activeRun} />
+            ) : view === "quality" ? (
+              <DataQualityPage activeRun={activeRun} />
+            ) : view === "paper" ? (
+              <PaperTradingPage activeRun={activeRun} runs={runs} />
+            ) : (
+              <PlaceholderPage viewId={view} />
+            )}
+          </Suspense>
+        </ErrorBoundary>
       )}
     </AppShell>
   );

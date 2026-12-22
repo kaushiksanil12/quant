@@ -70,6 +70,7 @@ depends_on = [
 [[modules]]
 path = "scripts"
 depends_on = [
+    "dashboard_api",
     "data_loading",
     "paper_runner",
     "pipelines",

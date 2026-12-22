@@ -13,6 +13,7 @@ import {
 import type { PeriodTag } from "../api/types";
 import type { PaletteMode } from "../store/urlState";
 import type { ShadedBand, StrategyMarker } from "../utils/strategyCharts";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 export interface ChartSeriesSpec {
   id: string;
@@ -606,22 +607,29 @@ export function ChartFrame({
         </div>
       ) : (
         <>
-          <div className="chart-body" style={{ height }}>
-            <div className="chart-shade-layer" aria-hidden="true">
-              {shadeBands.map((band) => (
-                <div
-                  key={band.key}
-                  className="chart-shade-band"
-                  style={{
-                    left: band.left,
-                    width: band.width,
-                    background: band.color,
-                  }}
-                />
-              ))}
+          <ErrorBoundary scope="chart" title={title}>
+            <div
+              className="chart-body"
+              style={{ height }}
+              role="img"
+              aria-label={`${title} chart showing ${series.map((s) => s.label).join(", ") || "price series"} across ${csvRows.length} rows`}
+            >
+              <div className="chart-shade-layer" aria-hidden="true">
+                {shadeBands.map((band) => (
+                  <div
+                    key={band.key}
+                    className="chart-shade-band"
+                    style={{
+                      left: band.left,
+                      width: band.width,
+                      background: band.color,
+                    }}
+                  />
+                ))}
+              </div>
+              <div ref={hostRef} className="chart-canvas-host" />
             </div>
-            <div ref={hostRef} className="chart-canvas-host" />
-          </div>
+          </ErrorBoundary>
 
           <div
             className="chart-tooltip"

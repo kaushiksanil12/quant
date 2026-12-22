@@ -240,7 +240,7 @@ export function TradeInspectorPage({ activeRun }: TradeInspectorPageProps) {
   }
 
   return (
-    <div>
+    <div data-testid="trade-inspector-page">
       <div className="page-header">
         <h1 className="page-title">Trade Inspector</h1>
         <div className="page-meta">
