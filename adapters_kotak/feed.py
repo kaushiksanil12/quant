@@ -199,7 +199,7 @@ def normalize_scrip_message(
         trading_symbol=contract.trading_symbol,
         expiry_date=contract.expiry_date,
         strike_price=None if is_future else contract.strike_price,
-        option_type=None if is_future else contract.option_type,
+        option_type=None if contract.option_type == "XX" else contract.option_type,
         lot_size=contract.lot_size,
         ltp=_safe_nonneg_float(msg.last_traded_price),
         bid=best_bid,
