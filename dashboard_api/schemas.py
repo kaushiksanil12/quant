@@ -950,6 +950,25 @@ class YearlyAttributionRow(_StrictModel):
     explicit_charges_inr: float
     slippage_inr: float
     net_pnl_inr: float
+    gross_pnl_inr: float = 0.0
+    option_delta_gamma_pnl_inr: float = 0.0
+
+
+class YearlyCostBreakdownRow(_StrictModel):
+    """Annual itemized transaction-cost totals and share of gross PnL."""
+
+    year: int
+    brokerage_inr: float
+    stt_inr: float
+    exchange_txn_inr: float
+    sebi_turnover_inr: float
+    stamp_duty_inr: float
+    gst_inr: float
+    slippage_inr: float
+    total_charges_inr: float
+    total_cost_with_slippage_inr: float
+    gross_pnl_inr: float
+    cost_pct_of_gross: float | None = None
 
 
 class AttributionResponse(_StrictModel):
@@ -957,12 +976,16 @@ class AttributionResponse(_StrictModel):
 
     run_id: str
     available: bool
+    has_attribution_columns: bool = True
+    missing_optional_columns: list[str] = Field(default_factory=list)
     total_points: int
     returned_points: int
     downsampled: bool
     totals: dict[str, float]
     series: list[AttributionSeriesPoint]
     yearly: list[YearlyAttributionRow]
+    cost_by_type: dict[str, float] = Field(default_factory=dict)
+    cost_by_type_yearly: list[YearlyCostBreakdownRow] = Field(default_factory=list)
     banners: list[BannerMessage] = Field(default_factory=list)
     footer_disclaimer: str = FOOTER_DISCLAIMER
 

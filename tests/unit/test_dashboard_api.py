@@ -477,3 +477,31 @@ def test_real_repo_artifacts_served_cleanly() -> None:
         assert paper_summary["sample_size"]["num_trading_days"] >= 1
     else:
         assert paper_summary["empty_state_message"] is not None
+
+
+def test_unknown_trade_id_returns_404_and_attribution_cost_breakdown(tmp_path: Path) -> None:
+    """Unknown trade ID returns 404 with clear message; attribution includes cost types."""
+    fx_root = tmp_path / "fx"
+    generate_all_fixtures(fx_root)
+    cfg_path = _write_temp_runs_yaml(tmp_path, fx_root)
+    client = TestClient(create_app(config_path=cfg_path))
+
+    missing = client.get("/runs/standard/trades/DOES-NOT-EXIST-999")
+    assert missing.status_code == 404
+    body = missing.json()
+    assert body["error"] == "trade_not_found"
+    assert "DOES-NOT-EXIST-999" in body["message"]
+
+    attr = client.get("/runs/standard/attribution")
+    assert attr.status_code == 200
+    a_json = attr.json()
+    assert a_json["available"] is True
+    assert a_json["has_attribution_columns"] is True
+    assert a_json["cost_by_type"]["total_cost_with_slippage_inr"] > 0.0
+    assert len(a_json["cost_by_type_yearly"]) >= 1
+    assert a_json["cost_by_type_yearly"][0]["cost_pct_of_gross"] is not None
+
+    attr_min = client.get("/runs/minimal/attribution").json()
+    assert attr_min["available"] is True
+    assert attr_min["has_attribution_columns"] is False
+    assert attr_min["cost_by_type_yearly"] == []

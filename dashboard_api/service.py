@@ -78,6 +78,7 @@ from dashboard_api.schemas import (
     TradeTimelinePoint,
     WalkForwardMetricRow,
     YearlyAttributionRow,
+    YearlyCostBreakdownRow,
 )
 
 _EULER_GAMMA = 0.5772156649015329
@@ -1930,7 +1931,17 @@ class DashboardDataService:
                 banners=banners,
             )
 
-        validate_parquet_schema(rp.equity_curve, EQUITY_CURVE_SCHEMA)
+        eq_cols, eq_missing = validate_parquet_schema(rp.equity_curve, EQUITY_CURVE_SCHEMA)
+        attr_cols = (
+            "theta_pnl_inr",
+            "vega_pnl_inr",
+            "hedged_delta_gamma_pnl_inr",
+            "daily_hedge_gross_pnl_inr",
+            "residual_higher_order_pnl_inr",
+        )
+        missing_attr = [c for c in attr_cols if c not in eq_cols]
+        has_attr_cols = len(missing_attr) == 0
+
         params: list[Any] = [str(rp.equity_curve)]
         where_sql = _date_clause("trade_date", from_date, to_date, params)
         rows = query_parquet_dicts(
@@ -1946,6 +1957,7 @@ class DashboardDataService:
             "residual": 0.0,
             "explicit": 0.0,
             "slippage": 0.0,
+            "gross": 0.0,
             "net": 0.0,
         }
         yearly_acc: dict[int, dict[str, float]] = {}
@@ -1961,6 +1973,7 @@ class DashboardDataService:
             rs = _safe_float(r.get("residual_higher_order_pnl_inr")) or 0.0
             ex = _safe_float(r.get("daily_explicit_charges_inr")) or 0.0
             sl = _safe_float(r.get("daily_slippage_inr")) or 0.0
+            gr = _safe_float(r.get("daily_gross_pnl_inr")) or 0.0
             nt = _safe_float(r.get("daily_net_pnl_inr")) or 0.0
 
             cum["theta"] += th
@@ -1970,6 +1983,7 @@ class DashboardDataService:
             cum["residual"] += rs
             cum["explicit"] += ex
             cum["slippage"] += sl
+            cum["gross"] += gr
             cum["net"] += nt
 
             bucket = yearly_acc.setdefault(
@@ -1982,6 +1996,7 @@ class DashboardDataService:
                     "residual": 0.0,
                     "explicit": 0.0,
                     "slippage": 0.0,
+                    "gross": 0.0,
                     "net": 0.0,
                 },
             )
@@ -1992,6 +2007,7 @@ class DashboardDataService:
             bucket["residual"] += rs
             bucket["explicit"] += ex
             bucket["slippage"] += sl
+            bucket["gross"] += gr
             bucket["net"] += nt
 
             series_dicts.append(
@@ -2025,28 +2041,109 @@ class DashboardDataService:
                 explicit_charges_inr=-b["explicit"],
                 slippage_inr=-b["slippage"],
                 net_pnl_inr=b["net"],
+                gross_pnl_inr=b["gross"],
+                option_delta_gamma_pnl_inr=b["hedged_dg"] - b["hedge"],
             )
             for yr, b in sorted(yearly_acc.items())
         ]
+
+        cost_by_type: dict[str, float] = {
+            "brokerage_inr": 0.0,
+            "stt_inr": 0.0,
+            "exchange_txn_inr": 0.0,
+            "sebi_turnover_inr": 0.0,
+            "stamp_duty_inr": 0.0,
+            "gst_inr": 0.0,
+            "slippage_inr": 0.0,
+            "total_charges_inr": 0.0,
+            "total_cost_with_slippage_inr": 0.0,
+        }
+        cost_by_type_yearly: list[YearlyCostBreakdownRow] = []
+        if rp.cost_breakdown.exists():
+            validate_parquet_schema(rp.cost_breakdown, COST_BREAKDOWN_SCHEMA)
+            cb_params: list[Any] = [str(rp.cost_breakdown)]
+            cb_where = _date_clause("fill_date", from_date, to_date, cb_params)
+            cb_yearly_rows = query_parquet_dicts(
+                "SELECT CAST(EXTRACT(YEAR FROM CAST(fill_date AS DATE)) AS INTEGER) AS yr, "
+                "SUM(brokerage_inr) AS brokerage_inr, "
+                "SUM(stt_inr) AS stt_inr, "
+                "SUM(exchange_txn_inr) AS exchange_txn_inr, "
+                "SUM(sebi_turnover_inr) AS sebi_turnover_inr, "
+                "SUM(stamp_duty_inr) AS stamp_duty_inr, "
+                "SUM(gst_inr) AS gst_inr, "
+                "SUM(slippage_inr) AS slippage_inr, "
+                "SUM(total_charges_inr) AS total_charges_inr, "
+                "SUM(total_cost_with_slippage_inr) AS total_cost_with_slippage_inr "
+                f"FROM read_parquet(?){cb_where} "
+                "GROUP BY yr ORDER BY yr ASC",
+                cb_params,
+            )
+            for cb_r in cb_yearly_rows:
+                yr_i = int(cb_r["yr"])
+                gross_yr = yearly_acc.get(yr_i, {}).get("gross", 0.0)
+                brk = _safe_float(cb_r.get("brokerage_inr")) or 0.0
+                stt = _safe_float(cb_r.get("stt_inr")) or 0.0
+                exc = _safe_float(cb_r.get("exchange_txn_inr")) or 0.0
+                sebi = _safe_float(cb_r.get("sebi_turnover_inr")) or 0.0
+                stamp = _safe_float(cb_r.get("stamp_duty_inr")) or 0.0
+                gst = _safe_float(cb_r.get("gst_inr")) or 0.0
+                slip = _safe_float(cb_r.get("slippage_inr")) or 0.0
+                tot_chg = _safe_float(cb_r.get("total_charges_inr")) or 0.0
+                tot_all = _safe_float(cb_r.get("total_cost_with_slippage_inr")) or 0.0
+                pct_g = (100.0 * tot_all / abs(gross_yr)) if abs(gross_yr) > 1e-6 else None
+
+                cost_by_type["brokerage_inr"] += brk
+                cost_by_type["stt_inr"] += stt
+                cost_by_type["exchange_txn_inr"] += exc
+                cost_by_type["sebi_turnover_inr"] += sebi
+                cost_by_type["stamp_duty_inr"] += stamp
+                cost_by_type["gst_inr"] += gst
+                cost_by_type["slippage_inr"] += slip
+                cost_by_type["total_charges_inr"] += tot_chg
+                cost_by_type["total_cost_with_slippage_inr"] += tot_all
+
+                cost_by_type_yearly.append(
+                    YearlyCostBreakdownRow(
+                        year=yr_i,
+                        brokerage_inr=brk,
+                        stt_inr=stt,
+                        exchange_txn_inr=exc,
+                        sebi_turnover_inr=sebi,
+                        stamp_duty_inr=stamp,
+                        gst_inr=gst,
+                        slippage_inr=slip,
+                        total_charges_inr=tot_chg,
+                        total_cost_with_slippage_inr=tot_all,
+                        gross_pnl_inr=gross_yr,
+                        cost_pct_of_gross=pct_g,
+                    )
+                )
+
         totals = {
             "theta_pnl_inr": cum["theta"],
             "vega_pnl_inr": cum["vega"],
             "hedged_delta_gamma_pnl_inr": cum["hedged_dg"],
+            "option_delta_gamma_pnl_inr": cum["hedged_dg"] - cum["hedge"],
             "hedge_pnl_inr": cum["hedge"],
             "residual_pnl_inr": cum["residual"],
             "explicit_charges_inr": -cum["explicit"],
             "slippage_inr": -cum["slippage"],
+            "gross_pnl_inr": cum["gross"],
             "net_pnl_inr": cum["net"],
         }
         return AttributionResponse(
             run_id=run_id,
             available=True,
+            has_attribution_columns=has_attr_cols,
+            missing_optional_columns=eq_missing,
             total_points=total_points,
             returned_points=len(sampled),
             downsampled=downsampled,
             totals=totals,
             series=[AttributionSeriesPoint.model_validate(s) for s in sampled],
             yearly=yearly,
+            cost_by_type=cost_by_type,
+            cost_by_type_yearly=cost_by_type_yearly,
             banners=banners,
         )
 

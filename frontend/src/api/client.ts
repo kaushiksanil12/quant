@@ -1,4 +1,5 @@
 import type {
+  AttributionResponse,
   EquityResponse,
   ErrorDetailResponse,
   FeaturesResponse,
@@ -8,6 +9,7 @@ import type {
   RunListResponse,
   RunSummaryResponse,
   SchemaMismatchDetails,
+  TradeDetailResponse,
   TradesResponse,
 } from "./types";
 
@@ -110,6 +112,23 @@ export const dashboardApi = {
       offset: opts?.offset ?? 0,
     });
     return getJson<TradesResponse>(`/runs/${encodeURIComponent(runId)}/trades${qs}`);
+  },
+
+  getTradeDetail: (runId: string, tradeId: string): Promise<TradeDetailResponse> =>
+    getJson<TradeDetailResponse>(
+      `/runs/${encodeURIComponent(runId)}/trades/${encodeURIComponent(tradeId)}`,
+    ),
+
+  getAttribution: (
+    runId: string,
+    opts?: DateFilterParams & { maxPoints?: number },
+  ): Promise<AttributionResponse> => {
+    const qs = buildQueryString({
+      from: opts?.from,
+      to: opts?.to,
+      max_points: opts?.maxPoints ?? 5000,
+    });
+    return getJson<AttributionResponse>(`/runs/${encodeURIComponent(runId)}/attribution${qs}`);
   },
 
   getForecasts: (

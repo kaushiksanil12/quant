@@ -14,11 +14,11 @@ export interface NavItemConfig {
 
 const NAV_ITEMS: readonly NavItemConfig[] = [
   { id: "overview", label: "Overview", shortcut: "1" },
-  { id: "strategy", label: "Strategy chart", shortcut: "2", passTag: "C" },
-  { id: "volatility", label: "Volatility", shortcut: "3", passTag: "C" },
-  { id: "equity", label: "Equity & risk", shortcut: "4", passTag: "D" },
-  { id: "trades", label: "Trade inspector", shortcut: "5", passTag: "D" },
-  { id: "attribution", label: "Attribution", shortcut: "6", passTag: "D" },
+  { id: "strategy", label: "Strategy chart", shortcut: "2" },
+  { id: "volatility", label: "Volatility", shortcut: "3" },
+  { id: "equity", label: "Equity & risk", shortcut: "4" },
+  { id: "trades", label: "Trade inspector", shortcut: "5" },
+  { id: "attribution", label: "Attribution", shortcut: "6" },
   { id: "structure", label: "Market structure", shortcut: "7", passTag: "E" },
   { id: "robustness", label: "Robustness", shortcut: "8", passTag: "E" },
   { id: "quality", label: "Data quality", shortcut: "9", passTag: "E" },

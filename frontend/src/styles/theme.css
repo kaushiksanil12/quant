@@ -798,6 +798,63 @@ a:focus-visible {
   }
 }
 
+.sort-th-btn {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+
+.sort-th-btn:hover {
+  color: var(--text-primary);
+}
+
+.row-selected td {
+  background: var(--accent-soft);
+}
+
+.totals-row td {
+  font-weight: 600;
+  background: var(--bg-panel-elevated);
+  border-top: 1px solid var(--border-strong);
+}
+
+.kv-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+  gap: 10px 14px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.threshold-bar {
+  position: relative;
+  height: 10px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: visible;
+}
+
+.threshold-bar-fill {
+  height: 100%;
+  background: var(--gain);
+}
+
+.threshold-bar-fill.over {
+  background: var(--loss);
+}
+
+.threshold-bar-marker {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  background: var(--text-primary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -37,10 +37,36 @@ export function useRunEquityQuery(
   runId: string | null,
   dateFilter: DateFilterParams,
   enabled = true,
+  maxPoints = 2500,
 ) {
   return useQuery({
-    queryKey: ["run-equity", runId, dateFilter.from ?? null, dateFilter.to ?? null],
-    queryFn: () => dashboardApi.getEquity(runId ?? "", dateFilter),
+    queryKey: ["run-equity", runId, dateFilter.from ?? null, dateFilter.to ?? null, maxPoints],
+    queryFn: () => dashboardApi.getEquity(runId ?? "", { ...dateFilter, maxPoints }),
+    enabled: Boolean(runId) && enabled,
+    staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}
+
+export function useTradeDetailQuery(runId: string | null, tradeId: string | null) {
+  return useQuery({
+    queryKey: ["trade-detail", runId, tradeId],
+    queryFn: () => dashboardApi.getTradeDetail(runId ?? "", tradeId ?? ""),
+    enabled: Boolean(runId) && Boolean(tradeId),
+    staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}
+
+export function useRunAttributionQuery(
+  runId: string | null,
+  dateFilter: DateFilterParams,
+  enabled = true,
+  maxPoints = 5000,
+) {
+  return useQuery({
+    queryKey: ["run-attribution", runId, dateFilter.from ?? null, dateFilter.to ?? null, maxPoints],
+    queryFn: () => dashboardApi.getAttribution(runId ?? "", { ...dateFilter, maxPoints }),
     enabled: Boolean(runId) && enabled,
     staleTime: 60_000,
     retry: shouldRetry,

@@ -12,6 +12,15 @@ const StrategyPage = lazy(() =>
 const VolatilityPage = lazy(() =>
   import("./views/VolatilityPage").then((m) => ({ default: m.VolatilityPage })),
 );
+const EquityRiskPage = lazy(() =>
+  import("./views/EquityRiskPage").then((m) => ({ default: m.EquityRiskPage })),
+);
+const TradeInspectorPage = lazy(() =>
+  import("./views/TradeInspectorPage").then((m) => ({ default: m.TradeInspectorPage })),
+);
+const AttributionPage = lazy(() =>
+  import("./views/AttributionPage").then((m) => ({ default: m.AttributionPage })),
+);
 
 export function App() {
   const view = useDashboardStore((s) => s.view);
@@ -83,6 +92,12 @@ export function App() {
             <StrategyPage activeRun={activeRun} />
           ) : view === "volatility" ? (
             <VolatilityPage activeRun={activeRun} />
+          ) : view === "equity" ? (
+            <EquityRiskPage activeRun={activeRun} runs={runs} />
+          ) : view === "trades" ? (
+            <TradeInspectorPage activeRun={activeRun} />
+          ) : view === "attribution" ? (
+            <AttributionPage activeRun={activeRun} />
           ) : (
             <PlaceholderPage viewId={view} />
           )}

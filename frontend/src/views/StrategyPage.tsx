@@ -753,7 +753,7 @@ export function StrategyPage({ activeRun }: StrategyPageProps) {
               style={{ width: "100%" }}
               onClick={() => openTradePlaceholder(selectedTrade.position_id)}
             >
-              Open in Trade inspector (Pass D)
+              Open in Trade Inspector
             </button>
           </aside>
         )}

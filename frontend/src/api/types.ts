@@ -377,6 +377,113 @@ export interface FeaturesResponse {
   footer_disclaimer: string;
 }
 
+export interface TradeTimelinePoint {
+  trade_date: string;
+  underlying_spot: number | null;
+  daily_gross_pnl_inr: number | null;
+  daily_net_pnl_inr: number | null;
+  cumulative_net_pnl_inr: number | null;
+  net_delta_lots: number | null;
+  hedge_signed_lots: number | null;
+  margin_utilization_pct: number | null;
+  theta_pnl_inr: number | null;
+  vega_pnl_inr: number | null;
+  hedged_delta_gamma_pnl_inr: number | null;
+  daily_hedge_gross_pnl_inr: number | null;
+  residual_higher_order_pnl_inr: number | null;
+  daily_total_costs_inr: number | null;
+}
+
+export interface SignalVsFillRow {
+  fill_id: string;
+  trade_tag: string | null;
+  contract_symbol: string;
+  side: string;
+  signal_date: string;
+  fill_date: string;
+  reference_price: number;
+  effective_fill_price: number;
+  price_diff_inr: number;
+  slippage_inr: number;
+}
+
+export interface GreekAttributionItem {
+  component: string;
+  label: string;
+  value_inr: number;
+}
+
+export interface TradeDetailResponse {
+  run_id: string;
+  trade: TradeSummaryRow;
+  timeline_source: "open_position_id" | "date_range_fallback" | "unavailable";
+  timeline: TradeTimelinePoint[];
+  legs_and_hedges: LegCostRow[];
+  cost_totals: Record<string, number>;
+  greek_attribution: GreekAttributionItem[];
+  signal_vs_fill: SignalVsFillRow[];
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface AttributionSeriesPoint {
+  trade_date: string;
+  cum_theta_pnl_inr: number;
+  cum_vega_pnl_inr: number;
+  cum_hedged_delta_gamma_pnl_inr: number;
+  cum_hedge_pnl_inr: number;
+  cum_residual_pnl_inr: number;
+  cum_explicit_charges_inr: number;
+  cum_slippage_inr: number;
+  cum_net_pnl_inr: number;
+}
+
+export interface YearlyAttributionRow {
+  year: number;
+  theta_pnl_inr: number;
+  vega_pnl_inr: number;
+  hedged_delta_gamma_pnl_inr: number;
+  hedge_pnl_inr: number;
+  residual_pnl_inr: number;
+  explicit_charges_inr: number;
+  slippage_inr: number;
+  net_pnl_inr: number;
+  gross_pnl_inr?: number;
+  option_delta_gamma_pnl_inr?: number;
+}
+
+export interface YearlyCostBreakdownRow {
+  year: number;
+  brokerage_inr: number;
+  stt_inr: number;
+  exchange_txn_inr: number;
+  sebi_turnover_inr: number;
+  stamp_duty_inr: number;
+  gst_inr: number;
+  slippage_inr: number;
+  total_charges_inr: number;
+  total_cost_with_slippage_inr: number;
+  gross_pnl_inr: number;
+  cost_pct_of_gross: number | null;
+}
+
+export interface AttributionResponse {
+  run_id: string;
+  available: boolean;
+  has_attribution_columns?: boolean;
+  missing_optional_columns?: string[];
+  total_points: number;
+  returned_points: number;
+  downsampled: boolean;
+  totals: Record<string, number>;
+  series: AttributionSeriesPoint[];
+  yearly: YearlyAttributionRow[];
+  cost_by_type?: Record<string, number>;
+  cost_by_type_yearly?: YearlyCostBreakdownRow[];
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
 export const SYNTHETIC_BANNER_TEXT = "SYNTHETIC DATA - NOT EVIDENCE OF EDGE";
 export const PLACEHOLDER_COST_BANNER_TEXT = "COST AND SPREAD ASSUMPTIONS ARE PLACEHOLDERS";
 export const FOOTER_DISCLAIMER_TEXT = "Research tool, not investment advice.";
