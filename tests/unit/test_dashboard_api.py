@@ -505,3 +505,55 @@ def test_unknown_trade_id_returns_404_and_attribution_cost_breakdown(tmp_path: P
     assert attr_min["available"] is True
     assert attr_min["has_attribution_columns"] is False
     assert attr_min["cost_by_type_yearly"] == []
+
+
+def test_pass_e_anomalies_schema_and_paper_status_endpoints(tmp_path: Path) -> None:
+    """Verify Pass E anomalies missing-file/filter/schema-mismatch & paper status endpoints."""
+    fx_root = tmp_path / "fx"
+    generate_all_fixtures(fx_root)
+    cfg_path = _write_temp_runs_yaml(tmp_path, fx_root)
+    client = TestClient(create_app(config_path=cfg_path))
+
+    # Bootstrap histogram bins populated on standard run
+    summary = client.get("/runs/standard/summary").json()
+    assert len(summary["bootstrap_cis"]) >= 1
+    assert len(summary["bootstrap_cis"][0]["histogram_bins"]) >= 1
+
+    # Missing anomalies file returns available=False cleanly
+    missing_anom = client.get("/runs/standard/quality/anomalies")
+    assert missing_anom.status_code == 200
+    assert missing_anom.json()["available"] is False
+
+    # Valid anomalies file filters by check_name cleanly
+    anom_path = fx_root / "standard_run" / "quality_anomalies.parquet"
+    pl.DataFrame(
+        {
+            "trade_date": [date(2024, 7, 1), date(2024, 7, 2)],
+            "contract_symbol": ["NIFTY24000CE", "NIFTY24000PE"],
+            "check_name": ["IV_SOLVER_FAILURE", "PARITY_VIOLATION"],
+            "reason": ["NaN IV", "Residual > tol"],
+            "detail": ["d1", "d2"],
+        }
+    ).write_parquet(anom_path)
+    filtered = client.get("/runs/standard/quality/anomalies?check_name=IV_SOLVER_FAILURE")
+    assert filtered.status_code == 200
+    f_json = filtered.json()
+    assert f_json["available"] is True
+    assert f_json["total_anomalies"] == 1
+    assert f_json["check_counts"]["PARITY_VIOLATION"] == 1
+
+    # Corrupted anomalies schema fails loudly with schema_mismatch HTTP 500
+    pl.DataFrame({"bad_col": [1, 2]}).write_parquet(anom_path)
+    bad = client.get("/runs/standard/quality/anomalies")
+    assert bad.status_code == 500
+    assert bad.json()["error"] == "schema_mismatch"
+
+    # Paper status returns kill_switches + placeholder spreads + overlay
+    p_status = client.get("/runs/paper/paper/status?compare=standard")
+    assert p_status.status_code == 200
+    ps = p_status.json()
+    assert ps["is_paper_run"] is True
+    assert ps["has_paper_data"] is True
+    assert ps["kill_switches"]["min_closed_trades"] == 30
+    assert ps["cost_placeholder_spreads"]["is_placeholder"] is True
+    assert len(ps["paper_vs_backtest"]) >= 1

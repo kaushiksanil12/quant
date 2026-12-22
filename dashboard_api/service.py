@@ -8,6 +8,12 @@ from typing import Any, Literal
 
 import numpy as np
 
+from contracts.config_base import ConfigLoadError, read_yaml_mapping
+from contracts.paths import (
+    CONFIGS_STRATEGIES_DIR,
+    gold_spreads_dir,
+    nse_fo_silver_dir,
+)
 from dashboard_api.cache import QueryCache, compute_file_fingerprint
 from dashboard_api.config import (
     DashboardRunsConfig,
@@ -36,6 +42,7 @@ from dashboard_api.schemas import (
     PAPER_TRADES_SCHEMA,
     PARAMETER_GRID_SCHEMA,
     PLACEHOLDER_COST_BANNER,
+    QUALITY_ANOMALIES_SCHEMA,
     RAW_PREDICTIONS_SCHEMA,
     REJECTED_ORDERS_SCHEMA,
     STRESS_SCENARIOS_SCHEMA,
@@ -48,6 +55,7 @@ from dashboard_api.schemas import (
     BootstrapCiBand,
     CostSensitivityResponse,
     DailyPnlDistribution,
+    DistributionBin,
     DsrAssumptionRow,
     EquityPoint,
     EquityResponse,
@@ -57,10 +65,13 @@ from dashboard_api.schemas import (
     ForecastPoint,
     ForecastsResponse,
     GreekAttributionItem,
+    KillSwitchLimits,
     LegCostRow,
     MarginShortfallEvent,
     MetricScopeRecord,
+    PaperStatusResponse,
     ParameterGridResponse,
+    QualityAnomaliesResponse,
     QualityResponse,
     QualitySummary,
     RejectedOrdersResponse,
@@ -237,6 +248,41 @@ def _compute_daily_pnl_stats(
     )
 
 
+def _build_dist_bins(
+    arr: np.ndarray[Any, np.dtype[np.float64]],
+    n_bins: int = 20,
+) -> list[DistributionBin]:
+    fin = arr[np.isfinite(arr)]
+    if fin.size == 0:
+        return []
+    lo = float(np.min(fin))
+    hi = float(np.max(fin))
+    if abs(hi - lo) < 1e-12:
+        return [
+            DistributionBin(
+                label=f"{lo:.2f}",
+                bin_min=lo,
+                bin_max=hi,
+                count=int(fin.size),
+            )
+        ]
+    counts, edges = np.histogram(fin, bins=n_bins)
+    out: list[DistributionBin] = []
+    for i, cnt in enumerate(counts):
+        b_lo = float(edges[i])
+        b_hi = float(edges[i + 1])
+        mid = 0.5 * (b_lo + b_hi)
+        out.append(
+            DistributionBin(
+                label=f"{mid:.2f}",
+                bin_min=b_lo,
+                bin_max=b_hi,
+                count=int(cnt),
+            )
+        )
+    return out
+
+
 def _compute_block_bootstrap_cis(
     daily_returns: np.ndarray[Any, np.dtype[np.float64]],
     *,
@@ -284,6 +330,7 @@ def _compute_block_bootstrap_cis(
             n_bootstrap=n_bootstrap,
             block_length=eff_block,
             source="computed_daily_block_bootstrap",
+            histogram_bins=_build_dist_bins(boot_srs, 20),
         ),
         BootstrapCiBand(
             metric="max_drawdown_pct",
@@ -294,6 +341,7 @@ def _compute_block_bootstrap_cis(
             n_bootstrap=n_bootstrap,
             block_length=eff_block,
             source="computed_daily_block_bootstrap",
+            histogram_bins=_build_dist_bins(boot_dds, 20),
         ),
     ]
 
@@ -1772,6 +1820,23 @@ class DashboardDataService:
             "ORDER BY trade_date ASC LIMIT ? OFFSET ?",
             [*params, limit, offset],
         )
+        cache_freshness: dict[str, Any] | None = None
+        manifest_path = nse_fo_silver_dir() / "_cache_manifest.json"
+        if manifest_path.exists():
+            try:
+                import json
+
+                payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+                files_map = payload.get("files") if isinstance(payload, dict) else None
+                cache_freshness = {
+                    "manifest_present": True,
+                    "manifest_path": str(manifest_path),
+                    "cached_file_count": len(files_map) if isinstance(files_map, dict) else 0,
+                    "reference_price_mode": payload.get("reference_price_mode"),
+                    "symbols": payload.get("symbols"),
+                }
+            except Exception:
+                cache_freshness = {"manifest_present": True, "parse_error": True}
         return QualityResponse(
             run_id=run_id,
             available=True,
@@ -1781,6 +1846,241 @@ class DashboardDataService:
             summary=summary,
             missing_optional_columns=missing_opt,
             rows=rows,
+            cache_freshness=cache_freshness,
+            banners=banners,
+        )
+
+    def get_quality_anomalies(
+        self,
+        run_id: str,
+        *,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        check_name: str | None = None,
+        offset: int = 0,
+        limit: int = 200,
+    ) -> QualityAnomaliesResponse:
+        """Return paginated rows from sibling ``quality_anomalies.parquet`` when present."""
+        _validate_date_range(from_date, to_date)
+        rp = self._get_run(run_id)
+        is_syn, is_ph, _vers, _meta = self._run_flags(rp)
+        banners = self._build_banners(
+            is_synthetic=is_syn,
+            is_placeholder_costs=is_ph,
+            kind=rp.entry.kind,
+        )
+        anomalies_path = (
+            rp.quality.parent / "quality_anomalies.parquet" if rp.quality is not None else None
+        )
+        if anomalies_path is None or not anomalies_path.exists():
+            return QualityAnomaliesResponse(
+                run_id=run_id,
+                available=False,
+                total_anomalies=0,
+                offset=offset,
+                limit=limit,
+                rows=[],
+                empty_state_message=(
+                    f"No quality_anomalies.parquet found for run {run_id!r}."
+                ),
+                banners=banners,
+            )
+
+        validate_parquet_schema(anomalies_path, QUALITY_ANOMALIES_SCHEMA)
+        params_base: list[Any] = [str(anomalies_path)]
+        clauses: list[str] = []
+        if from_date is not None:
+            clauses.append("CAST(trade_date AS DATE) >= ?")
+            params_base.append(from_date)
+        if to_date is not None:
+            clauses.append("CAST(trade_date AS DATE) <= ?")
+            params_base.append(to_date)
+        base_where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        cnt_rows = query_parquet_dicts(
+            f"SELECT check_name, COUNT(*) AS cnt FROM read_parquet(?){base_where} "
+            "GROUP BY check_name",
+            params_base,
+        )
+        check_counts = {str(r["check_name"]): int(r["cnt"]) for r in cnt_rows}
+
+        params_page = list(params_base)
+        page_clauses = list(clauses)
+        if check_name:
+            page_clauses.append("UPPER(check_name) = UPPER(?)")
+            params_page.append(check_name)
+        page_where = f" WHERE {' AND '.join(page_clauses)}" if page_clauses else ""
+        total_match = sum(
+            v for k, v in check_counts.items() if not check_name or k.upper() == check_name.upper()
+        )
+        rows = query_parquet_dicts(
+            f"SELECT * FROM read_parquet(?){page_where} "
+            "ORDER BY trade_date ASC, check_name ASC, contract_symbol ASC LIMIT ? OFFSET ?",
+            [*params_page, limit, offset],
+        )
+        return QualityAnomaliesResponse(
+            run_id=run_id,
+            available=True,
+            total_anomalies=total_match,
+            offset=offset,
+            limit=limit,
+            check_counts=check_counts,
+            rows=rows,
+            banners=banners,
+        )
+
+    def get_paper_status(
+        self,
+        run_id: str,
+        *,
+        compare_run_id: str | None = None,
+    ) -> PaperStatusResponse:
+        """Return paper kill-switch config, realized vs placeholder spreads, and BT overlay."""
+        rp = self._get_run(run_id)
+        is_syn, is_ph, _vers, _meta = self._run_flags(rp)
+        banners = self._build_banners(
+            is_synthetic=is_syn,
+            is_placeholder_costs=is_ph,
+            kind=rp.entry.kind,
+        )
+        kill_switches: KillSwitchLimits | None = None
+        prereg_path = CONFIGS_STRATEGIES_DIR / "w2_preregistered_paper.yaml"
+        if prereg_path.exists():
+            try:
+                raw_pr = read_yaml_mapping(prereg_path)
+                eval_req = raw_pr.get("evaluation_requirements", {})
+                crit = raw_pr.get("kill_and_invalidation_criteria", {})
+                kill_switches = KillSwitchLimits(
+                    strategy_id=str(raw_pr.get("strategy_id") or "W2_PAPER"),
+                    registration_date=(
+                        str(raw_pr["registration_date"])
+                        if raw_pr.get("registration_date") is not None
+                        else None
+                    ),
+                    sample_status=str(raw_pr.get("sample_status") or "FORWARD_ONLY"),
+                    min_closed_trades=int(eval_req.get("minimum_closed_trades", 30)),
+                    min_calendar_weeks=int(eval_req.get("minimum_calendar_weeks", 26)),
+                    max_drawdown_pct=float(crit.get("drop_if_max_drawdown_pct_gt", 10.0)),
+                    min_spread_adjusted_net_pnl_inr=float(
+                        crit.get("drop_if_spread_adjusted_net_pnl_inr_lte_at_min_trades", 0.0)
+                    ),
+                    max_consecutive_stop_losses=int(
+                        crit.get("drop_if_consecutive_stop_losses_gte", 5)
+                    ),
+                    max_forced_margin_shortfalls=int(
+                        crit.get("drop_if_forced_margin_shortfalls_gt", 0)
+                    ),
+                    max_p75_fut_spread_bps=_safe_float(
+                        crit.get("drop_if_calibrated_p75_fut_spread_bps_gt")
+                    ),
+                    max_p75_opt_spread_bps=_safe_float(
+                        crit.get("drop_if_calibrated_p75_opt_spread_bps_gt")
+                    ),
+                )
+            except (ConfigLoadError, KeyError, TypeError, ValueError):
+                kill_switches = None
+
+        cost_ph: dict[str, Any] = {}
+        if rp.costs_yaml is not None and rp.costs_yaml.exists():
+            try:
+                raw_c = read_yaml_mapping(rp.costs_yaml)
+                versions = raw_c.get("versions")
+                if isinstance(versions, list) and versions:
+                    active_v = versions[-1]
+                    opts = active_v.get("options", {}).get("slippage", {})
+                    futs = active_v.get("futures", {}).get("slippage", {})
+                    cost_ph = {
+                        "version": str(active_v.get("version") or "unknown"),
+                        "is_placeholder": bool(active_v.get("is_placeholder", False)),
+                        "options_spread_fraction": _safe_float(opts.get("spread_fraction")),
+                        "futures_spread_fraction": _safe_float(futs.get("spread_fraction")),
+                    }
+            except ConfigLoadError:
+                cost_ph = {}
+
+        spread_summary: list[dict[str, Any]] = []
+        spread_report: dict[str, Any] = {}
+        sp_dir = gold_spreads_dir()
+        sp_pq = rp.folder / "spread_summary.parquet"
+        if not sp_pq.exists():
+            sp_pq = sp_dir / "spread_summary.parquet"
+        if sp_pq.exists():
+            try:
+                spread_summary = query_parquet_dicts(
+                    "SELECT * FROM read_parquet(?) ORDER BY trade_date DESC LIMIT 100",
+                    [str(sp_pq)],
+                )
+            except Exception:
+                spread_summary = []
+
+        sp_json = rp.folder / "spread_calibration_report.json"
+        if not sp_json.exists():
+            sp_json = sp_dir / "spread_calibration_report.json"
+        if sp_json.exists():
+            try:
+                import json
+
+                loaded = json.loads(sp_json.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    spread_report = loaded
+            except Exception:
+                spread_report = {}
+
+        paper_vs_bt: list[dict[str, Any]] = []
+        eff_cmp = compare_run_id if compare_run_id and compare_run_id in self._runs else None
+        if rp.equity_curve.exists() and eff_cmp is not None:
+            cmp_rp = self._runs[eff_cmp]
+            if cmp_rp.equity_curve.exists():
+                p_rows = query_parquet_dicts(
+                    "SELECT CAST(trade_date AS DATE) AS d, equity_net_inr, daily_net_pnl_inr "
+                    "FROM read_parquet(?) ORDER BY d ASC",
+                    [str(rp.equity_curve)],
+                )
+                c_rows = query_parquet_dicts(
+                    "SELECT CAST(trade_date AS DATE) AS d, equity_net_inr, daily_net_pnl_inr "
+                    "FROM read_parquet(?) ORDER BY d ASC",
+                    [str(cmp_rp.equity_curve)],
+                )
+                c_map = {str(r["d"]): r for r in c_rows}
+                p_cum = 0.0
+                b_cum = 0.0
+                for pr in p_rows:
+                    d_str = str(pr["d"])
+                    p_day = _safe_float(pr.get("daily_net_pnl_inr")) or 0.0
+                    p_cum += p_day
+                    cr = c_map.get(d_str)
+                    b_day = _safe_float(cr.get("daily_net_pnl_inr")) if cr is not None else None
+                    if b_day is not None:
+                        b_cum += b_day
+                    paper_vs_bt.append(
+                        {
+                            "trade_date": d_str,
+                            "paper_cum_pnl_inr": p_cum,
+                            "backtest_cum_pnl_inr": b_cum if cr is not None else None,
+                            "diff_inr": (p_cum - b_cum) if cr is not None else None,
+                        }
+                    )
+
+        has_paper_data = (
+            rp.equity_curve.exists() or rp.trade_log.exists() or rp.paper_trades.exists()
+        )
+        empty_msg: str | None = None
+        if not has_paper_data:
+            empty_msg = rp.entry.empty_state_hint or (
+                f"No paper trading data found in {rp.folder}. Point a run entry with "
+                "kind: 'paper' in configs/dashboard/runs.yaml at your paper export folder."
+            )
+
+        return PaperStatusResponse(
+            run_id=run_id,
+            is_paper_run=(rp.entry.kind == "paper"),
+            has_paper_data=has_paper_data,
+            kill_switches=kill_switches,
+            cost_placeholder_spreads=cost_ph,
+            observed_spread_summary=spread_summary,
+            spread_calibration_report=spread_report,
+            paper_vs_backtest=paper_vs_bt,
+            compare_run_id=eff_cmp,
+            empty_state_message=empty_msg,
             banners=banners,
         )
 

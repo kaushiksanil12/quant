@@ -855,6 +855,36 @@ a:focus-visible {
   background: var(--text-primary);
 }
 
+.heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px;
+  padding: 10px;
+}
+
+.cell-chosen {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  font-weight: 700;
+}
+
+.cell-unreliable {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.pill-ok {
+  background: var(--gain-soft);
+  border-color: var(--gain);
+  color: var(--gain);
+}
+
+.pill-breach {
+  background: var(--banner-syn-bg);
+  border-color: var(--banner-syn-border);
+  color: var(--banner-syn-fg);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

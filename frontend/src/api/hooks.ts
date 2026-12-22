@@ -3,7 +3,6 @@ import { ApiClientError, dashboardApi, type DateFilterParams } from "./client";
 
 function shouldRetry(failureCount: number, error: unknown): boolean {
   if (error instanceof ApiClientError) {
-    // Do not retry 4xx client errors or deterministic Parquet schema mismatches.
     if (error.status >= 400 && error.status < 500) {
       return false;
     }
@@ -133,6 +132,101 @@ export function useRunFeaturesQuery(
       }),
     enabled: Boolean(runId) && enabled,
     staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}
+
+export function useParameterGridQuery(runId: string | null) {
+  return useQuery({
+    queryKey: ["parameter-grid", runId],
+    queryFn: () => dashboardApi.getParameterGrid(runId ?? ""),
+    enabled: Boolean(runId),
+    staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}
+
+export function useCostSensitivityQuery(runId: string | null) {
+  return useQuery({
+    queryKey: ["cost-sensitivity", runId],
+    queryFn: () => dashboardApi.getCostSensitivity(runId ?? ""),
+    enabled: Boolean(runId),
+    staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}
+
+export function useStressQuery(runId: string | null) {
+  return useQuery({
+    queryKey: ["stress", runId],
+    queryFn: () => dashboardApi.getStress(runId ?? ""),
+    enabled: Boolean(runId),
+    staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}
+
+export function useRejectedOrdersQuery(runId: string | null) {
+  return useQuery({
+    queryKey: ["rejected-orders", runId],
+    queryFn: () => dashboardApi.getRejectedOrders(runId ?? "", 500),
+    enabled: Boolean(runId),
+    staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}
+
+export function useQualityQuery(runId: string | null, dateFilter: DateFilterParams) {
+  return useQuery({
+    queryKey: ["quality", runId, dateFilter.from ?? null, dateFilter.to ?? null],
+    queryFn: () => dashboardApi.getQuality(runId ?? "", { ...dateFilter, limit: 5000 }),
+    enabled: Boolean(runId),
+    staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}
+
+export function useQualityAnomaliesQuery(
+  runId: string | null,
+  dateFilter: DateFilterParams,
+  checkName?: string | null,
+) {
+  return useQuery({
+    queryKey: [
+      "quality-anomalies",
+      runId,
+      dateFilter.from ?? null,
+      dateFilter.to ?? null,
+      checkName ?? null,
+    ],
+    queryFn: () =>
+      dashboardApi.getQualityAnomalies(runId ?? "", {
+        ...dateFilter,
+        checkName: checkName ?? null,
+        limit: 200,
+      }),
+    enabled: Boolean(runId),
+    staleTime: 60_000,
+    retry: shouldRetry,
+  });
+}
+
+export function useRunReportQuery(runId: string | null, reportName: string, enabled = true) {
+  return useQuery({
+    queryKey: ["run-report", runId, reportName],
+    queryFn: () => dashboardApi.getReport(runId ?? "", reportName),
+    enabled: Boolean(runId) && enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function usePaperStatusQuery(runId: string | null, compareRunId?: string | null) {
+  return useQuery({
+    queryKey: ["paper-status", runId, compareRunId ?? null],
+    queryFn: () => dashboardApi.getPaperStatus(runId ?? "", compareRunId),
+    enabled: Boolean(runId),
+    staleTime: 30_000,
     retry: shouldRetry,
   });
 }

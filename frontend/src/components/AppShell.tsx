@@ -19,10 +19,10 @@ const NAV_ITEMS: readonly NavItemConfig[] = [
   { id: "equity", label: "Equity & risk", shortcut: "4" },
   { id: "trades", label: "Trade inspector", shortcut: "5" },
   { id: "attribution", label: "Attribution", shortcut: "6" },
-  { id: "structure", label: "Market structure", shortcut: "7", passTag: "E" },
-  { id: "robustness", label: "Robustness", shortcut: "8", passTag: "E" },
-  { id: "quality", label: "Data quality", shortcut: "9", passTag: "E" },
-  { id: "paper", label: "Paper trading", shortcut: "0", passTag: "E" },
+  { id: "structure", label: "Market structure", shortcut: "7" },
+  { id: "robustness", label: "Robustness", shortcut: "8" },
+  { id: "quality", label: "Data quality", shortcut: "9" },
+  { id: "paper", label: "Paper trading", shortcut: "0" },
 ];
 
 export interface AppShellProps {

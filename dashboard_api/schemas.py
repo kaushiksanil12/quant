@@ -286,6 +286,11 @@ DAILY_FEATURES_SCHEMA = TableSchemaSpec(
     ),
 )
 
+QUALITY_ANOMALIES_SCHEMA = TableSchemaSpec(
+    name="quality_anomalies",
+    required_columns=("trade_date", "contract_symbol", "check_name", "reason", "detail"),
+)
+
 DAILY_QUALITY_SCHEMA = TableSchemaSpec(
     name="daily_quality_report",
     required_columns=(
@@ -492,6 +497,15 @@ class MetricScopeRecord(_StrictModel):
     total_costs_with_slippage_inr: float | None = None
 
 
+class DistributionBin(_StrictModel):
+    """Single histogram bin for bootstrap sample distributions."""
+
+    label: str
+    bin_min: float
+    bin_max: float
+    count: int
+
+
 class BootstrapCiBand(_StrictModel):
     """Block-bootstrap confidence interval attached to Sharpe / MaxDD headline cards."""
 
@@ -503,6 +517,7 @@ class BootstrapCiBand(_StrictModel):
     n_bootstrap: int
     block_length: int
     source: Literal["metadata", "computed_daily_block_bootstrap"]
+    histogram_bins: list[DistributionBin] = Field(default_factory=list)
 
 
 class DsrAssumptionRow(_StrictModel):
@@ -879,6 +894,55 @@ class QualityResponse(_StrictModel):
     summary: QualitySummary | None = None
     missing_optional_columns: list[str] = Field(default_factory=list)
     rows: list[dict[str, Any]]
+    cache_freshness: dict[str, Any] | None = None
+    empty_state_message: str | None = None
+    banners: list[BannerMessage] = Field(default_factory=list)
+    footer_disclaimer: str = FOOTER_DISCLAIMER
+
+
+class QualityAnomaliesResponse(_StrictModel):
+    """Paginated anomaly rows from ``quality_anomalies.parquet``."""
+
+    run_id: str
+    available: bool
+    total_anomalies: int
+    offset: int
+    limit: int
+    check_counts: dict[str, int] = Field(default_factory=dict)
+    rows: list[dict[str, Any]]
+    empty_state_message: str | None = None
+    banners: list[BannerMessage] = Field(default_factory=list)
+    footer_disclaimer: str = FOOTER_DISCLAIMER
+
+
+class KillSwitchLimits(_StrictModel):
+    """Pre-registered forward paper-trading kill criteria (display only)."""
+
+    strategy_id: str
+    registration_date: str | None = None
+    sample_status: str
+    min_closed_trades: int
+    min_calendar_weeks: int
+    max_drawdown_pct: float
+    min_spread_adjusted_net_pnl_inr: float
+    max_consecutive_stop_losses: int
+    max_forced_margin_shortfalls: int
+    max_p75_fut_spread_bps: float | None = None
+    max_p75_opt_spread_bps: float | None = None
+
+
+class PaperStatusResponse(_StrictModel):
+    """Read-only paper-run status, kill criteria, spread comparison, and benchmark overlay."""
+
+    run_id: str
+    is_paper_run: bool
+    has_paper_data: bool
+    kill_switches: KillSwitchLimits | None = None
+    cost_placeholder_spreads: dict[str, Any] = Field(default_factory=dict)
+    observed_spread_summary: list[dict[str, Any]] = Field(default_factory=list)
+    spread_calibration_report: dict[str, Any] = Field(default_factory=dict)
+    paper_vs_backtest: list[dict[str, Any]] = Field(default_factory=list)
+    compare_run_id: str | None = None
     empty_state_message: str | None = None
     banners: list[BannerMessage] = Field(default_factory=list)
     footer_disclaimer: str = FOOTER_DISCLAIMER

@@ -22,7 +22,9 @@ from dashboard_api.schemas import (
     FillsResponse,
     ForecastsResponse,
     HealthResponse,
+    PaperStatusResponse,
     ParameterGridResponse,
+    QualityAnomaliesResponse,
     QualityResponse,
     RejectedOrdersResponse,
     ReportContentResponse,
@@ -243,6 +245,41 @@ def create_app(
             offset=offset,
             limit=limit,
         )
+
+    @app.get(
+        "/runs/{run_id}/quality/anomalies",
+        response_model=QualityAnomaliesResponse,
+        tags=["quality"],
+    )
+    def get_run_quality_anomalies(
+        run_id: str,
+        from_date: Annotated[date | None, Query(alias="from")] = None,
+        to_date: Annotated[date | None, Query(alias="to")] = None,
+        check_name: Annotated[str | None, Query()] = None,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=2000)] = 200,
+    ) -> QualityAnomaliesResponse:
+        """Return paginated rows from sibling quality_anomalies.parquet."""
+        return service.get_quality_anomalies(
+            run_id,
+            from_date=from_date,
+            to_date=to_date,
+            check_name=check_name,
+            offset=offset,
+            limit=limit,
+        )
+
+    @app.get(
+        "/runs/{run_id}/paper/status",
+        response_model=PaperStatusResponse,
+        tags=["paper"],
+    )
+    def get_run_paper_status(
+        run_id: str,
+        compare_run_id: Annotated[str | None, Query(alias="compare")] = None,
+    ) -> PaperStatusResponse:
+        """Return pre-registered kill criteria, realized vs placeholder spreads, and comparison."""
+        return service.get_paper_status(run_id, compare_run_id=compare_run_id)
 
     @app.get("/runs/{run_id}/stress", response_model=StressResponse, tags=["robustness"])
     def get_run_stress(run_id: str) -> StressResponse:

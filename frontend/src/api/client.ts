@@ -1,14 +1,23 @@
 import type {
   AttributionResponse,
+  CostSensitivityResponse,
   EquityResponse,
   ErrorDetailResponse,
   FeaturesResponse,
   FillsResponse,
   ForecastsResponse,
   HealthResponse,
+  PaperStatusResponse,
+  ParameterGridResponse,
+  QualityAnomaliesResponse,
+  QualityResponse,
+  RejectedOrdersResponse,
+  ReportContentResponse,
+  ReportListResponse,
   RunListResponse,
   RunSummaryResponse,
   SchemaMismatchDetails,
+  StressResponse,
   TradeDetailResponse,
   TradesResponse,
 } from "./types";
@@ -169,4 +178,63 @@ export const dashboardApi = {
     });
     return getJson<FeaturesResponse>(`/runs/${encodeURIComponent(runId)}/features${qs}`);
   },
+
+  getParameterGrid: (runId: string): Promise<ParameterGridResponse> =>
+    getJson<ParameterGridResponse>(`/runs/${encodeURIComponent(runId)}/parameter-grid`),
+
+  getCostSensitivity: (runId: string): Promise<CostSensitivityResponse> =>
+    getJson<CostSensitivityResponse>(`/runs/${encodeURIComponent(runId)}/cost-sensitivity`),
+
+  getStress: (runId: string): Promise<StressResponse> =>
+    getJson<StressResponse>(`/runs/${encodeURIComponent(runId)}/stress`),
+
+  getRejectedOrders: (runId: string, limit = 500): Promise<RejectedOrdersResponse> =>
+    getJson<RejectedOrdersResponse>(
+      `/runs/${encodeURIComponent(runId)}/rejected-orders${buildQueryString({ limit })}`,
+    ),
+
+  getQuality: (
+    runId: string,
+    opts?: DateFilterParams & { limit?: number; offset?: number },
+  ): Promise<QualityResponse> => {
+    const qs = buildQueryString({
+      from: opts?.from,
+      to: opts?.to,
+      limit: opts?.limit ?? 5000,
+      offset: opts?.offset ?? 0,
+    });
+    return getJson<QualityResponse>(`/runs/${encodeURIComponent(runId)}/quality${qs}`);
+  },
+
+  getQualityAnomalies: (
+    runId: string,
+    opts?: DateFilterParams & { checkName?: string | null; limit?: number; offset?: number },
+  ): Promise<QualityAnomaliesResponse> => {
+    const qs = buildQueryString({
+      from: opts?.from,
+      to: opts?.to,
+      check_name: opts?.checkName,
+      limit: opts?.limit ?? 200,
+      offset: opts?.offset ?? 0,
+    });
+    return getJson<QualityAnomaliesResponse>(
+      `/runs/${encodeURIComponent(runId)}/quality/anomalies${qs}`,
+    );
+  },
+
+  listReports: (runId: string): Promise<ReportListResponse> =>
+    getJson<ReportListResponse>(`/runs/${encodeURIComponent(runId)}/reports`),
+
+  getReport: (runId: string, reportName: string): Promise<ReportContentResponse> =>
+    getJson<ReportContentResponse>(
+      `/runs/${encodeURIComponent(runId)}/reports/${encodeURIComponent(reportName)}`,
+    ),
+
+  getPaperStatus: (
+    runId: string,
+    compareRunId?: string | null,
+  ): Promise<PaperStatusResponse> =>
+    getJson<PaperStatusResponse>(
+      `/runs/${encodeURIComponent(runId)}/paper/status${buildQueryString({ compare: compareRunId })}`,
+    ),
 };

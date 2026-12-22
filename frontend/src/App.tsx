@@ -21,6 +21,18 @@ const TradeInspectorPage = lazy(() =>
 const AttributionPage = lazy(() =>
   import("./views/AttributionPage").then((m) => ({ default: m.AttributionPage })),
 );
+const MarketStructurePage = lazy(() =>
+  import("./views/MarketStructurePage").then((m) => ({ default: m.MarketStructurePage })),
+);
+const RobustnessPage = lazy(() =>
+  import("./views/RobustnessPage").then((m) => ({ default: m.RobustnessPage })),
+);
+const DataQualityPage = lazy(() =>
+  import("./views/DataQualityPage").then((m) => ({ default: m.DataQualityPage })),
+);
+const PaperTradingPage = lazy(() =>
+  import("./views/PaperTradingPage").then((m) => ({ default: m.PaperTradingPage })),
+);
 
 export function App() {
   const view = useDashboardStore((s) => s.view);
@@ -98,6 +110,14 @@ export function App() {
             <TradeInspectorPage activeRun={activeRun} />
           ) : view === "attribution" ? (
             <AttributionPage activeRun={activeRun} />
+          ) : view === "structure" ? (
+            <MarketStructurePage activeRun={activeRun} />
+          ) : view === "robustness" ? (
+            <RobustnessPage activeRun={activeRun} />
+          ) : view === "quality" ? (
+            <DataQualityPage activeRun={activeRun} />
+          ) : view === "paper" ? (
+            <PaperTradingPage activeRun={activeRun} runs={runs} />
           ) : (
             <PlaceholderPage viewId={view} />
           )}

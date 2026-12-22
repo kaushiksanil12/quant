@@ -103,6 +103,13 @@ export interface MetricScopeRecord {
   total_costs_with_slippage_inr: number | null;
 }
 
+export interface DistributionBin {
+  label: string;
+  bin_min: number;
+  bin_max: number;
+  count: number;
+}
+
 export interface BootstrapCiBand {
   metric: string;
   point_estimate: number | null;
@@ -112,6 +119,7 @@ export interface BootstrapCiBand {
   n_bootstrap: number;
   block_length: number;
   source: "metadata" | "computed_daily_block_bootstrap";
+  histogram_bins?: DistributionBin[];
 }
 
 export interface DsrAssumptionRow {
@@ -480,6 +488,129 @@ export interface AttributionResponse {
   yearly: YearlyAttributionRow[];
   cost_by_type?: Record<string, number>;
   cost_by_type_yearly?: YearlyCostBreakdownRow[];
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface QualitySummary {
+  total_days: number;
+  passed_days: number;
+  failed_days: number;
+  parity_flagged_days: number;
+  mean_iv_solver_failure_rate: number | null;
+  max_iv_solver_failure_rate: number | null;
+}
+
+export interface QualityResponse {
+  run_id: string;
+  available: boolean;
+  total_days: number;
+  offset: number;
+  limit: number;
+  summary: QualitySummary | null;
+  missing_optional_columns: string[];
+  rows: Record<string, string | number | boolean | null>[];
+  cache_freshness?: Record<string, unknown> | null;
+  empty_state_message: string | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface QualityAnomaliesResponse {
+  run_id: string;
+  available: boolean;
+  total_anomalies: number;
+  offset: number;
+  limit: number;
+  check_counts: Record<string, number>;
+  rows: Record<string, string | number | boolean | null>[];
+  empty_state_message: string | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface ParameterGridResponse {
+  run_id: string;
+  available: boolean;
+  is_in_sample: boolean;
+  in_sample_label: string;
+  rows: Record<string, string | number | boolean | null>[];
+  missing_optional_columns: string[];
+  empty_state_message: string | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface CostSensitivityResponse {
+  run_id: string;
+  available: boolean;
+  rows: Record<string, string | number | boolean | null>[];
+  missing_optional_columns: string[];
+  empty_state_message: string | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface StressResponse {
+  run_id: string;
+  available: boolean;
+  rows: Record<string, string | number | boolean | null>[];
+  missing_optional_columns: string[];
+  empty_state_message: string | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface RejectedOrdersResponse {
+  run_id: string;
+  available: boolean;
+  total_rejected: number;
+  offset: number;
+  limit: number;
+  reason_counts: Record<string, number>;
+  rows: Record<string, string | number | boolean | null>[];
+  missing_optional_columns: string[];
+  empty_state_message: string | null;
+  banners: BannerMessage[];
+  footer_disclaimer: string;
+}
+
+export interface ReportListResponse {
+  run_id: string;
+  reports: string[];
+}
+
+export interface ReportContentResponse {
+  run_id: string;
+  report_name: string;
+  content_markdown: string;
+}
+
+export interface KillSwitchLimits {
+  strategy_id: string;
+  registration_date: string | null;
+  sample_status: string;
+  min_closed_trades: number;
+  min_calendar_weeks: number;
+  max_drawdown_pct: number;
+  min_spread_adjusted_net_pnl_inr: number;
+  max_consecutive_stop_losses: number;
+  max_forced_margin_shortfalls: number;
+  max_p75_fut_spread_bps: number | null;
+  max_p75_opt_spread_bps: number | null;
+}
+
+export interface PaperStatusResponse {
+  run_id: string;
+  is_paper_run: boolean;
+  has_paper_data: boolean;
+  kill_switches: KillSwitchLimits | null;
+  cost_placeholder_spreads: Record<string, string | number | boolean | null>;
+  observed_spread_summary: Record<string, string | number | boolean | null>[];
+  spread_calibration_report: Record<string, unknown>;
+  paper_vs_backtest: Record<string, string | number | boolean | null>[];
+  compare_run_id: string | null;
+  empty_state_message: string | null;
   banners: BannerMessage[];
   footer_disclaimer: string;
 }
