@@ -605,6 +605,8 @@ def export_dashboard_artifacts(
     _atomic_write_parquet(eq_path, eq_df)
     _atomic_write_parquet(tl_path, tl_df)
     _atomic_write_parquet(metrics_path, metrics_df)
+    if export_dir != state_dir and trades_path.exists():
+        _atomic_write_parquet(export_dir / "trades.parquet", trades_df)
 
     cost_cfg = load_cost_config(warn_on_placeholder=False)
     any_placeholder = any(v.is_placeholder for v in cost_cfg.versions)
@@ -621,7 +623,7 @@ def export_dashboard_artifacts(
     _atomic_write_text(meta_path, json.dumps(metadata, indent=2))
     logger.info(
         "Exported dashboard artifacts to %s (days=%d, trade_rows=%d).",
-        state_dir,
+        export_dir,
         eq_df.height,
         tl_df.height,
     )

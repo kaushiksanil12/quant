@@ -27,6 +27,7 @@ from paper_runner.paper_broker import (
     PaperTradeResult,
 )
 from paper_runner.replay import ReplayStrategyHook, ReplaySummary, replay_saved_ticks
+from paper_runner.smoke_strategy import SmokeLongAtmConfig, SmokeLongAtmStrategy
 
 __all__ = [
     "DashboardExportPaths",
@@ -40,6 +41,8 @@ __all__ = [
     "PaperTradeResult",
     "ReplayStrategyHook",
     "ReplaySummary",
+    "SmokeLongAtmConfig",
+    "SmokeLongAtmStrategy",
     "build_arg_parser",
     "build_paper_equity_curve_frame",
     "build_paper_trade_log_frame",

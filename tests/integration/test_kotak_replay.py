@@ -694,3 +694,133 @@ def test_dashboard_export_compatible_with_dashboard_api(tmp_path: Path) -> None:
     assert t_json["total_trades"] == 2
     assert all(row["period_tag"] == "paper" for row in t_json["trades"])
     assert all(row["is_closed"] for row in t_json["trades"])
+
+
+def test_smoke_long_atm_round_trip_and_export_copies_trades(tmp_path: Path) -> None:
+    """SmokeLongAtmStrategy buys ATM CE at ask, exits on hold timeout, exports trades.parquet."""
+    from paper_runner.smoke_strategy import SmokeLongAtmConfig, SmokeLongAtmStrategy
+
+    trade_day = date(2026, 4, 8)
+    front_exp = date(2026, 4, 9)
+    next_exp = date(2026, 4, 16)
+    base = datetime(2026, 4, 8, 10, 0, 0)
+    ticks = [
+        _spot_tick(base, 24500.0, seq=1),
+        # Next expiry ignored because target_expiry=front_exp
+        _opt_tick(
+            base + timedelta(seconds=1),
+            token="NEXT1",
+            symbol="NIFTY16APR24500CE",
+            option_type="CE",
+            strike=24500.0,
+            expiry=next_exp,
+            lot_size=65,
+            bid=120.0,
+            ask=121.0,
+            spot=24500.0,
+            seq=2,
+        ),
+        # Wide spread ignored (> 250 bps)
+        _opt_tick(
+            base + timedelta(seconds=2),
+            token="WIDE1",
+            symbol="NIFTY09APR24500CE",
+            option_type="CE",
+            strike=24500.0,
+            expiry=front_exp,
+            lot_size=65,
+            bid=90.0,
+            ask=100.0,
+            spot=24500.0,
+            seq=3,
+        ),
+        # Valid tight ATM CE -> BUY @ ask=50.50
+        _opt_tick(
+            base + timedelta(seconds=3),
+            token="ATM1",
+            symbol="NIFTY09APR24500CE",
+            option_type="CE",
+            strike=24500.0,
+            expiry=front_exp,
+            lot_size=65,
+            bid=50.0,
+            ask=50.5,
+            spot=24500.0,
+            seq=4,
+        ),
+        # Still inside hold window -> hold
+        _opt_tick(
+            base + timedelta(seconds=10),
+            token="ATM1",
+            symbol="NIFTY09APR24500CE",
+            option_type="CE",
+            strike=24500.0,
+            expiry=front_exp,
+            lot_size=65,
+            bid=51.0,
+            ask=51.5,
+            spot=24505.0,
+            seq=5,
+        ),
+        # Past hold_seconds=20 -> SELL @ bid=52.00
+        _opt_tick(
+            base + timedelta(seconds=25),
+            token="ATM1",
+            symbol="NIFTY09APR24500CE",
+            option_type="CE",
+            strike=24500.0,
+            expiry=front_exp,
+            lot_size=65,
+            bid=52.0,
+            ask=52.5,
+            spot=24510.0,
+            seq=6,
+        ),
+        # Subsequent tick must NOT reopen because max_round_trips=1
+        _opt_tick(
+            base + timedelta(seconds=40),
+            token="ATM1",
+            symbol="NIFTY09APR24500CE",
+            option_type="CE",
+            strike=24500.0,
+            expiry=front_exp,
+            lot_size=65,
+            bid=52.0,
+            ask=52.5,
+            spot=24510.0,
+            seq=7,
+        ),
+    ]
+    store = TickParquetStore(tmp_path / "ticks")
+    store.append_ticks(ticks)
+
+    state_dir = tmp_path / "paper_state"
+    export_dir = tmp_path / "gold_paper_live"
+    broker = PaperOptionsBroker.load_or_create(
+        broker_config=KotakPaperBrokerConfig(starting_cash_inr=100_000.0),
+        state_dir=state_dir,
+        dashboard_export_dir=export_dir,
+        warn_on_placeholder_costs=False,
+    )
+    hook = SmokeLongAtmStrategy(
+        SmokeLongAtmConfig(
+            option_type="CE",
+            lots=1,
+            max_round_trips=1,
+            hold_seconds=20.0,
+            target_expiry=front_exp,
+        )
+    )
+    summary = replay_saved_ticks(store, broker, strategy_hook=hook, trade_date=trade_day)
+    assert summary.fills_executed == 2
+    assert summary.rejected_requests == 0
+    assert not broker.open_positions
+    assert broker.fills[0].side == "BUY"
+    assert broker.fills[0].fill_price == pytest.approx(50.5)
+    assert broker.fills[1].side == "SELL"
+    assert broker.fills[1].fill_price == pytest.approx(52.0)
+    assert (export_dir / "trades.parquet").exists()
+    assert (export_dir / "trade_log.parquet").exists()
+    assert (export_dir / "equity_curve.parquet").exists()
+    assert broker.realized_gross_pnl_inr == pytest.approx((52.0 - 50.5) * 65.0)
+

@@ -37,6 +37,7 @@ from adapters_kotak.scrip_master import (
 from adapters_kotak.storage import MarketTick, TickParquetStore
 from paper_runner.paper_broker import EodReport, PaperOptionsBroker
 from paper_runner.replay import ReplayStrategyHook, replay_saved_ticks
+from paper_runner.smoke_strategy import SmokeLongAtmConfig, SmokeLongAtmStrategy
 from spreads.config import load_spreads_config
 from spreads.sampler import persist_spread_artifacts
 
@@ -302,6 +303,7 @@ async def run_live_session(
     duration_seconds: float | None = None,
     force_refresh_scrip_master: bool = False,
     force_login: bool = False,
+    skip_backfill: bool = False,
     strategy_hook: ReplayStrategyHook | None = None,
     stop_event: asyncio.Event | None = None,
 ) -> EodReport:
@@ -349,7 +351,7 @@ async def run_live_session(
         )
 
     tick_store = TickParquetStore(config.data_paths.ticks_dir)
-    if config.backfill_intraday_candles:
+    if config.backfill_intraday_candles and not skip_backfill:
         existing_candles = tick_store.load_candles(today)
         backfill = backfill_today_candles(
             client,
@@ -414,6 +416,22 @@ async def run_live_session(
         await asyncio.sleep(seconds)
         active_stop.set()
 
+    if isinstance(strategy_hook, SmokeLongAtmStrategy):
+        ws_start_ist = datetime.now(IST_ZONE).replace(tzinfo=None)
+        target_exp = initial_universe.nearest_expiry if initial_universe is not None else None
+        entry_cutoff = None
+        force_exit = None
+        if duration_seconds is not None and duration_seconds > 12.0:
+            force_exit = ws_start_ist + timedelta(seconds=max(5.0, duration_seconds - 8.0))
+            entry_cutoff = ws_start_ist + timedelta(
+                seconds=max(5.0, duration_seconds - strategy_hook.config.hold_seconds - 10.0)
+            )
+        strategy_hook.configure_session_window(
+            target_expiry=target_exp,
+            entry_cutoff_ist=entry_cutoff,
+            force_exit_after_ist=force_exit,
+        )
+
     timer_task: asyncio.Task[None] | None = None
     if duration_seconds is not None and duration_seconds > 0.0:
         timer_task = asyncio.create_task(_timer_stopper(duration_seconds))
@@ -423,6 +441,17 @@ async def run_live_session(
     finally:
         if timer_task is not None and not timer_task.done():
             timer_task.cancel()
+
+    if isinstance(strategy_hook, SmokeLongAtmStrategy) and broker.open_positions:
+        close_ist = datetime.now(IST_ZONE).replace(tzinfo=None)
+        for close_req in strategy_hook.build_force_close_requests(broker):
+            res = broker.submit_trade(close_req, as_of_ist=close_ist)
+            logger.info(
+                "SmokeLongAtmStrategy shutdown close token=%s accepted=%s (%s).",
+                close_req.instrument_token,
+                res.accepted,
+                res.reason,
+            )
 
     if tick_store.has_ticks(today):
         spreads_cfg = load_spreads_config()
@@ -539,6 +568,38 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Ignore any cached same-day session_state.json and force fresh TOTP + MPIN login.",
     )
+    parser.add_argument(
+        "--strategy",
+        choices=("none", "smoke_long_atm"),
+        default="none",
+        help=(
+            "Paper strategy hook: 'none' (capture/MTM only) or 'smoke_long_atm' "
+            "(SMOKE_TEST_NOT_STRATEGY_EDGE long-only ATM option round-trip)."
+        ),
+    )
+    parser.add_argument(
+        "--smoke-option-type",
+        choices=("CE", "PE"),
+        default="CE",
+        help="Option type for --strategy smoke_long_atm (default: CE).",
+    )
+    parser.add_argument(
+        "--smoke-hold-seconds",
+        type=float,
+        default=25.0,
+        help="Seconds to hold before exiting in --strategy smoke_long_atm (default: 25).",
+    )
+    parser.add_argument(
+        "--skip-backfill",
+        action="store_true",
+        help="Skip 1-minute candle backfill for faster live smoke-test startup.",
+    )
+    parser.add_argument(
+        "--smoke-max-trades",
+        type=int,
+        default=1,
+        help="Maximum round-trip trades for --strategy smoke_long_atm (default: 1).",
+    )
     return parser
 
 
@@ -624,6 +685,16 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
+    strategy_hook: ReplayStrategyHook | None = None
+    if args.strategy == "smoke_long_atm":
+        strategy_hook = SmokeLongAtmStrategy(
+            SmokeLongAtmConfig(
+                option_type=args.smoke_option_type,
+                hold_seconds=args.smoke_hold_seconds,
+                max_round_trips=args.smoke_max_trades,
+            )
+        )
+
     if args.live:
         logger.info("\n%s", format_auth_matrix_summary())
         report = asyncio.run(
@@ -633,10 +704,16 @@ def main(argv: list[str] | None = None) -> int:
                 duration_seconds=args.duration_seconds,
                 force_refresh_scrip_master=args.refresh_scrip_master,
                 force_login=args.force_login,
+                skip_backfill=args.skip_backfill,
+                strategy_hook=strategy_hook,
             )
         )
     else:
-        report = run_offline_replay_cli(config=cfg, replay_date=args.replay_date)
+        report = run_offline_replay_cli(
+            config=cfg,
+            replay_date=args.replay_date,
+            strategy_hook=strategy_hook,
+        )
 
     logger.info("\n%s", format_eod_report_summary(report))
     return 0
