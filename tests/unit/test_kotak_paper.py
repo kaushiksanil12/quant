@@ -1494,3 +1494,143 @@ def test_tick_store_loads_legacy_l1_and_depth_partitions(tmp_path: Path) -> None
     assert combined.height == 2
     assert combined.get_column("depth_level").to_list() == [4, 8]
 
+
+def test_tick_store_chunked_append_and_compact_day(tmp_path: Path) -> None:
+    """append_ticks writes O(1) part chunks; compact_day merges legacy + chunks via sink."""
+    import polars as pl
+
+    from adapters_kotak.storage import MarketTick
+
+    d = date(2026, 4, 8)
+    store = TickParquetStore(tmp_path / "ticks")
+    assert not store.has_ticks(d)
+
+    # Seed 3 separate chunk flushes — canonical ticks.parquet must NOT be rewritten yet.
+    for seq in (1, 2, 3):
+        store.append_ticks(
+            [
+                MarketTick(
+                    received_at_ist=datetime(2026, 4, 8, 10, 0, seq),
+                    exchange_time_ist=datetime(2026, 4, 8, 10, 0, seq),
+                    trade_date=d,
+                    instrument_kind="OPTION",
+                    exchange_segment="nse_fo",
+                    instrument_token="1003",
+                    trading_symbol="NIFTY09APR24500CE",
+                    expiry_date=date(2026, 4, 9),
+                    strike_price=24500.0,
+                    option_type="CE",
+                    lot_size=65,
+                    ltp=120.0 + seq,
+                    bid=119.9 + seq,
+                    bid_qty=65,
+                    ask=120.1 + seq,
+                    ask_qty=65,
+                    depth_level=8,
+                    sequence_no=seq,
+                )
+            ]
+        )
+
+    assert not store.tick_path(d).exists()
+    assert store.has_ticks(d)
+    assert store.list_tick_dates() == [d]
+    assert len(list(store.parts_dir(d).glob("part-*.parquet"))) == 3
+    loaded_before = store.load_ticks(d)
+    assert loaded_before.height == 3
+    assert loaded_before.get_column("sequence_no").to_list() == [1, 2, 3]
+
+    # Seed a legacy L1-only ticks.parquet alongside uncompacted chunks and compact cleanly.
+    pl.DataFrame(
+        [
+            {
+                "received_at_ist": datetime(2026, 4, 8, 9, 59, 0),
+                "exchange_time_ist": datetime(2026, 4, 8, 9, 59, 0),
+                "has_exchange_time": True,
+                "trade_date": d,
+                "instrument_kind": "OPTION",
+                "exchange_segment": "nse_fo",
+                "instrument_token": "1003",
+                "trading_symbol": "NIFTY09APR24500CE",
+                "expiry_date": date(2026, 4, 9),
+                "strike_price": 24500.0,
+                "option_type": "CE",
+                "lot_size": 65,
+                "ltp": 119.0,
+                "bid": 118.9,
+                "bid_qty": 65,
+                "ask": 119.1,
+                "ask_qty": 65,
+                "volume": 100,
+                "open_interest": 200,
+                "spot_at_tick": 24500.0,
+                "sequence_no": 0,
+            }
+        ]
+    ).write_parquet(store.tick_path(d))
+
+    compacted = store.compact_day(d)
+    assert compacted == store.tick_path(d)
+    assert store.tick_path(d).exists()
+    assert not store.parts_dir(d).exists()
+    loaded_after = store.load_ticks(d)
+    assert loaded_after.height == 4
+    assert loaded_after.get_column("sequence_no").to_list() == [0, 1, 2, 3]
+    assert loaded_after.get_column("depth_level").to_list() == [4, 8, 8, 8]
+
+
+def test_feed_runner_flushes_in_thread_and_compacts_on_clean_shutdown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_flush_buffer offloads append_ticks via asyncio.to_thread; clean stop compacts day."""
+    called_via_thread: list[str] = []
+    real_to_thread = asyncio.to_thread
+
+    async def _spy_to_thread(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+        called_via_thread.append(getattr(func, "__name__", repr(func)))
+        return await real_to_thread(func, *args, **kwargs)
+
+    monkeypatch.setattr("adapters_kotak.feed.asyncio.to_thread", _spy_to_thread)
+
+    stop_event = asyncio.Event()
+    t_base = 1775620200
+    msg = _make_sfeed_scrip(
+        token="1003",
+        symbol="NIFTY09APR24500CE",
+        ltp=150.0,
+        bid=149.9,
+        ask=150.1,
+        ts_epoch=t_base + 1,
+    )
+    ws = _MockWebSocket([msg], fail_after=False, stop_event=stop_event)
+    fake_sdk = _MockFakeSdk(csv_text=_sample_nse_fo_csv(), ws_sequence=[ws])
+    creds = load_kotak_credentials(env_path=_make_dummy_env_creds(tmp_path), environ={})
+    client = KotakDataOnlyClient(creds, sdk_client=fake_sdk)
+    client.authenticate_2fa(totp="123456")
+
+    cfg = KotakPaperConfig(
+        data_paths=KotakPaperDataPathsConfig(
+            scrip_master_dir=tmp_path / "scrip",
+            ticks_dir=tmp_path / "ticks",
+            paper_state_dir=tmp_path / "paper",
+        ),
+        ws_max_reconnect_attempts=0,
+        quote_level="depth",
+    )
+    store = TickParquetStore(cfg.data_paths.ticks_dir)
+    runner = KotakMarketFeedRunner(
+        client=client,
+        config=cfg,
+        scrip_df=parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv()),
+        tick_store=store,
+        trade_date=date(2026, 4, 8),
+        initial_spot=24500.0,
+        clock_fn=lambda: datetime(2026, 4, 8, 9, 20, 1),
+    )
+    assert asyncio.run(runner.run(stop_event=stop_event)) == 1
+    assert "append_ticks" in called_via_thread
+    assert "compact_day" in called_via_thread
+    assert store.tick_path(date(2026, 4, 8)).exists()
+    assert not store.parts_dir(date(2026, 4, 8)).exists()
+

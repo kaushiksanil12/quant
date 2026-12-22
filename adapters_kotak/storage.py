@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import time
 from collections.abc import Iterator, Sequence
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -113,24 +115,40 @@ def _atomic_write_parquet(path: Path, df: pl.DataFrame) -> None:
     tmp.replace(path)
 
 
+_OPTIONAL_TICK_DEFAULTS: dict[str, Any] = {
+    "bid_orders": 0,
+    "ask_orders": 0,
+    "depth_level": 4,
+    "depth_bids_json": None,
+    "depth_asks_json": None,
+}
+
+
 def _align_tick_schema(df: pl.DataFrame) -> pl.DataFrame:
     """Backfill optional depth columns with defaults when reading legacy L1-only Parquet files."""
     if df.is_empty():
         return empty_tick_frame()
     missing_exprs: list[pl.Expr] = []
-    defaults: dict[str, Any] = {
-        "bid_orders": 0,
-        "ask_orders": 0,
-        "depth_level": 4,
-        "depth_bids_json": None,
-        "depth_asks_json": None,
-    }
     for col, dtype in KOTAK_TICK_POLARS_SCHEMA.items():
         if col not in df.columns:
-            missing_exprs.append(pl.lit(defaults.get(col)).cast(dtype).alias(col))
+            missing_exprs.append(pl.lit(_OPTIONAL_TICK_DEFAULTS.get(col)).cast(dtype).alias(col))
     if missing_exprs:
         df = df.with_columns(missing_exprs)
     return df.select(list(KOTAK_TICK_POLARS_SCHEMA.keys()))
+
+
+def _scan_aligned_tick_file(path: Path) -> pl.LazyFrame:
+    """Build a schema-aligned lazy scan without eagerly loading the Parquet file into memory."""
+    lf = pl.scan_parquet(path)
+    existing_cols = set(lf.collect_schema().names())
+    missing_exprs = [
+        pl.lit(_OPTIONAL_TICK_DEFAULTS.get(col)).cast(dtype).alias(col)
+        for col, dtype in KOTAK_TICK_POLARS_SCHEMA.items()
+        if col not in existing_cols
+    ]
+    if missing_exprs:
+        lf = lf.with_columns(missing_exprs)
+    return lf.select(list(KOTAK_TICK_POLARS_SCHEMA.keys()))
 
 
 class TickParquetStore:
@@ -138,35 +156,84 @@ class TickParquetStore:
 
     def __init__(self, base_dir: Path) -> None:
         self.base_dir = base_dir
+        self._part_counters: dict[date, int] = {}
 
     def tick_path(self, trade_date: date) -> Path:
-        """Return the Parquet file path for one trading day's ticks."""
+        """Return the compacted canonical Parquet file path for one trading day's ticks."""
         return self.base_dir / f"date={trade_date.isoformat()}" / "ticks.parquet"
+
+    def parts_dir(self, trade_date: date) -> Path:
+        """Return the append-only chunk directory for one trading day's ticks."""
+        return self.base_dir / f"date={trade_date.isoformat()}" / "parts"
+
+    def has_ticks(self, trade_date: date) -> bool:
+        """Return True if either a compacted file or any chunk part exists for ``trade_date``."""
+        if self.tick_path(trade_date).exists():
+            return True
+        pdir = self.parts_dir(trade_date)
+        return pdir.exists() and any(pdir.glob("*.parquet"))
+
+    def _next_part_path(self, trade_date: date) -> Path:
+        pdir = self.parts_dir(trade_date)
+        if trade_date not in self._part_counters:
+            max_idx = 0
+            if pdir.exists():
+                for existing in pdir.glob("part-*.parquet"):
+                    prefix = existing.stem.split("-", 2)
+                    if len(prefix) >= 2 and prefix[1].isdigit():
+                        max_idx = max(max_idx, int(prefix[1]))
+            self._part_counters[trade_date] = max_idx
+        self._part_counters[trade_date] += 1
+        seq = self._part_counters[trade_date]
+        return pdir / f"part-{seq:06d}-{time.time_ns()}.parquet"
 
     def candle_path(self, trade_date: date) -> Path:
         """Return the Parquet file path for one trading day's 1-minute candles."""
         return self.base_dir / f"date={trade_date.isoformat()}" / "candles_1min.parquet"
 
     def append_ticks(self, ticks: Sequence[MarketTick]) -> list[Path]:
-        """Persist ticks atomically into date-partitioned Parquet files."""
+        """Persist ticks in O(1) append-only chunk Parquet files (no full-file rewrites)."""
         if not ticks:
             return []
         batch_df = ticks_to_frame(ticks)
         written: list[Path] = []
         for (partition_date,), part_df in batch_df.group_by(["trade_date"], maintain_order=True):
             assert isinstance(partition_date, date)
-            out_path = self.tick_path(partition_date)
-            if out_path.exists():
-                existing = _align_tick_schema(pl.read_parquet(out_path))
-                merged = (
-                    pl.concat([existing, part_df], how="vertical")
-                    .sort(["received_at_ist", "sequence_no"])
-                )
-            else:
-                merged = part_df.sort(["received_at_ist", "sequence_no"])
-            _atomic_write_parquet(out_path, merged)
-            written.append(out_path)
+            part_path = self._next_part_path(partition_date)
+            _atomic_write_parquet(part_path, part_df.sort(["received_at_ist", "sequence_no"]))
+            written.append(part_path)
         return written
+
+    def compact_day(self, trade_date: date) -> Path | None:
+        """Compact ``parts/*.parquet`` (and any prior ``ticks.parquet``) via streaming sink."""
+        out_path = self.tick_path(trade_date)
+        pdir = self.parts_dir(trade_date)
+        part_files = sorted(pdir.glob("*.parquet")) if pdir.exists() else []
+        if not part_files:
+            return out_path if out_path.exists() else None
+
+        sources: list[Path] = []
+        if out_path.exists():
+            sources.append(out_path)
+        sources.extend(part_files)
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = out_path.with_suffix(".parquet.compact.tmp")
+        lazy_frames = [_scan_aligned_tick_file(p) for p in sources]
+        (
+            pl.concat(lazy_frames, how="vertical")
+            .sort(["received_at_ist", "sequence_no"])
+            .sink_parquet(tmp_path)
+        )
+        tmp_path.replace(out_path)
+        for p in part_files:
+            with contextlib.suppress(OSError):
+                p.unlink()
+        with contextlib.suppress(OSError):
+            pdir.rmdir()
+        self._part_counters.pop(trade_date, None)
+        logger.info("Compacted %d tick chunk(s) into %s.", len(part_files), out_path)
+        return out_path
 
     def save_candles(self, candles_df: pl.DataFrame) -> list[Path]:
         """Persist 1-minute candle bars atomically per ``trade_date`` partition."""
@@ -190,12 +257,14 @@ class TickParquetStore:
         return written
 
     def list_tick_dates(self) -> list[date]:
-        """List all trading dates currently persisted in Parquet partitions."""
+        """List all trading dates currently persisted (compacted file or uncompacted chunks)."""
         if not self.base_dir.exists():
             return []
         dates: list[date] = []
         for child in sorted(self.base_dir.glob("date=*")):
-            if (child / "ticks.parquet").exists():
+            pdir = child / "parts"
+            has_parts = pdir.exists() and any(pdir.glob("*.parquet"))
+            if (child / "ticks.parquet").exists() or has_parts:
                 suffix = child.name.removeprefix("date=")
                 try:
                     dates.append(date.fromisoformat(suffix))
@@ -203,20 +272,28 @@ class TickParquetStore:
                     continue
         return sorted(dates)
 
-    def load_ticks(self, trade_date: date | None = None) -> pl.DataFrame:
-        """Load saved ticks for one date or across all available date partitions."""
-        if trade_date is not None:
-            path = self.tick_path(trade_date)
-            if not path.exists():
-                return empty_tick_frame()
-            return _align_tick_schema(pl.read_parquet(path)).sort(
-                ["received_at_ist", "sequence_no"]
-            )
-
-        files = sorted(self.base_dir.glob("date=*/ticks.parquet"))
+    def _load_day_ticks(self, trade_date: date) -> pl.DataFrame:
+        files: list[Path] = []
+        compacted = self.tick_path(trade_date)
+        if compacted.exists():
+            files.append(compacted)
+        pdir = self.parts_dir(trade_date)
+        if pdir.exists():
+            files.extend(sorted(pdir.glob("*.parquet")))
         if not files:
             return empty_tick_frame()
         frames = [_align_tick_schema(pl.read_parquet(f)) for f in files]
+        return pl.concat(frames, how="vertical").sort(["received_at_ist", "sequence_no"])
+
+    def load_ticks(self, trade_date: date | None = None) -> pl.DataFrame:
+        """Load saved ticks for one date or across all available date partitions."""
+        if trade_date is not None:
+            return self._load_day_ticks(trade_date)
+
+        dates = self.list_tick_dates()
+        if not dates:
+            return empty_tick_frame()
+        frames = [self._load_day_ticks(d) for d in dates]
         return pl.concat(frames, how="vertical").sort(["received_at_ist", "sequence_no"])
 
     def load_candles(self, trade_date: date) -> pl.DataFrame:

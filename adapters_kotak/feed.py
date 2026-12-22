@@ -255,6 +255,7 @@ class KotakMarketFeedRunner:
         on_tick: TickCallback | None = None,
         clock_fn: Callable[[], datetime] | None = None,
         batch_flush_size: int | None = None,
+        compact_on_close: bool = True,
         max_outer_reconnects: int | None = None,
         reconnect_delay_override: float | None = None,
     ) -> None:
@@ -269,6 +270,8 @@ class KotakMarketFeedRunner:
         self._on_tick = on_tick
         resolved_flush = config.batch_flush_size if batch_flush_size is None else batch_flush_size
         self._batch_flush_size = max(1, resolved_flush)
+        self._compact_on_close = compact_on_close
+        self._written_dates: set[date] = set()
         self._max_outer_reconnects = (
             config.ws_max_reconnect_attempts
             if max_outer_reconnects is None
@@ -325,7 +328,14 @@ class KotakMarketFeedRunner:
             return
         to_write = list(self._buffer)
         self._buffer.clear()
-        self._tick_store.append_ticks(to_write)
+        self._written_dates.update(t.trade_date for t in to_write)
+        await asyncio.to_thread(self._tick_store.append_ticks, to_write)
+
+    async def _compact_written_dates(self) -> None:
+        if not self._compact_on_close or not self._written_dates:
+            return
+        for dt in sorted(self._written_dates):
+            await asyncio.to_thread(self._tick_store.compact_day, dt)
 
     async def _emit_tick(self, tick: MarketTick) -> None:
         self._buffer.append(tick)
@@ -564,4 +574,6 @@ class KotakMarketFeedRunner:
                     continue
 
         await self._flush_buffer()
+        if stop.is_set():
+            await self._compact_written_dates()
         return self.total_ticks_captured

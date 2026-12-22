@@ -424,7 +424,7 @@ async def run_live_session(
         if timer_task is not None and not timer_task.done():
             timer_task.cancel()
 
-    if tick_store.tick_path(today).exists():
+    if tick_store.has_ticks(today):
         spreads_cfg = load_spreads_config()
         persist_spread_artifacts(
             tick_store,
