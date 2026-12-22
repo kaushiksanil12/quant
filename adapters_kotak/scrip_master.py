@@ -78,10 +78,14 @@ def _pick_first_column(columns: set[str], candidates: tuple[str, ...]) -> str | 
     return None
 
 
+NSE_EPOCH_OFFSET_SECONDS = 315_532_800  # 1980-01-01T00:00:00Z - 1970-01-01T00:00:00Z
+
+
 def _parse_expiry_value(
     raw_value: Any,
     *,
     epoch_tz: Literal["UTC", "IST"] = "UTC",
+    epoch_base: Literal["unix1970", "nse1980"] = "unix1970",
 ) -> date:
     if raw_value is None:
         raise ScripMasterError("Encountered null pExpiryDate in scrip master.")
@@ -91,6 +95,8 @@ def _parse_expiry_value(
 
     try:
         epoch = float(text)
+        if epoch_base == "nse1980":
+            epoch += NSE_EPOCH_OFFSET_SECONDS
         tz = UTC if epoch_tz == "UTC" else IST_ZONE
         return datetime.fromtimestamp(epoch, tz=tz).date()
     except ValueError:
@@ -120,6 +126,7 @@ def parse_nse_fo_scrip_master_csv(
     default_exchange_segment: str = "nse_fo",
     include_futures: bool = False,
     expiry_epoch_tz: Literal["UTC", "IST"] = "UTC",
+    expiry_epoch_base: Literal["nse1980", "unix1970"] = "nse1980",
 ) -> pl.DataFrame:
     """Parse and validate Kotak Neo ``nse_fo`` CSV into typed normalized Polars rows."""
     if not csv_text.strip():
@@ -245,7 +252,11 @@ def parse_nse_fo_scrip_master_csv(
             trading_symbol=str(row["pTrdSymbol"]).strip(),
             underlying_symbol=target_symbol,
             option_type=opt_type,
-            expiry_date=_parse_expiry_value(row["pExpiryDate"], epoch_tz=expiry_epoch_tz),
+            expiry_date=_parse_expiry_value(
+                row["pExpiryDate"],
+                epoch_tz=expiry_epoch_tz,
+                epoch_base=expiry_epoch_base,
+            ),
             strike_price=round(strike_inr, 4),
             lot_size=lot_size,
             tick_size=tick_size,

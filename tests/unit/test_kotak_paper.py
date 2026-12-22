@@ -171,7 +171,10 @@ def test_live_runner_authenticates_2fa_before_rest_and_captures_base_url(
     """Runner executes 2FA first (resolving data_center + base_url) before scrip_master/REST."""
     from paper_runner.cli import run_live_session
 
-    future_exp_ts = int(datetime(date.today().year + 1, 1, 29, tzinfo=UTC).timestamp())
+    # Live Kotak nse_fo CSV uses NSE 1980 epoch seconds (subtract 315_532_800 from Unix epoch).
+    future_exp_ts = (
+        int(datetime(date.today().year + 1, 1, 29, tzinfo=UTC).timestamp()) - 315_532_800
+    )
     header = (
         "pSymbol, pTrdSymbol, pSymbolName, pOptionType, "
         "pExpiryDate, dStrikePrice;, lLotSize, pExchSeg"
@@ -279,7 +282,10 @@ def test_trading_session_headers_persistence_and_fetch_info(
 
     from paper_runner.cli import fetch_live_market_info
 
-    future_exp_ts = int(datetime(date.today().year + 1, 1, 29, tzinfo=UTC).timestamp())
+    # Live Kotak nse_fo CSV uses NSE 1980 epoch seconds (subtract 315_532_800 from Unix epoch).
+    future_exp_ts = (
+        int(datetime(date.today().year + 1, 1, 29, tzinfo=UTC).timestamp()) - 315_532_800
+    )
     header = (
         "pSymbol, pTrdSymbol, pSymbolName, pOptionType, "
         "pExpiryDate, dStrikePrice;, lLotSize, pExchSeg"
@@ -470,23 +476,24 @@ def test_totp_validation_and_auth_matrix_completeness() -> None:
 
 
 def _sample_nse_fo_csv() -> str:
-    # 2026-04-09 UTC epoch = 1775692800; 2026-04-16 UTC epoch = 1776297600
+    # Live Kotak nse_fo CSV uses NSE 1980 epoch seconds (Unix epoch - 315_532_800):
+    # 2026-04-09 -> 1460160000; 2026-04-16 -> 1460764800
     header = (
         "pSymbol, pTrdSymbol, pSymbolName, pOptionType, "
         "pExpiryDate, dStrikePrice;, lLotSize, pExchSeg"
     )
     rows = [
         header,
-        "1001, NIFTY09APR24000CE, NIFTY, CE, 1775692800, 2400000, 65, nse_fo",
-        "1002, NIFTY09APR24000PE, NIFTY, PE, 1775692800, 2400000, 65, nse_fo",
-        "1003, NIFTY09APR24500CE, NIFTY, CE, 1775692800, 2450000, 65, nse_fo",
-        "1004, NIFTY09APR24500PE, NIFTY, PE, 1775692800, 2450000, 65, nse_fo",
-        "1005, NIFTY09APR25000CE, NIFTY, CE, 1775692800, 2500000, 65, nse_fo",
-        "1006, NIFTY09APR25000PE, NIFTY, PE, 1775692800, 2500000, 65, nse_fo",
-        "1007, NIFTY09APR25200CE, NIFTY, CE, 1775692800, 2520000, 65, nse_fo",
-        "1008, NIFTY16APR24500CE, NIFTY, CE, 1776297600, 2450000, 65, nse_fo",
-        "1009, BANKNIFTY09APR52000CE, BANKNIFTY, CE, 1775692800, 5200000, 30, nse_fo",
-        "1010, NIFTY09APRFUT, NIFTY, XX, 1775692800, 0, 65, nse_fo",
+        "1001, NIFTY09APR24000CE, NIFTY, CE, 1460160000, 2400000, 65, nse_fo",
+        "1002, NIFTY09APR24000PE, NIFTY, PE, 1460160000, 2400000, 65, nse_fo",
+        "1003, NIFTY09APR24500CE, NIFTY, CE, 1460160000, 2450000, 65, nse_fo",
+        "1004, NIFTY09APR24500PE, NIFTY, PE, 1460160000, 2450000, 65, nse_fo",
+        "1005, NIFTY09APR25000CE, NIFTY, CE, 1460160000, 2500000, 65, nse_fo",
+        "1006, NIFTY09APR25000PE, NIFTY, PE, 1460160000, 2500000, 65, nse_fo",
+        "1007, NIFTY09APR25200CE, NIFTY, CE, 1460160000, 2520000, 65, nse_fo",
+        "1008, NIFTY16APR24500CE, NIFTY, CE, 1460764800, 2450000, 65, nse_fo",
+        "1009, BANKNIFTY09APR52000CE, BANKNIFTY, CE, 1460160000, 5200000, 30, nse_fo",
+        "1010, NIFTY09APRFUT, NIFTY, XX, 1460160000, 0, 65, nse_fo",
     ]
     return "\n".join(rows)
 
@@ -1243,3 +1250,60 @@ def test_futures_spread_subscription_and_normalization(tmp_path: Path) -> None:
     # Futures subscription sent alongside spot + options.
     all_sub_toks = {tok for batch in ws.scrip_subscriptions for _seg, tok in batch}
     assert "1010" in all_sub_toks
+
+
+def test_get_quotes_wraps_live_list_payload(tmp_path: Path) -> None:
+    """Regression: Kotak Neo live REST quotes returns a bare list; wrap as {'data': raw}."""
+    from adapters_kotak.feed import extract_spot_from_quotes_payload
+
+    class _ListQuotesSdk(_MockFakeSdk):
+        def quotes(  # type: ignore[override]
+            self,
+            instrument_tokens: list[dict[str, str]] | None = None,
+            quote_type: str | None = None,
+        ) -> list[dict[str, Any]]:
+            return [
+                {
+                    "display_symbol": "Nifty 50-IN",
+                    "exchange_token": "Nifty 50",
+                    "ltp": "25407.3500",
+                    "depth": {"buy": [{"price": "0"}], "sell": [{"price": "0"}]},
+                },
+                {
+                    "display_symbol": "NIFTY26DECFUT",
+                    "exchange_token": "58875",
+                    "ltp": "25465.0000",
+                    "depth": {
+                        "buy": [{"price": "25460.0000", "quantity": "130"}],
+                        "sell": [{"price": "25465.0000", "quantity": "195"}],
+                    },
+                },
+            ]
+
+    creds = load_kotak_credentials(env_path=_make_dummy_env_creds(tmp_path), environ={})
+    client = KotakDataOnlyClient(creds, sdk_client=_ListQuotesSdk(csv_text=""))
+    payload = client.get_quotes([{"exchange_segment": "nse_cm", "instrument_token": "Nifty 50"}])
+    assert isinstance(payload, dict)
+    assert isinstance(payload["data"], list)
+    assert len(payload["data"]) == 2
+    assert extract_spot_from_quotes_payload(payload) == pytest.approx(25407.35)
+    assert payload["data"][1]["depth"]["buy"][0]["price"] == "25460.0000"
+    assert payload["data"][1]["depth"]["sell"][0]["price"] == "25465.0000"
+
+
+def test_scrip_master_parses_live_nse1980_expiry_epochs() -> None:
+    """Regression: live Kotak nse_fo pExpiryDate uses 1980-01-01 epoch (+315_532_800s)."""
+    csv_text = "\n".join(
+        [
+            "pSymbol, pTrdSymbol, pSymbolName, pOptionType, "
+            "pExpiryDate, dStrikePrice;, lLotSize, pExchSeg",
+            "58526, NIFTY26DEC22900CE, NIFTY, CE, 1483021800, 2290000, 65, nse_fo",
+            "58527, NIFTY27JAN22650CE, NIFTY, CE, 1485354600, 2265000, 65, nse_fo",
+        ]
+    )
+    parsed = parse_nse_fo_scrip_master_csv(csv_text)
+    assert parsed.get_column("expiry_date").to_list() == [
+        date(2026, 12, 29),
+        date(2027, 1, 25),
+    ]
+

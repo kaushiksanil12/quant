@@ -167,8 +167,8 @@ class MarketDataSdkProtocol(Protocol):
         self,
         instrument_tokens: list[dict[str, str]] | None = None,
         quote_type: str | None = None,
-    ) -> dict[str, Any]:
-        """Return REST L1 quote snapshots."""
+    ) -> dict[str, Any] | list[dict[str, Any]]:
+        """Return REST L1 quote snapshots (Kotak live API returns a list of quote dicts)."""
         ...
 
     def expiries(
@@ -561,13 +561,21 @@ class KotakDataOnlyClient:
         *,
         quote_type: str = "all",
     ) -> dict[str, Any]:
-        """Fetch REST quote snapshot (token-only in SDK, max 50 tokens per request)."""
+        """Fetch REST quote snapshot (token-only in SDK, max 50 tokens per request).
+
+        Kotak's live ``quotes`` endpoint returns a bare ``list`` of quote dicts; wrap list
+        responses as ``{"data": raw}`` so callers receive a uniform dict envelope.
+        """
         if len(instrument_tokens) > 50:
             raise ValueError("Kotak Neo quotes endpoint accepts at most 50 tokens per call.")
-        return self._call_sdk_dict(
-            "quotes",
-            lambda: self._sdk.quotes(instrument_tokens=instrument_tokens, quote_type=quote_type),
-        )
+        try:
+            raw = self._sdk.quotes(instrument_tokens=instrument_tokens, quote_type=quote_type)
+        except Exception as exc:
+            detail = _redact_secrets(str(exc).strip(), self._secrets_tuple())
+            raise KotakDataClientError(f"quotes failed: {detail}") from exc
+        if isinstance(raw, list):
+            return {"data": raw}
+        return _check_sdk_error_dict(raw, "quotes", secrets=self._secrets_tuple())
 
     def get_expiries(
         self,
