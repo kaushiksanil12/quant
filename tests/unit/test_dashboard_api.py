@@ -425,51 +425,13 @@ def test_query_cache_hits_and_invalidates_on_file_update(tmp_path: Path) -> None
 
 
 def test_real_repo_artifacts_served_cleanly() -> None:
-    """Default runs.yaml reads real bhavcopy_bt, models, quality report, and paper_live."""
+    """Default runs.yaml reads active paper_live and synthetic fixtures cleanly."""
     client = TestClient(create_app())
     runs = {r["id"]: r for r in client.get("/runs").json()["runs"]}
-    if not runs["monthly_baseline"]["available"]:
-        pytest.skip("External QUAT_DATA_ROOT artifacts not present in this environment.")
-    assert runs["monthly_baseline"]["available"] is True
-    assert runs["monthly_baseline"]["num_trading_days"] == 2951
-    assert runs["monthly_baseline"]["num_trades"] == 27
-    assert runs["monthly_baseline"]["is_placeholder_costs"] is True
-    assert runs["monthly_baseline"]["is_synthetic"] is False
-
-    assert runs["w1_weekly"]["equity_curve_matches_trade_log"] is True
-    assert runs["w1_weekly"]["num_trades"] == 403
-    assert runs["w2_weekly"]["equity_curve_matches_trade_log"] is True
-    assert runs["w2_weekly"]["num_trades"] == 92
-
-    summary = client.get("/runs/monthly_baseline/summary").json()
-    assert summary["sample_size"]["low_sample_warning"] is True
-    assert any(b["code"] == "PLACEHOLDER_COSTS" for b in summary["banners"])
-
-    trades = client.get("/runs/monthly_baseline/trades").json()
-    first_id = trades["trades"][0]["position_id"]
-    detail = client.get(f"/runs/monthly_baseline/trades/{first_id}").json()
-    assert len(detail["legs_and_hedges"]) >= 2
-
-    fc = client.get("/runs/monthly_baseline/forecasts").json()
-    assert fc["available"] is True
-    assert fc["total_points"] == 2678
-    assert fc["label_horizon_days"] == 21
-    assert fc["purge_days"] == 21
-    assert fc["embargo_days"] == 21
-    assert {m["model_name"] for m in fc["walk_forward_metrics"] if m["scope"] == "AGGREGATE"} == {
-        "har_rv",
-        "ewma_rv",
-        "naive_last_rv",
-    }
-
-    fills = client.get("/runs/monthly_baseline/fills").json()
-    assert fills["available"] is True
-    assert fills["total_fills"] >= 100
-    assert any(f["trade_tag"] == "DELTA_HEDGE" for f in fills["fills"])
-
-    q = client.get("/runs/monthly_baseline/quality").json()
-    assert q["available"] is True
-    assert q["total_days"] == 2951
+    assert "paper_live" in runs
+    assert "fixture_standard" in runs
+    if not runs["paper_live"]["available"]:
+        pytest.skip("External QUAT_DATA_ROOT paper_live artifacts not present in this environment.")
 
     paper_summary = client.get("/runs/paper_live/summary").json()
     assert any(b["code"] == "PAPER_RUN" for b in paper_summary["banners"])

@@ -70,7 +70,6 @@ depends_on = [
 path = "scripts"
 depends_on = [
     "adapters_kotak",
-    "dashboard_api",
     "paper_runner",
     "pipelines",
     "spreads",
