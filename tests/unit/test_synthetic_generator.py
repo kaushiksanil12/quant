@@ -12,8 +12,6 @@ import pytest
 from contracts.models import StrategyConfig
 from data_loading import (
     DERIVATIVE_TICK_POLARS_SCHEMA,
-    NSEBhavcopyLoader,
-    ParquetDataLoader,
     SyntheticDataLoader,
     SyntheticDataWarning,
     SyntheticNiftyGenerator,
@@ -117,16 +115,6 @@ def test_loader_abstraction_parquet_and_duckdb(
     read_back = read_eod_chain_parquet(parquet_path)
     assert read_back.equals(full_df)
 
-    pq_loader = ParquetDataLoader(parquet_path, is_synthetic=True)
-    assert pq_loader.available_date_range("NIFTY") == (min_d, max_d)
-    mid_date = syn_loader._generator.trading_days[10]
-    subset = pq_loader.load_eod_chain(min_d, mid_date, symbol="NIFTY")
-    assert subset.height < full_df.height
-    assert subset.get_column("trade_date").max() == mid_date
-
-    spot_df = pq_loader.load_spot_series(min_d, mid_date, symbol="NIFTY")
-    assert spot_df.height == 11
-
     duck_summary = query_eod_chain_duckdb(
         parquet_path,
         """
@@ -144,8 +132,3 @@ def test_loader_abstraction_parquet_and_duckdb(
         "SELECT COUNT(DISTINCT trade_date) AS n_days FROM eod_chain",
     )
     assert duck_df_summary.get_column("n_days").to_list() == [45]
-
-    bhav_loader = NSEBhavcopyLoader(tmp_path)
-    assert bhav_loader.is_synthetic is False
-    with pytest.raises(NotImplementedError):
-        bhav_loader.load_eod_chain(min_d, max_d)

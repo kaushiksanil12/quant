@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import warnings
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -15,7 +15,6 @@ import polars as pl
 from backtest.analytics.metrics import metrics_summary_to_polars
 from backtest.config import DEFAULT_COSTS_CONFIG_PATH, load_cost_config
 from backtest.engine import BacktestResult, BacktestRunConfig, FillPriceMode
-from backtest.portfolio.positions import LotSizeEffectiveRule
 from backtest.service import BacktestService
 from contracts.execution import CostConfig
 from contracts.market_data import (
@@ -26,12 +25,6 @@ from contracts.market_data import (
 from contracts.models import StrategyConfig
 from contracts.paths import gold_runs_dir
 from contracts.rust_abi import BackendPreference
-from data_loading.bhavcopy import BhavcopyLoader
-from data_loading.config import (
-    DEFAULT_BHAVCOPY_CONFIG_PATH,
-    DEFAULT_REFERENCE_DIR,
-    load_bhavcopy_config,
-)
 from data_loading.synthetic import SyntheticDataLoader
 from data_processing.service import DataProcessingService
 from models.config import DEFAULT_STRATEGY_CONFIG_PATH, load_strategy_config
@@ -264,35 +257,11 @@ def run_backtest_pipeline(
     q_start = start_date if start_date is not None else avail_start
     q_end = end_date if end_date is not None else avail_end
 
-    if isinstance(eff_loader, BhavcopyLoader):
-        if not eff_run.lot_size_schedule:
-            sym_u = eff_strat.universe.symbol.upper()
-            pit_lots = tuple(
-                LotSizeEffectiveRule(
-                    effective_from=row.effective_from,
-                    effective_to=row.effective_to,
-                    expiry_from=row.expiry_from,
-                    expiry_to=row.expiry_to,
-                    lot_size=row.lot_size,
-                )
-                for row in sorted(
-                    eff_loader.reference_tables.lot_sizes, key=lambda r: r.effective_from
-                )
-                if row.symbol == sym_u
-            )
-            eff_run = replace(eff_run, lot_size_schedule=pit_lots)
-        if not eff_run.holidays:
-            eff_run = replace(eff_run, holidays=eff_loader.reference_tables.holidays)
-
     raw_chain = eff_loader.load_eod_chain(
         start_date=q_start,
         end_date=q_end,
         symbol=eff_strat.universe.symbol,
     )
-    if isinstance(eff_loader, BhavcopyLoader) and eff_loader.last_coverage_summary is not None:
-        cov_banner = eff_loader.last_coverage_summary.format_banner()
-        logger.info(cov_banner)
-        print(cov_banner)
 
     feat_price_source: Literal["close", "settle_price", "mid"] = (
         "settle_price"
@@ -382,39 +351,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--data-source",
-        choices=["synthetic", "bhavcopy"],
+        choices=["synthetic"],
         default="synthetic",
-        help="Input EOD chain source ('synthetic' or 'bhavcopy').",
-    )
-    parser.add_argument(
-        "--bhavcopy-dir",
-        type=Path,
-        default=None,
-        help="Directory containing daily NSE F&O .csv/.zip bhavcopy files (required for bhavcopy).",
-    )
-    parser.add_argument(
-        "--spot-csv",
-        type=Path,
-        default=None,
-        help="Path to index spot close CSV (required for legacy bhavcopy without spot).",
-    )
-    parser.add_argument(
-        "--bhavcopy-config",
-        type=Path,
-        default=DEFAULT_BHAVCOPY_CONFIG_PATH,
-        help="Path to bhavcopy ingestion & quality YAML config.",
-    )
-    parser.add_argument(
-        "--reference-dir",
-        type=Path,
-        default=DEFAULT_REFERENCE_DIR,
-        help="Directory containing point-in-time CSV reference tables.",
-    )
-    parser.add_argument(
-        "--cache-dir",
-        type=Path,
-        default=None,
-        help="Optional year-partitioned Parquet cache directory for bhavcopy mode.",
+        help="Input EOD chain source ('synthetic').",
     )
     parser.add_argument(
         "--strategy-config",
@@ -456,40 +395,13 @@ def main(argv: list[str] | None = None) -> int:
 
     strat_cfg = load_strategy_config(args.strategy_config)
     cost_cfg = load_cost_config(args.costs_config)
-    processing_svc = DataProcessingService(backend_mode=args.backend)
-
-    loader: MarketDataLoader
-    if args.data_source == "bhavcopy":
-        if args.bhavcopy_dir is None:
-            parser.error("--bhavcopy-dir is required when --data-source bhavcopy.")
-        bhav_cfg = load_bhavcopy_config(args.bhavcopy_config)
-        ref_mode: Literal["SETTLE", "CLOSE"] = bhav_cfg.reference_price_mode
-        default_fill = (
-            FillPriceMode.SETTLE if ref_mode == "SETTLE" else FillPriceMode.CLOSE
-        )
-        eff_fill = (
-            FillPriceMode(args.fill_price_mode)
-            if args.fill_price_mode is not None
-            else default_fill
-        )
-        loader = BhavcopyLoader(
-            bhavcopy_dir=args.bhavcopy_dir,
-            spot_csv_path=args.spot_csv,
-            bhavcopy_config=bhav_cfg,
-            strategy_config=strat_cfg,
-            reference_dir=args.reference_dir,
-            cache_dir=args.cache_dir,
-            quality_checker=processing_svc,
-            reference_price_mode=ref_mode,
-        )
-    else:
-        eff_fill = (
-            FillPriceMode(args.fill_price_mode)
-            if args.fill_price_mode is not None
-            else FillPriceMode.SETTLE
-        )
-        loader = SyntheticDataLoader(strat_cfg)
-        print(SYNTHETIC_DATA_WARNING_MESSAGE)
+    eff_fill = (
+        FillPriceMode(args.fill_price_mode)
+        if args.fill_price_mode is not None
+        else FillPriceMode.SETTLE
+    )
+    loader: MarketDataLoader = SyntheticDataLoader(strat_cfg)
+    print(SYNTHETIC_DATA_WARNING_MESSAGE)
 
     run_cfg = BacktestRunConfig(fill_price_mode=eff_fill)
 

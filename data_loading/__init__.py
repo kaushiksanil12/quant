@@ -1,4 +1,7 @@
-"""Data-loading microservice: NSE archive downloads, bhavcopy, spot/VIX, PIT reference, Parquet."""
+"""Data-loading package (synthetic fixtures & offline test generators).
+
+Live and historical Kotak Neo ingestion lives in ``adapters_kotak/`` and ``ec2_collector/``.
+"""
 
 from contracts.market_data import (
     DERIVATIVE_TICK_ARROW_SCHEMA,
@@ -27,38 +30,6 @@ from contracts.market_data import (
     validate_tick_batch_arrays,
     write_eod_chain_parquet,
 )
-from data_loading.bhavcopy import (
-    BhavcopyCoverageSummary,
-    BhavcopyFormatError,
-    BhavcopyFormatKind,
-    BhavcopyLoader,
-    IndexSpotLoader,
-    IndiaVixLoader,
-    MissingSpotDataError,
-    StaleCacheError,
-    detect_bhavcopy_format,
-    parse_bhavcopy_file,
-    parse_bhavcopy_frame,
-)
-from data_loading.config import (
-    DEFAULT_BHAVCOPY_CONFIG_PATH,
-    DEFAULT_REFERENCE_DIR,
-    load_bhavcopy_config,
-)
-from data_loading.downloader import (
-    DownloadSummary,
-    NseAccessBlockedError,
-    download_nse_archive_range,
-)
-from data_loading.parquet_store import NSEBhavcopyLoader, ParquetDataLoader
-from data_loading.reference_tables import (
-    classify_contract_expiry_type_pit,
-    expected_trading_days,
-    load_reference_tables,
-    resolve_lot_size_on_date,
-    resolve_risk_free_rate_on_date,
-)
-from data_loading.rust_bridge import DataLoadingBackend, resolve_data_loading_backend
 from data_loading.service import DataLoadingService
 from data_loading.synthetic import (
     SyntheticDataLoader,
@@ -67,56 +38,30 @@ from data_loading.synthetic import (
 )
 
 __all__ = [
-    "DEFAULT_BHAVCOPY_CONFIG_PATH",
-    "DEFAULT_REFERENCE_DIR",
     "DERIVATIVE_TICK_ARROW_SCHEMA",
     "DERIVATIVE_TICK_POLARS_SCHEMA",
     "SYNTHETIC_DATA_WARNING_MESSAGE",
-    "BhavcopyCoverageSummary",
-    "BhavcopyFormatError",
-    "BhavcopyFormatKind",
-    "BhavcopyLoader",
-    "DataLoadingBackend",
     "DataLoadingService",
     "DataSchemaError",
     "DerivativeTick",
-    "DownloadSummary",
     "ExpiryRuleRow",
     "ExpiryType",
     "HolidayRow",
     "HolidayShiftRule",
-    "IndexSpotLoader",
-    "IndiaVixLoader",
     "InstrumentType",
     "LotSizeRuleRow",
     "MarketDataLoader",
-    "MissingSpotDataError",
-    "NSEBhavcopyLoader",
-    "NseAccessBlockedError",
     "OptionType",
-    "ParquetDataLoader",
     "ReferenceLookupError",
     "ReferenceTables",
     "RiskFreeRateRow",
-    "StaleCacheError",
     "SyntheticDataLoader",
     "SyntheticDataWarning",
     "SyntheticNiftyGenerator",
-    "classify_contract_expiry_type_pit",
-    "detect_bhavcopy_format",
-    "download_nse_archive_range",
-    "expected_trading_days",
     "generate_trading_calendar",
-    "load_bhavcopy_config",
-    "load_reference_tables",
-    "parse_bhavcopy_file",
-    "parse_bhavcopy_frame",
     "parse_tick_record",
     "query_eod_chain_duckdb",
     "read_eod_chain_parquet",
-    "resolve_data_loading_backend",
-    "resolve_lot_size_on_date",
-    "resolve_risk_free_rate_on_date",
     "ticks_to_arrow_table",
     "ticks_to_polars",
     "validate_eod_chain_frame",
