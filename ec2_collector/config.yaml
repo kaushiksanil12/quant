@@ -1,0 +1,13 @@
+# Standalone Kotak Neo L8 collector config (no dependencies on main repo)
+environment: prod
+quote_level: depth          # Level 8 (5x5 order book)
+strike_band_points: 500     # +/- 500 pts around NIFTY spot
+num_expiries: 2             # Nearest 2 weekly expiries + nearest future
+max_subscriptions: 1000     # Below Kotak's 3,000 limit
+risk_free_rate: 0.065       # Annualized risk-free rate for inline BS IV & Greeks
+flush_interval_seconds: 5
+summary_interval_seconds: 60
+session_start_ist: "09:10"
+session_stop_ist: "15:45"
+data_dir: "./data"
+log_dir: "./logs"
