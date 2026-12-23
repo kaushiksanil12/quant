@@ -9,14 +9,19 @@ PID_FILE="logs/collector.pid"
 LOG_FILE="logs/${TODAY}.log"
 
 if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-  echo "Collector already running (PID $(cat "$PID_FILE"))."
+  echo "[$(TZ=Asia/Kolkata date '+%F %T %Z')] Collector already running (PID $(cat "$PID_FILE"))." >> "$LOG_FILE"
   exit 0
 fi
 
-# Authenticate in foreground only if ./data/kotak_session.json is missing or expired.
-# Kotak Neo JWTs expire daily, so the first run of each trading day asks for a 6-digit TOTP.
 source .venv/bin/activate
-python3 collect.py --config config.yaml --auth-only
+
+# Non-interactive (cron) passes --no-prompt so missing NEO_TOTP_SECRET fails cleanly instead of hanging.
+if [[ -t 0 ]]; then
+  python3 collect.py --config config.yaml --auth-only
+else
+  python3 collect.py --config config.yaml --auth-only --no-prompt >> "$LOG_FILE" 2>&1
+fi
+
 nohup python3 collect.py --config config.yaml --no-prompt >> "$LOG_FILE" 2>&1 &
 echo $! > "$PID_FILE"
-echo "Started collector (PID $!), logging to $LOG_FILE"
+echo "[$(TZ=Asia/Kolkata date '+%F %T %Z')] Started collector v2 (PID $!), logging to $LOG_FILE"

@@ -1,0 +1,30 @@
+# Dated NSE F&O market-hours schedule (IST).
+# Verified against NSE / SEBI CAS 2.0 circular framework effective 2026-12-07:
+#   - Non-expiring index F&O and stock F&O trade 09:15-15:45 IST.
+#   - Index derivatives expiring that day stop trading at 15:30 IST
+#     (settlement VWAP window: 15:00-15:30 IST).
+#   - Collector stops 2 minutes after market close (15:47 IST).
+
+schedules:
+  - name: "pre-cas-2.0"
+    effective_from: "2015-01-01"
+    effective_to: "2026-12-06"
+    open_ist: "09:15"
+    non_expiring_close_ist: "15:30"
+    expiring_index_close_ist: "15:30"
+    collector_start_ist: "09:10"
+    collector_stop_ist: "15:35"
+
+  - name: "nse-cas-2.0"
+    effective_from: "2026-12-07"
+    effective_to: null
+    open_ist: "09:15"
+    non_expiring_close_ist: "15:45"
+    expiring_index_close_ist: "15:30"
+    settlement_vwap_start_ist: "15:00"
+    settlement_vwap_end_ist: "15:30"
+    collector_start_ist: "09:10"
+    collector_stop_ist: "15:47"
+
+# Optional YYYY-MM-DD holiday list (collector skips market-hour alerts on listed dates).
+holidays: []

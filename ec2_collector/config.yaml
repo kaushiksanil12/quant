@@ -1,13 +1,27 @@
-# Standalone Kotak Neo L8 collector config (no dependencies on main repo)
+# Standalone Kotak Neo L8 collector v2 config (no dependencies on main repo)
 environment: prod
-quote_level: depth          # Level 8 (5x5 order book)
-strike_band_points: 500     # +/- 500 pts around NIFTY spot
-num_expiries: 2             # Nearest 2 weekly expiries + nearest future
-max_subscriptions: 1000     # Below Kotak's 3,000 limit
-risk_free_rate: 0.065       # Annualized risk-free rate for inline BS IV & Greeks
-flush_interval_seconds: 5
-summary_interval_seconds: 60
-session_start_ist: "09:10"
-session_stop_ist: "15:45"
+schema_version: "v2"
+quote_level: depth                  # Level 8 (5x5 order book)
+num_expiries: 2                     # Always collect two nearest weekly expiries (no DTE filter)
+premium_min_inr: 10.0               # Rs 20-55 target with margin (lower bound)
+premium_max_inr: 80.0               # Rs 20-55 target with margin (upper bound)
+atm_band_points: 100.0              # Always include CE & PE within +/- 100 pts of ATM
+band_shift_points: 100.0            # Re-check strikes when spot moves >= 100 pts
+price_recheck_interval_seconds: 120 # Periodic REST quote re-check for newly in-band premiums
+max_subscriptions: 1000             # Strictly <= Kotak's 3,000 SDK ceiling
+risk_free_rate: 0.065               # Annualized r stored on every option row
+pricing_model_version: "black76_v1.0"
+stale_after_ms: 5000                # Flag stale if quote age > 5s or missing exchange ts
+silence_gap_seconds: 10.0           # Record silence gaps > 10s in gaps.jsonl
+alert_no_ticks_seconds: 30.0        # CRITICAL log (+ optional ALERT_WEBHOOK_URL) during market
+reconnect_delay_seconds: 3.0
+reconnect_max_delay_seconds: 30.0
+reconnect_max_attempts: 50
+flush_interval_seconds: 5.0
+summary_interval_seconds: 60.0
+backfill_enabled: true              # Separate 1-min candle backfill if started after open_ist
+backfill_include_options: true      # Verified live 2026-12-23 on NIFTY26DEC25350CE (185 rows)
+backfill_sleep_seconds: 2.0
+market_hours_file: "./market_hours.yaml"
 data_dir: "./data"
 log_dir: "./logs"
