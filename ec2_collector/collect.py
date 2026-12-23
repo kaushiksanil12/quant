@@ -669,7 +669,7 @@ def fetch_quotes_by_token(
     client: Any,
     contracts: Sequence[Contract],
     *,
-    batch_size: int = 50,
+    batch_size: int = 40,
     batch_sleep_seconds: float = 1.0,
     log: logging.Logger | None = None,
 ) -> dict[str, float]:
