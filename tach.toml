@@ -8,7 +8,6 @@ exclude = [
     "frontend",
     "tests",
     "var",
-    "crates",
     "docs",
     "data",
     "artifacts",
@@ -70,8 +69,8 @@ depends_on = [
 [[modules]]
 path = "scripts"
 depends_on = [
+    "adapters_kotak",
     "dashboard_api",
-    "data_loading",
     "paper_runner",
     "pipelines",
     "spreads",

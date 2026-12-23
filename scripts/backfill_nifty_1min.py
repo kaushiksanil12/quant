@@ -83,7 +83,10 @@ def main() -> int:
         )
         if df.height == 0:
             consecutive_empty += 1
-            print(f"[chunk {chunk_num}] {start_date}..{end_date}: 0 rows (empty={consecutive_empty})")
+            print(
+                f"[chunk {chunk_num}] {start_date}..{end_date}: "
+                f"0 rows (empty={consecutive_empty})"
+            )
         else:
             consecutive_empty = 0
             frames.append(df)
