@@ -50,7 +50,7 @@ from typing import Any
 
 import polars as pl
 import yaml
-from neo_api_client import NeoAPI
+from neo_api_client.neo_api import NeoAPI
 from neo_api_client.websocket.feed import SFeedIndex, SFeedScrip, WsToken
 from quality_report import generate_quality_report
 
@@ -611,7 +611,8 @@ def fetch_nifty_scrip_master(
             .is_in(["CE", "PE", "XX"])
         )
         raw_strikes = filtered.get_column(strike_col).cast(pl.Float64, strict=False).drop_nulls()
-        med = float(raw_strikes.median()) if raw_strikes.len() > 0 else 0.0
+        med_val = raw_strikes.median()
+        med = float(med_val) if isinstance(med_val, (int, float)) else 0.0
         rows: list[dict[str, Any]] = []
         for r in filtered.iter_rows(named=True):
             opt_type = str(r["pOptionType"]).strip().upper()
@@ -858,6 +859,8 @@ def backfill_today_candles(
                 if isinstance(data, dict)
                 else (data if isinstance(data, list) else [])
             )
+            if not isinstance(raw_rows, list):
+                raw_rows = []
             for item in raw_rows:
                 if not isinstance(item, (list, tuple)) or len(item) < 5:
                     continue
@@ -1315,8 +1318,8 @@ async def _stream_with_supervisor(
                                         for c in to_add
                                     ]
                                     await ws.subscribe_depth(add_tokens)
-                                    for c in to_add:
-                                        contracts_map[c.instrument_token] = c
+                                    for added_c in to_add:
+                                        contracts_map[added_c.instrument_token] = added_c
                                     log.info(
                                         "Sticky expand @ spot=%.2f: +%d contracts (total=%d).",
                                         latest_spot,

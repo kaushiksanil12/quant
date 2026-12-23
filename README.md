@@ -162,6 +162,36 @@ See [`docs/artifact_schemas.md`](docs/artifact_schemas.md) for every Parquet fil
 
 ---
 
+## Intraday Sequential Paper Stack & Standalone EC2 Collector (`v2`)
+
+The repo now also includes a **strictly paper-mode** intraday sequential NIFTY F&O stack (`₹10,000` capital, `lot_size = 65`, long-only) and a **100% standalone** cloud collector (zero imports from the main repo, zero order-execution code):
+
+- **[`paper_runner/intraday/`](paper_runner/intraday/)** — 4-layer research architecture:
+  - `costs.py`: `2026-04-01` statutory rates + dual brokerage logging (`₹0/order` API vs `₹20/order` stress) + L8 `5×5` book walking, book pressure, and OFI helpers.
+  - `vol_filter.py`: 1-day intraday `har_rv_h1` (5-min realized variance) + weekly ATM IV cheapness gate (`RV_hat_h1 / weekly_ATM_IV > 1.0`).
+  - `direction_model.py`: Triple-Barrier labeling, 6-feature builder, Purged Walk-Forward CV (1-day embargo), L2 Logistic Regression, and Platt scaling.
+  - `ev_gate.py`: Cost-aware EV gate (`E[Net P&L] > 0` under `2×` spread stress) + paper state machine (`max 2 trades/day`, `-₹500` kill-switch, `<= ₹140` premium, spread filter).
+  - `validation.py`: Deflated Sharpe Ratio (DSR) + gated 3-state walk-forward HMM stub.
+- **Historical 1-min backfill & `har_rv_h1` training:**
+  ```powershell
+  # Backfill max available NIFTY 50 1-min spot candles from Kotak Neo (token-only, 5-day chunks)
+  $env:QUAT_DATA_ROOT='C:\quat_data'
+  uv run --no-sync python scripts/backfill_nifty_1min.py --chunk-days 5 --max-days-back 3650
+
+  # Resample to 5-min bars and run strictly causal walk-forward har_rv_h1 training
+  uv run --no-sync python scripts/train_har_rv_h1.py
+  ```
+  Verified on `2021-12-24` → `2026-12-22` (`463,844` 1-min bars → `93,270` 5-min bars, `979` OOS days): `har_rv_h1` beats EWMA & Naive (`RMSE 0.034491` vs `0.036081` / `0.038734`; `QLIKE 0.242492` vs `0.257879` / `0.330435`).
+- **[`ec2_collector/`](ec2_collector/README.md)** — Standalone v2 Kotak Neo L8 (`5×5` depth) collector for EC2 (`ap-south-1`):
+  - Writes strictly to `data/kotak_ticks/schema=v2/date=YYYY-MM-DD/{ticks_v2.parquet, gaps.jsonl, quality_report.json}` (never mixes with legacy 35-col rows).
+  - Captures two nearest weekly expiries (no DTE filter), nearest future, `Nifty 50`, `India VIX`, and sticky CE/PE priced `₹10–₹80` plus `±100 pts` ATM.
+  - Inline Black-76 forward-price IV/Greeks with `greeks_status`, `risk_free_rate`, and `pricing_model_version`; separate `1min` candle backfill (`microstructure_usable=False`); dated NSE CAS 2.0 `market_hours.yaml` (eff. `2026-12-07`: `15:30` expiring index, `15:45` non-expiring, `15:47` stop).
+  - Fully unattended Mon–Fri IST cron via `bash ~/ec2_collector/install_cron.sh` (`NEO_TOTP_SECRET` in `chmod 600 .env`; weekend/holiday auto-skip).
+  - Offline legacy recompute: `python3 ec2_collector/recompute_iv_black76.py --input <old_ticks.parquet>`.
+  - Tests: `uv run --no-sync pytest ec2_collector/tests/test_collector.py -v`.
+
+---
+
 ## Core Research Framework Commands & Docs
 
 ```powershell
