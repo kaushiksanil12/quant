@@ -670,11 +670,14 @@ def fetch_quotes_by_token(
     contracts: Sequence[Contract],
     *,
     batch_size: int = 50,
+    batch_sleep_seconds: float = 1.0,
     log: logging.Logger | None = None,
 ) -> dict[str, float]:
-    """Batch-poll REST quotes (max 50 tokens/call) and return {token: mid_or_ltp}."""
+    """Batch-poll REST quotes (max 50 tokens/call) with rate-limit pacing."""
     prices: dict[str, float] = {}
     for i in range(0, len(contracts), batch_size):
+        if i > 0 and batch_sleep_seconds > 0:
+            time.sleep(batch_sleep_seconds)
         chunk = contracts[i : i + batch_size]
         req = [
             {"instrument_token": c.instrument_token, "exchange_segment": c.exchange_segment}
@@ -683,8 +686,11 @@ def fetch_quotes_by_token(
         try:
             raw = client.quotes(instrument_tokens=req, quote_type="all")
         except Exception as exc:
+            msg = str(exc).lower()
             if log:
                 log.warning("REST quotes batch failed (%s); continuing.", exc)
+            if "429" in msg or "too many request" in msg:
+                break
             continue
         items = (
             raw
@@ -693,6 +699,10 @@ def fetch_quotes_by_token(
             if isinstance(raw, dict)
             else []
         )
+        if isinstance(raw, dict) and (raw.get("error") is True or "429" in str(raw)):
+            if log:
+                log.warning("REST quotes rate-limited; stopping re-check early.")
+            break
         if isinstance(items, dict):
             items = [items]
         for item in items:
@@ -1295,6 +1305,7 @@ async def _stream_with_supervisor(
                                     for c in all_contracts
                                     if c.option_type in {"CE", "PE"}
                                     and c.expiry_date in exp_set
+                                    and abs(c.strike_price - latest_spot) <= 1500.0
                                     and c.instrument_token not in contracts_map
                                 ]
                                 opt_prices = await asyncio.to_thread(
@@ -1683,7 +1694,11 @@ def main() -> int:
         )[: max(1, num_expiries)]
     )
     candidate_opts = [
-        c for c in all_contracts if c.option_type in {"CE", "PE"} and c.expiry_date in exp_set
+        c
+        for c in all_contracts
+        if c.option_type in {"CE", "PE"}
+        and c.expiry_date in exp_set
+        and abs(c.strike_price - initial_spot) <= 1500.0
     ]
     opt_prices = fetch_quotes_by_token(client, candidate_opts, log=log)
     contracts_map: dict[str, Contract] = {}
