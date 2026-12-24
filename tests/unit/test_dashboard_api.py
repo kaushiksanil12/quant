@@ -14,10 +14,10 @@ import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from dashboard_api.app import create_app
-from dashboard_api.downsampling import downsample_rows_minmax
-from dashboard_api.fixtures import generate_all_fixtures
-from dashboard_api.schemas import (
+from backend.api.app import create_app
+from backend.api.downsampling import downsample_rows_minmax
+from backend.api.fixtures import generate_all_fixtures
+from backend.api.schemas import (
     FOOTER_DISCLAIMER,
     MODEL_ROLE_LABEL,
     PLACEHOLDER_COST_BANNER,
@@ -25,7 +25,7 @@ from dashboard_api.schemas import (
 )
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
-_PKG_DIR = _ROOT / "dashboard_api"
+_PKG_DIR = _ROOT / "backend" / "api"
 _FORBIDDEN_SIBLING_IMPORTS = {
     "adapters_kotak",
     "data_loading",

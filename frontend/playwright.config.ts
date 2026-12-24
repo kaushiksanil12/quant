@@ -15,7 +15,7 @@ export default defineConfig({
   webServer: [
     {
       command:
-        "uv run --no-sync python -m dashboard_api.fixtures && uv run --no-sync uvicorn dashboard_api.app:app --host 127.0.0.1 --port 8000",
+        "uv run --no-sync python -m backend.api.fixtures && uv run --no-sync uvicorn backend.api.app:app --host 127.0.0.1 --port 8000",
       cwd: "..",
       url: "http://127.0.0.1:8000/health",
       reuseExistingServer: true,

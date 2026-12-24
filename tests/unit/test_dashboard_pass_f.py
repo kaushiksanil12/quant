@@ -16,16 +16,16 @@ from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from dashboard_api import schemas as api_schemas
-from dashboard_api.app import create_app
-from dashboard_api.db import (
+from backend.api import schemas as api_schemas
+from backend.api.app import create_app
+from backend.api.db import (
     ParquetSchemaMismatchError,
     assert_readonly_sql,
     validate_parquet_schema,
 )
-from dashboard_api.downsampling import downsample_rows_minmax
-from dashboard_api.fixtures import generate_all_fixtures
-from dashboard_api.schemas import TableSchemaSpec
+from backend.api.downsampling import downsample_rows_minmax
+from backend.api.fixtures import generate_all_fixtures
+from backend.api.schemas import TableSchemaSpec
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _FRONTEND_SRC = _ROOT / "frontend" / "src"

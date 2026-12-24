@@ -37,7 +37,6 @@ dev = [
 packages = [
     "backend",
     "core",
-    "dashboard_api",
     "ml",
 ]
 
@@ -64,8 +63,8 @@ warn_unused_configs = true
 plugins = ["pydantic.mypy"]
 
 [tool.coverage.run]
-source = ["dashboard_api"]
-omit = ["dashboard_api/fixtures.py"]
+source = ["backend.api"]
+omit = ["backend/api/fixtures.py"]
 
 [tool.coverage.report]
 show_missing = true

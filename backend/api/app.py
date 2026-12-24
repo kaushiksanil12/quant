@@ -10,9 +10,9 @@ from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from dashboard_api.config import DEFAULT_RUNS_CONFIG_PATH, load_dashboard_config
-from dashboard_api.db import ParquetSchemaMismatchError
-from dashboard_api.schemas import (
+from backend.api.config import DEFAULT_RUNS_CONFIG_PATH, load_dashboard_config
+from backend.api.db import ParquetSchemaMismatchError
+from backend.api.schemas import (
     FOOTER_DISCLAIMER,
     AttributionResponse,
     CostSensitivityResponse,
@@ -35,7 +35,7 @@ from dashboard_api.schemas import (
     TradeDetailResponse,
     TradesResponse,
 )
-from dashboard_api.service import (
+from backend.api.service import (
     DashboardDataService,
     InvalidQueryParameterError,
     ReportNotFoundError,

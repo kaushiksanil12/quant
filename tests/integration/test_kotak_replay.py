@@ -580,7 +580,7 @@ def test_dashboard_export_compatible_with_dashboard_api(tmp_path: Path) -> None:
     """Exported paper_live Parquet tables pass dashboard_api strict schemas end-to-end."""
     from fastapi.testclient import TestClient
 
-    from dashboard_api.app import create_app
+    from backend.api.app import create_app
 
     state_dir = tmp_path / "paper_state"
     expiry = date(2026, 4, 16)

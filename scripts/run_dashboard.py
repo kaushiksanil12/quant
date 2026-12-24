@@ -19,7 +19,7 @@ def _ensure_fixtures_exist() -> None:
         return
     print("Generating synthetic dashboard fixtures...", flush=True)
     subprocess.run(
-        [sys.executable, "-m", "dashboard_api.fixtures"],
+        [sys.executable, "-m", "backend.api.fixtures"],
         cwd=ROOT_DIR,
         check=True,
     )
@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.executable,
         "-m",
         "uvicorn",
-        "dashboard_api.app:app",
+        "backend.api.app:app",
         "--host",
         "127.0.0.1",
         "--port",

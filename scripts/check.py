@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--coverage",
         action="store_true",
-        help="Enable pytest-cov threshold report for dashboard_api (implied by --all).",
+        help="Enable pytest-cov threshold report for backend.api (implied by --all).",
     )
     args = parser.parse_args(argv)
 
@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
 
     pytest_cmd = [py, "-m", "pytest", "-v"]
     if args.coverage or args.all:
-        pytest_cmd.extend(["--cov=dashboard_api", "--cov-report=term-missing"])
+        pytest_cmd.extend(["--cov=backend.api", "--cov-report=term-missing"])
     if args.pytest_expr:
         pytest_cmd.extend(["-k", args.pytest_expr])
 

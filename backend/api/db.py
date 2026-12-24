@@ -11,7 +11,7 @@ from typing import Any
 
 import duckdb
 
-from dashboard_api.schemas import TableSchemaSpec
+from backend.api.schemas import TableSchemaSpec
 
 
 class ParquetSchemaMismatchError(RuntimeError):

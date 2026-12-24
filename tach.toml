@@ -43,7 +43,7 @@ path = "backend.broker.kotak"
 depends_on = ["core.contracts"]
 
 [[modules]]
-path = "dashboard_api"
+path = "backend.api"
 depends_on = ["core.contracts"]
 
 [[modules]]
