@@ -1,0 +1,159 @@
+"""Unit tests for Silver-layer Kotak Neo schema=v2 processing."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import polars as pl
+import pytest
+
+from data_processing import (
+    KotakV2SchemaError,
+    build_daily_session_rv_and_atm_iv,
+    build_option_5m_features,
+    build_spot_5m_bars,
+    process_kotak_v2_day,
+    validate_kotak_v2_schema,
+)
+
+
+def _base_row(ts: datetime, kind: str, sym: str, **overrides: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "schema_version": "v2",
+        "pricing_model_version": "black76_v1.0",
+        "risk_free_rate": 0.065,
+        "received_at_ist": ts,
+        "received_epoch_ms": int(ts.timestamp() * 1000),
+        "exchange_time_ist": ts,
+        "has_exchange_time": True,
+        "is_stale": False,
+        "trade_date": ts.date(),
+        "instrument_kind": kind,
+        "trading_symbol": sym,
+        "expiry_date": None if kind in {"SPOT", "VIX"} else date(2026, 12, 29),
+        "strike_price": None if kind != "OPTION" else 25500.0,
+        "option_type": None if kind != "OPTION" else "CE",
+        "lot_size": None if kind in {"SPOT", "VIX"} else 65,
+        "ltp": 25500.0 if kind == "SPOT" else 100.0,
+        "avg_trade_price": 100.0,
+        "total_buy_qty": 1000,
+        "total_sell_qty": 900,
+        "spot_at_tick": 25500.0,
+        "forward_price": 25540.0,
+        "basis_pts": 40.0,
+        "india_vix_at_tick": 13.0,
+        "moneyness_pts": None if kind != "OPTION" else 0.0,
+        "bid": 0.0 if kind == "SPOT" else 99.8,
+        "ask": 0.0 if kind == "SPOT" else 100.2,
+        "spread_pts": 0.0 if kind == "SPOT" else 0.4,
+        "full_spread_bps": None if kind == "SPOT" else 40.0,
+        "book_pressure": 0.0 if kind == "SPOT" else 0.1,
+        "volume": 0 if kind == "SPOT" else 1000,
+        "open_interest": 0 if kind == "SPOT" else 50000,
+        "iv": None if kind != "OPTION" else 0.11,
+        "delta": None if kind != "OPTION" else 0.50,
+        "gamma": None if kind != "OPTION" else 0.001,
+        "vega": None if kind != "OPTION" else 10.0,
+        "theta_per_day": None if kind != "OPTION" else -11.0,
+        "greeks_status": "not_option" if kind != "OPTION" else "OK",
+    }
+    for i in range(1, 6):
+        row[f"bid_p{i}"] = 0.0 if kind == "SPOT" else 100.0 - 0.2 * i
+        row[f"bid_q{i}"] = 0 if kind == "SPOT" else 100 * i
+        row[f"ask_p{i}"] = 0.0 if kind == "SPOT" else 100.0 + 0.2 * i
+        row[f"ask_q{i}"] = 0 if kind == "SPOT" else 100 * i
+    row.update(overrides)
+    return row
+
+
+def _write_sample_v2(path: Path) -> Path:
+    t0 = datetime(2026, 12, 23, 9, 15, 0)
+    rows = [
+        _base_row(t0, "SPOT", "Nifty 50", ltp=25500.0),
+        _base_row(t0 + timedelta(minutes=2), "SPOT", "Nifty 50", ltp=25510.0),
+        _base_row(t0 + timedelta(minutes=3), "SPOT", "Nifty 50", ltp=99999.0, is_stale=True),
+        _base_row(t0 + timedelta(minutes=5), "SPOT", "Nifty 50", ltp=25525.0),
+        _base_row(t0 + timedelta(minutes=10), "SPOT", "Nifty 50", ltp=25505.0),
+        _base_row(t0 + timedelta(minutes=15), "SPOT", "Nifty 50", ltp=25550.0),
+        _base_row(
+            t0,
+            "OPTION",
+            "NIFTY26DEC25500CE",
+            volume=1000,
+            open_interest=50000,
+            bid_q1=100,
+            ask_q1=100,
+        ),
+        _base_row(
+            t0 + timedelta(minutes=1),
+            "OPTION",
+            "NIFTY26DEC25500CE",
+            bid=100.2,
+            ask=100.6,
+            spread_pts=0.4,
+            volume=1650,
+            open_interest=51300,
+            bid_q1=165,  # +65 bid size
+            ask_q1=80,   # -20 ask size => positive OFI (+85)
+        ),
+        _base_row(
+            t0 + timedelta(minutes=2),
+            "OPTION",
+            "NIFTY26DEC25500CE",
+            is_stale=True,
+            volume=99999,
+        ),
+    ]
+    pl.DataFrame(rows).write_parquet(path)
+    return path
+
+
+def test_validate_rejects_legacy_or_wrong_version(tmp_path: Path) -> None:
+    legacy = tmp_path / "legacy.parquet"
+    pl.DataFrame(
+        {"ltp": [100.0], "received_at_ist": [datetime(2026, 12, 23, 10, 0)]}
+    ).write_parquet(legacy)
+    with pytest.raises(KotakV2SchemaError, match="missing required"):
+        validate_kotak_v2_schema(legacy)
+
+    bad_ver = tmp_path / "bad_ver.parquet"
+    pl.DataFrame(
+        [_base_row(datetime(2026, 12, 23, 9, 15), "SPOT", "Nifty 50", schema_version="v1")]
+    ).write_parquet(bad_ver)
+    with pytest.raises(KotakV2SchemaError, match="unexpected values"):
+        validate_kotak_v2_schema(bad_ver)
+
+
+def test_kotak_v2_end_to_end_silver_pipeline(tmp_path: Path) -> None:
+    src = _write_sample_v2(tmp_path / "ticks_v2.parquet")
+    out_dir = tmp_path / "silver"
+
+    spot = build_spot_5m_bars(src)
+    assert spot.height == 4
+    assert spot["spot_high"].max() == 25550.0  # stale 99999 excluded
+    assert spot["session_time_bucket"][0] == 0.0
+    assert spot["spot_return_15m"][-1] is not None
+
+    opt = build_option_5m_features(src)
+    assert opt.height == 1
+    row = opt.to_dicts()[0]
+    assert row["volume_delta"] == 650  # stale 99999 excluded
+    assert row["oi_delta"] == 1300
+    assert row["ofi_sum"] == 85.0
+    assert row["iv_close"] == 0.11
+    assert row["bid_p1"] > 0.0 and row["ask_p5"] > 0.0
+
+    summary = build_daily_session_rv_and_atm_iv(spot, opt)
+    assert summary.height == 1
+    srow = summary.to_dicts()[0]
+    assert srow["realized_var_daily"] > 0.0
+    assert srow["atm_iv_median"] == 0.11
+    assert srow["rv_to_atm_iv_ratio"] > 0.0
+
+    out = process_kotak_v2_day(src, out_dir)
+    assert out.spot_5m_path.exists()
+    assert out.option_5m_path.exists()
+    assert out.session_rv_atm_iv_path.exists()
+    assert out.spot_5m_rows == 4
+    assert out.option_5m_rows == 1

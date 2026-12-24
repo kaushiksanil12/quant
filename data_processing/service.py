@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -10,11 +9,8 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from contracts.market_data import ReferenceTables
 from contracts.models import StrategyConfig
 from contracts.processing import (
-    BhavcopyQualityConfig,
-    BhavcopyQualityReport,
     Black76Greeks,
     LiquidityFilterConfig,
     PricingConfig,
@@ -29,7 +25,7 @@ from data_processing.config import (
     ProcessingServiceConfig,
     load_processing_config,
 )
-from data_processing.quality import evaluate_bhavcopy_quality
+from data_processing.kotak_v2 import KotakV2ProcessingOutput, process_kotak_v2_day
 from data_processing.rust_bridge import DataProcessingBackend, resolve_data_processing_backend
 
 
@@ -129,36 +125,6 @@ class DataProcessingService:
         )
         return np.asarray(res, dtype=np.float64)
 
-    # --- DataQualityChecker implementation ---
-
-    def evaluate(
-        self,
-        candidate_df: pl.DataFrame,
-        *,
-        ref_tables: ReferenceTables,
-        quality_cfg: BhavcopyQualityConfig,
-        reference_price_mode: str,
-        dividend_yield: float = 0.012,
-        calendar_days_per_year: int = 365,
-        expected_start_date: date | None = None,
-        expected_end_date: date | None = None,
-        report_dir: Path | None = None,
-        raise_on_failure_threshold: bool = True,
-    ) -> BhavcopyQualityReport:
-        """Audit candidate EOD bars and produce structured quality summary/anomaly Parquet."""
-        return evaluate_bhavcopy_quality(
-            candidate_df,
-            ref_tables=ref_tables,
-            quality_cfg=quality_cfg,
-            reference_price_mode=reference_price_mode,
-            dividend_yield=dividend_yield,
-            calendar_days_per_year=calendar_days_per_year,
-            expected_start_date=expected_start_date,
-            expected_end_date=expected_end_date,
-            report_dir=report_dir,
-            raise_on_failure_threshold=raise_on_failure_threshold,
-        )
-
     # --- Feature engineering endpoints ---
 
     def enrich_chain(
@@ -194,4 +160,20 @@ class DataProcessingService:
             filter_config=eff_filter,
             target_cm_days=cfg.constant_maturity_days,
             max_expected_calendar_gap_days=cfg.max_calendar_gap_days,
+        )
+
+    def process_kotak_v2(
+        self,
+        source_path: Path,
+        output_dir: Path,
+        *,
+        ofi_levels: int = 3,
+        atm_max_distance_pts: float = 75.0,
+    ) -> KotakV2ProcessingOutput:
+        """Process a Kotak Neo schema=v2 tick Parquet into Silver 5-min bars & RV/IV summary."""
+        return process_kotak_v2_day(
+            source_path,
+            output_dir,
+            ofi_levels=ofi_levels,
+            atm_max_distance_pts=atm_max_distance_pts,
         )
