@@ -16,7 +16,12 @@ from typing import Any
 
 from fastapi import Request
 
-from backend.api.schemas import LiveHealthResponse, LiveMarketResponse
+from backend.api.schemas import (
+    LiveHealthResponse,
+    LiveMarketResponse,
+    LiveRegimeResponse,
+    LiveVolatilityResponse,
+)
 
 DEFAULT_SSE_INTERVAL_SECONDS = 5.0
 
@@ -60,6 +65,33 @@ def read_live_market(live_state_dir: Path) -> LiveMarketResponse:
     return LiveMarketResponse.model_validate(raw)
 
 
+def read_live_volatility(live_state_dir: Path) -> LiveVolatilityResponse:
+    """Return latest causal intraday volatility, term slope, and har_rv_h1 gate snapshot."""
+    raw = _read_json_dict(live_state_dir / "live_volatility.json")
+    if raw is None:
+        return LiveVolatilityResponse(model_status="no_model", cheapness_reason="no_model")
+    return LiveVolatilityResponse.model_validate(raw)
+
+
+def read_live_regime(live_state_dir: Path) -> LiveRegimeResponse:
+    """Return latest rule-based vol regime and HMM gate status derived from volatility snapshot."""
+    vol = read_live_volatility(live_state_dir)
+    return LiveRegimeResponse(
+        updated_at_ist=vol.updated_at_ist,
+        trade_date=vol.trade_date,
+        vol_regime=vol.vol_regime,
+        vol_regime_source=vol.vol_regime_source,
+        vol_regime_thresholds=vol.vol_regime_thresholds,
+        atm_iv_mid=vol.atm_iv_mid,
+        india_vix_level=vol.india_vix_level,
+        basis_pts=vol.basis_pts,
+        iv_term_slope=vol.iv_term_slope,
+        rv_to_atm_iv_ratio=vol.rv_to_atm_iv_ratio,
+        hmm_status=vol.hmm_status,
+        model_status=vol.model_status,
+    )
+
+
 def _format_sse(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, default=str)}\n\n"
 
@@ -71,15 +103,17 @@ async def sse_live_events(
     interval_seconds: float = DEFAULT_SSE_INTERVAL_SECONDS,
     max_events: int | None = None,
 ) -> AsyncIterator[str]:
-    """Stream ``health`` and ``market`` SSE updates; stop immediately on disconnect."""
+    """Stream ``health``, ``market``, and ``volatility`` SSE updates; stop on disconnect."""
     sent = 0
     while True:
         if await request.is_disconnected():
             break
         health = read_live_health(live_state_dir)
         market = read_live_market(live_state_dir)
+        volatility = read_live_volatility(live_state_dir)
         yield _format_sse("health", health.model_dump())
         yield _format_sse("market", market.model_dump())
+        yield _format_sse("volatility", volatility.model_dump())
         sent += 1
         if max_events is not None and sent >= max_events:
             break

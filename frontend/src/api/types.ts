@@ -683,6 +683,56 @@ export interface LiveMarketResponse {
   model_status: "no_model" | "shadow" | "active";
 }
 
+export interface LiveVolatilityResponse {
+  updated_at_ist: string | null;
+  trade_date: string | null;
+  closed_bars_count: number;
+  return_intervals_count: number;
+  realized_var_intraday_so_far: number | null;
+  realized_vol_intraday_pace_ann: number | null;
+  realized_vol_reason: string | null;
+  spot_ltp: number | null;
+  india_vix_level: number | null;
+  basis_pts: number | null;
+  atm_expiry_date: string | null;
+  atm_strike: number | null;
+  atm_iv_ce: number | null;
+  atm_iv_pe: number | null;
+  atm_iv_mid: number | null;
+  atm_iv_reason: string | null;
+  next_expiry_date: string | null;
+  next_atm_iv_mid: number | null;
+  iv_term_slope: number | null;
+  rv_to_atm_iv_ratio: number | null;
+  vol_regime: "LOW_VOL" | "NORMAL_VOL" | "HIGH_VOL" | "UNKNOWN";
+  vol_regime_source: string | null;
+  vol_regime_thresholds: Record<string, number>;
+  hmm_status: string;
+  model_status: "no_model" | "shadow" | "active";
+  model_version: string | null;
+  trained_cutoff: string | null;
+  har_rv_h1_forecast_ann: number | null;
+  har_rv_h1_forecast_source: string | null;
+  cheapness_allow_entry: boolean | null;
+  cheapness_ratio: number | null;
+  cheapness_reason: string | null;
+}
+
+export interface LiveRegimeResponse {
+  updated_at_ist: string | null;
+  trade_date: string | null;
+  vol_regime: "LOW_VOL" | "NORMAL_VOL" | "HIGH_VOL" | "UNKNOWN";
+  vol_regime_source: string | null;
+  vol_regime_thresholds: Record<string, number>;
+  atm_iv_mid: number | null;
+  india_vix_level: number | null;
+  basis_pts: number | null;
+  iv_term_slope: number | null;
+  rv_to_atm_iv_ratio: number | null;
+  hmm_status: string;
+  model_status: "no_model" | "shadow" | "active";
+}
+
 export const SYNTHETIC_BANNER_TEXT = "SYNTHETIC DATA - NOT EVIDENCE OF EDGE";
 export const PLACEHOLDER_COST_BANNER_TEXT = "COST AND SPREAD ASSUMPTIONS ARE PLACEHOLDERS";
 export const FOOTER_DISCLAIMER_TEXT = "Research tool, not investment advice.";

@@ -483,6 +483,60 @@ class LiveMarketResponse(_StrictModel):
     model_status: Literal["no_model", "shadow", "active"] = "no_model"
 
 
+class LiveVolatilityResponse(_StrictModel):
+    """Stage 2 causal intraday RV, ATM IV, term slope, and optional har_rv_h1 vol gate."""
+
+    updated_at_ist: str | None = None
+    trade_date: str | None = None
+    closed_bars_count: int = 0
+    return_intervals_count: int = 0
+    realized_var_intraday_so_far: float | None = None
+    realized_vol_intraday_pace_ann: float | None = None
+    realized_vol_reason: str | None = None
+    spot_ltp: float | None = None
+    india_vix_level: float | None = None
+    basis_pts: float | None = None
+    atm_expiry_date: str | None = None
+    atm_strike: float | None = None
+    atm_iv_ce: float | None = None
+    atm_iv_pe: float | None = None
+    atm_iv_mid: float | None = None
+    atm_iv_reason: str | None = None
+    next_expiry_date: str | None = None
+    next_atm_iv_mid: float | None = None
+    iv_term_slope: float | None = None
+    rv_to_atm_iv_ratio: float | None = None
+    vol_regime: Literal["LOW_VOL", "NORMAL_VOL", "HIGH_VOL", "UNKNOWN"] = "UNKNOWN"
+    vol_regime_source: str | None = None
+    vol_regime_thresholds: dict[str, float] = Field(default_factory=dict)
+    hmm_status: str = "disabled_pending_positive_oos_ev"
+    model_status: Literal["no_model", "shadow", "active"] = "no_model"
+    model_version: str | None = None
+    trained_cutoff: str | None = None
+    har_rv_h1_forecast_ann: float | None = None
+    har_rv_h1_forecast_source: str | None = None
+    cheapness_allow_entry: bool | None = None
+    cheapness_ratio: float | None = None
+    cheapness_reason: str | None = "no_model"
+
+
+class LiveRegimeResponse(_StrictModel):
+    """Stage 2 current volatility regime, VIX/basis context, and HMM gate status."""
+
+    updated_at_ist: str | None = None
+    trade_date: str | None = None
+    vol_regime: Literal["LOW_VOL", "NORMAL_VOL", "HIGH_VOL", "UNKNOWN"] = "UNKNOWN"
+    vol_regime_source: str | None = None
+    vol_regime_thresholds: dict[str, float] = Field(default_factory=dict)
+    atm_iv_mid: float | None = None
+    india_vix_level: float | None = None
+    basis_pts: float | None = None
+    iv_term_slope: float | None = None
+    rv_to_atm_iv_ratio: float | None = None
+    hmm_status: str = "disabled_pending_positive_oos_ev"
+    model_status: Literal["no_model", "shadow", "active"] = "no_model"
+
+
 class ErrorDetailResponse(_StrictModel):
     """Structured API error response."""
 

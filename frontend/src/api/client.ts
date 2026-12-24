@@ -10,6 +10,8 @@ import type {
   HealthResponse,
   LiveHealthResponse,
   LiveMarketResponse,
+  LiveRegimeResponse,
+  LiveVolatilityResponse,
   PaperStatusResponse,
   ParameterGridResponse,
   QualityAnomaliesResponse,
@@ -280,6 +282,12 @@ export const dashboardApi = {
   getLiveHealth: (): Promise<LiveHealthResponse> => getJson<LiveHealthResponse>("/live/health"),
 
   getLiveMarket: (): Promise<LiveMarketResponse> => getJson<LiveMarketResponse>("/live/market"),
+
+  getLiveVolatility: (): Promise<LiveVolatilityResponse> =>
+    getJson<LiveVolatilityResponse>("/live/volatility"),
+
+  getLiveRegimes: (): Promise<LiveRegimeResponse> =>
+    getJson<LiveRegimeResponse>("/live/regimes"),
 };
 
 export const LIVE_SSE_URL = `${API_BASE}/live/stream`;

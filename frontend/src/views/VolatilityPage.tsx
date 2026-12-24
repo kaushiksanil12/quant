@@ -3,6 +3,7 @@ import { useRunFeaturesQuery, useRunForecastsQuery, useRunSummaryQuery } from ".
 import type { RunListItem } from "../api/types";
 import { ChartFrame, type ChartSeriesSpec } from "../components/ChartFrame";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { LiveVolatilityPanel } from "../components/LiveVolatilityPanel";
 import { useDashboardStore } from "../store/useDashboardStore";
 import { resolveDateFilterForPreset } from "../utils/dateRange";
 import { formatPct, formatRatio } from "../utils/format";
@@ -221,6 +222,8 @@ export function VolatilityPage({ activeRun }: VolatilityPageProps) {
         Realized forecast errors (forecast minus realized) are shown below at the date the outcome
         is actually known (t + horizon). No directional signals are derived from this model.
       </div>
+
+      <LiveVolatilityPanel />
 
       {forecastsQ.isError && (
         <ErrorPanel

@@ -27,6 +27,11 @@ from typing import Any
 
 import polars as pl
 
+from ml.data_processing.live_volatility import (
+    build_live_volatility_snapshot,
+    load_har_rv_h1_artifact,
+)
+
 logger = logging.getLogger(__name__)
 
 IST = timezone(timedelta(hours=5, minutes=30), name="IST")
@@ -78,11 +83,13 @@ class LiveTailerConfig:
     degraded_part_seconds: float = DEFAULT_DEGRADED_PART_SECONDS
     max_options_snapshot: int = 24
     schema_version: str = "v2"
+    har_rv_h1_model_path: Path | None = None
 
     @classmethod
     def from_env(cls) -> LiveTailerConfig:
         raw_collector = os.environ.get("COLLECTOR_DATA_DIR", "").strip()
         raw_state = os.environ.get("LIVE_STATE_DIR", "").strip()
+        raw_har_model = os.environ.get("HAR_RV_H1_MODEL_PATH", "").strip()
         if not raw_collector:
             raw_collector = str(Path.cwd() / "backend" / "collector" / "data")
         if not raw_state:
@@ -96,6 +103,7 @@ class LiveTailerConfig:
             bar_close_grace_seconds=float(
                 os.environ.get("LIVE_BAR_CLOSE_GRACE_SECONDS", DEFAULT_BAR_CLOSE_GRACE_SECONDS)
             ),
+            har_rv_h1_model_path=Path(raw_har_model) if raw_har_model else None,
         )
 
     def day_dir(self, trade_date: date) -> Path:
@@ -117,6 +125,10 @@ class LiveTailerConfig:
     @property
     def market_path(self) -> Path:
         return self.live_state_dir / "live_market.json"
+
+    @property
+    def volatility_path(self) -> Path:
+        return self.live_state_dir / "live_volatility.json"
 
     @property
     def closed_bars_path(self) -> Path:
@@ -615,6 +627,21 @@ class LivePartsTailer:
             health_status = "healthy"
 
         updated_iso = cur_ist.replace(tzinfo=None).isoformat()
+        options_snap = self._select_nearest_options(state)
+        har_artifact, har_reason = load_har_rv_h1_artifact(self.config.har_rv_h1_model_path)
+        vol_payload = build_live_volatility_snapshot(
+            updated_at_ist=updated_iso,
+            trade_date=state.trade_date,
+            closed_spot_bars=state.recent_closed_bars,
+            options_snapshot=options_snap,
+            spot_ltp=_to_float((state.latest_spot or {}).get("ltp")),
+            india_vix_level=_to_float((state.latest_vix or {}).get("ltp")),
+            basis_pts=_to_float((state.latest_future or {}).get("basis_pts")),
+            artifact=har_artifact,
+            artifact_reason=har_reason,
+        )
+        effective_model_status = str(vol_payload["model_status"])
+
         health_payload: dict[str, Any] = {
             "status": health_status,
             "updated_at_ist": updated_iso,
@@ -639,7 +666,7 @@ class LivePartsTailer:
             "bars_emitted_last_poll": len(emitted_bars),
             "disk_free_gb": disk_free_gb,
             "mem_available_mb": mem_avail_mb,
-            "model_status": "no_model",
+            "model_status": effective_model_status,
             "last_error": state.last_error,
         }
 
@@ -654,13 +681,14 @@ class LivePartsTailer:
             "bars_closed_count": len(state.emitted_bar_starts),
             "last_bar_close_ist": state.last_bar_close_ist,
             "closed_spot_5m": state.recent_closed_bars[-60:],
-            "options_snapshot": self._select_nearest_options(state),
-            "model_status": "no_model",
+            "options_snapshot": options_snap,
+            "model_status": effective_model_status,
         }
 
         _atomic_write_json(self.config.state_path, state.to_dict())
         _atomic_write_json(self.config.health_path, health_payload)
         _atomic_write_json(self.config.market_path, market_payload)
+        _atomic_write_json(self.config.volatility_path, vol_payload)
         return health_payload, market_payload
 
 
@@ -670,6 +698,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--collector-data-dir", type=Path, default=None)
     parser.add_argument("--live-state-dir", type=Path, default=None)
     parser.add_argument("--poll-interval", type=float, default=None)
+    parser.add_argument("--har-rv-h1-model-path", type=Path, default=None)
     parser.add_argument("--once", action="store_true", help="Run a single poll cycle and exit.")
     args = parser.parse_args(argv)
 
@@ -680,6 +709,7 @@ def main(argv: list[str] | None = None) -> int:
         live_state_dir=args.live_state_dir or base.live_state_dir,
         poll_interval_seconds=args.poll_interval or base.poll_interval_seconds,
         bar_close_grace_seconds=base.bar_close_grace_seconds,
+        har_rv_h1_model_path=args.har_rv_h1_model_path or base.har_rv_h1_model_path,
     )
     tailer = LivePartsTailer(cfg)
     if args.once:

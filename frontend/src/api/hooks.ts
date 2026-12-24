@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiClientError, LIVE_SSE_URL, dashboardApi, type DateFilterParams } from "./client";
-import type { LiveHealthResponse, LiveMarketResponse } from "./types";
+import type {
+  LiveHealthResponse,
+  LiveMarketResponse,
+  LiveVolatilityResponse,
+} from "./types";
 
 function shouldRetry(failureCount: number, error: unknown): boolean {
   if (error instanceof ApiClientError) {
@@ -250,6 +254,7 @@ export function useLiveCollectorStream(enabled: boolean) {
   );
   const [health, setHealth] = useState<LiveHealthResponse | null>(null);
   const [market, setMarket] = useState<LiveMarketResponse | null>(null);
+  const [volatility, setVolatility] = useState<LiveVolatilityResponse | null>(null);
 
   useEffect(() => {
     if (!enabled || typeof EventSource === "undefined") {
@@ -287,6 +292,13 @@ export function useLiveCollectorStream(enabled: boolean) {
           // Ignore malformed event frame.
         }
       });
+      es.addEventListener("volatility", (ev: MessageEvent<string>) => {
+        try {
+          setVolatility(JSON.parse(ev.data) as LiveVolatilityResponse);
+        } catch {
+          // Ignore malformed event frame.
+        }
+      });
       es.onerror = () => {
         if (es) {
           es.close();
@@ -314,5 +326,5 @@ export function useLiveCollectorStream(enabled: boolean) {
     };
   }, [enabled]);
 
-  return { streamState, health, market };
+  return { streamState, health, market, volatility };
 }

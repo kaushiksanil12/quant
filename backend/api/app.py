@@ -24,6 +24,8 @@ from backend.api.live import (
     DEFAULT_SSE_INTERVAL_SECONDS,
     read_live_health,
     read_live_market,
+    read_live_regime,
+    read_live_volatility,
     resolve_live_state_dir,
     sse_live_events,
 )
@@ -41,6 +43,8 @@ from backend.api.schemas import (
     HealthResponse,
     LiveHealthResponse,
     LiveMarketResponse,
+    LiveRegimeResponse,
+    LiveVolatilityResponse,
     PaperStatusResponse,
     ParameterGridResponse,
     QualityAnomaliesResponse,
@@ -182,6 +186,18 @@ def create_app(
         """Return latest spot, future, VIX, closed 5m spot bars, and option snapshot."""
         require_live_auth(request, resolved_auth)
         return read_live_market(resolved_live_dir)
+
+    @app.get("/live/volatility", response_model=LiveVolatilityResponse, tags=["live"])
+    def get_live_volatility(request: Request) -> LiveVolatilityResponse:
+        """Return causal intraday RV, ATM IV, term slope, and optional har_rv_h1 vol gate."""
+        require_live_auth(request, resolved_auth)
+        return read_live_volatility(resolved_live_dir)
+
+    @app.get("/live/regimes", response_model=LiveRegimeResponse, tags=["live"])
+    def get_live_regimes(request: Request) -> LiveRegimeResponse:
+        """Return rule-based volatility regime, VIX/basis context, and HMM gate status."""
+        require_live_auth(request, resolved_auth)
+        return read_live_regime(resolved_live_dir)
 
     @app.get("/live/stream", tags=["live"])
     async def get_live_stream(
