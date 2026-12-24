@@ -10,8 +10,8 @@ import polars as pl
 import pytest
 
 from backtest.risk_costs.margin import compute_position_margin_pure
-from contracts.market_data import DERIVATIVE_TICK_POLARS_SCHEMA, InstrumentType
-from contracts.processing import LiquidityFilterConfig
+from core.contracts.market_data import DERIVATIVE_TICK_POLARS_SCHEMA, InstrumentType
+from core.contracts.processing import LiquidityFilterConfig
 from data_processing.chain_features import filter_liquid_options
 from models.config import load_strategy_config
 from spreads.calibrator import calibrate_spreads_pure

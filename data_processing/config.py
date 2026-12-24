@@ -7,9 +7,9 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from contracts.config_base import ConfigLoadError, read_yaml_mapping
-from contracts.paths import CONFIGS_DOMAIN_DIR
-from contracts.processing import LiquidityFilterConfig, PricingConfig
+from core.contracts.config_base import ConfigLoadError, read_yaml_mapping
+from core.contracts.paths import CONFIGS_DOMAIN_DIR
+from core.contracts.processing import LiquidityFilterConfig, PricingConfig
 
 logger = logging.getLogger(__name__)
 

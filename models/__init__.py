@@ -1,6 +1,6 @@
 """Volatility modeling microservice: RV estimators, HAR-RV, baselines, walk-forward, & configs."""
 
-from contracts.models import (
+from core.contracts.models import (
     TRADING_SIGNAL_ARROW_SCHEMA,
     TRADING_SIGNAL_POLARS_SCHEMA,
     ModelConfigBundle,

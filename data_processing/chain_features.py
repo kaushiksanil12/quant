@@ -20,9 +20,9 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from contracts.market_data import validate_eod_chain_frame
-from contracts.models import StrategyConfig
-from contracts.processing import LiquidityFilterConfig
+from core.contracts.market_data import validate_eod_chain_frame
+from core.contracts.models import StrategyConfig
+from core.contracts.processing import LiquidityFilterConfig
 from data_processing.pricing import (
     black76_greeks,
     compare_black76_vs_spot_bs,

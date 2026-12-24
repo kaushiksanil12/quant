@@ -24,7 +24,7 @@ from backtest import (
     run_parameter_sensitivity_grid,
 )
 from backtest.config import load_cost_config
-from contracts.market_data import ExpiryType, InstrumentType, OptionType
+from core.contracts.market_data import ExpiryType, InstrumentType, OptionType
 from data_loading.synthetic import SyntheticDataLoader
 from data_processing import (
     LiquidityFilterConfig,

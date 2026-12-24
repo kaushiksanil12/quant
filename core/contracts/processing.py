@@ -12,7 +12,7 @@ import numpy.typing as npt
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from contracts.market_data import ReferenceTables
+from core.contracts.market_data import ReferenceTables
 
 
 class DataQualityGateError(RuntimeError):

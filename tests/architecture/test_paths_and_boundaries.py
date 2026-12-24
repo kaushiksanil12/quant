@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from contracts.paths import (
+from core.contracts.paths import (
     CONFIGS_DIR,
     REPO_ROOT,
     build_hashed_run_dir,

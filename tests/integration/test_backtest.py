@@ -43,8 +43,8 @@ from backtest.portfolio.positions import (
     MultiLegPosition,
     PositionStructureType,
 )
-from contracts.execution import CostConfig, OrderLegIntent, OrderSide
-from contracts.market_data import (
+from core.contracts.execution import CostConfig, OrderLegIntent, OrderSide
+from core.contracts.market_data import (
     DERIVATIVE_TICK_POLARS_SCHEMA,
     ExpiryType,
     InstrumentType,
@@ -52,7 +52,7 @@ from contracts.market_data import (
     SyntheticDataWarning,
     validate_eod_chain_frame,
 )
-from contracts.models import StrategyConfig
+from core.contracts.models import StrategyConfig
 from data_loading.synthetic import SyntheticDataLoader
 from data_processing.chain_features import (
     build_daily_features_with_report,

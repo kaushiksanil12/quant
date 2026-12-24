@@ -18,7 +18,7 @@ import numpy.typing as npt
 import polars as pl
 
 from backtest.portfolio.positions import FuturesHedgeLegPosition, OptionLegPosition
-from contracts.models import DeltaHedgeConfig
+from core.contracts.models import DeltaHedgeConfig
 
 
 @dataclass(frozen=True, slots=True)

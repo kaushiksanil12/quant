@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from contracts.config_base import ConfigLoadError
-from contracts.models import StrategyConfig
+from core.contracts.config_base import ConfigLoadError
+from core.contracts.models import StrategyConfig
 from models.config import load_model_config, load_strategy_config
 
 

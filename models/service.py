@@ -11,8 +11,8 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from contracts.models import ModelConfigBundle, StrategyConfig
-from contracts.rust_abi import BackendPreference
+from core.contracts.models import ModelConfigBundle, StrategyConfig
+from core.contracts.rust_abi import BackendPreference
 from models.config import (
     DEFAULT_MODEL_CONFIG_PATH,
     DEFAULT_STRATEGY_CONFIG_PATH,

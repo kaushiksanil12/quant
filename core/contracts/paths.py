@@ -24,7 +24,7 @@ from typing import Any
 ENV_QUAT_DATA_ROOT = "QUAT_DATA_ROOT"
 _DATA_ROOT_TOKEN = "${QUAT_DATA_ROOT}"
 
-REPO_ROOT: Path = Path(__file__).resolve().parent.parent
+REPO_ROOT: Path = Path(__file__).resolve().parent.parent.parent
 CONFIGS_DIR: Path = REPO_ROOT / "configs"
 CONFIGS_REFERENCE_DIR: Path = CONFIGS_DIR / "reference"
 CONFIGS_DOMAIN_DIR: Path = CONFIGS_DIR / "domain"

@@ -12,8 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
-from contracts.config_base import ConfigLoadError, read_yaml_mapping
-from contracts.paths import (
+from core.contracts.config_base import ConfigLoadError, read_yaml_mapping
+from core.contracts.paths import (
     CONFIGS_ADAPTERS_DIR,
     expand_data_root_template,
     gold_paper_live_dir,

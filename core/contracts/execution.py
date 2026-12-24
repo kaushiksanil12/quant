@@ -11,8 +11,8 @@ import polars as pl
 import pyarrow as pa
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from contracts.config_base import is_date_in_effective_window
-from contracts.market_data import InstrumentType, OptionType
+from core.contracts.config_base import is_date_in_effective_window
+from core.contracts.market_data import InstrumentType, OptionType
 
 
 class BrokerageMode(StrEnum):

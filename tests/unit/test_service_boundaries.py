@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from backtest.service import BacktestService
-from contracts.rust_abi import RustBackendUnavailableError, verify_array_kernel_parity
+from core.contracts.rust_abi import RustBackendUnavailableError, verify_array_kernel_parity
 from data_loading.service import DataLoadingService
 from data_processing.pricing import black76_price
 from data_processing.service import DataProcessingService
@@ -43,7 +43,7 @@ def _extract_top_level_imports(py_file: Path) -> set[str]:
 
 def test_microservices_have_zero_cross_service_imports() -> None:
     """Enforce DAG isolation: services depend only on ``contracts/`` and themselves."""
-    contracts_files = sorted((_ROOT / "contracts").rglob("*.py"))
+    contracts_files = sorted((_ROOT / "core" / "contracts").rglob("*.py"))
     assert contracts_files
     for py_path in contracts_files:
         imports = _extract_top_level_imports(py_path)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from contracts.models import StrategyConfig
+from core.contracts.models import StrategyConfig
 from models.config import load_strategy_config
 
 

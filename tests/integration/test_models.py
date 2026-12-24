@@ -13,8 +13,8 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from contracts.market_data import SyntheticDataWarning
-from contracts.models import StrategyConfig
+from core.contracts.market_data import SyntheticDataWarning
+from core.contracts.models import StrategyConfig
 from data_loading.synthetic import SyntheticNiftyGenerator
 from models import (
     OOS_FORECAST_POLARS_SCHEMA,

@@ -16,15 +16,15 @@ from backtest.analytics.metrics import metrics_summary_to_polars
 from backtest.config import DEFAULT_COSTS_CONFIG_PATH, load_cost_config
 from backtest.engine import BacktestResult, BacktestRunConfig, FillPriceMode
 from backtest.service import BacktestService
-from contracts.execution import CostConfig
-from contracts.market_data import (
+from core.contracts.execution import CostConfig
+from core.contracts.market_data import (
     SYNTHETIC_DATA_WARNING_MESSAGE,
     MarketDataLoader,
     SyntheticDataWarning,
 )
-from contracts.models import StrategyConfig
-from contracts.paths import gold_runs_dir
-from contracts.rust_abi import BackendPreference
+from core.contracts.models import StrategyConfig
+from core.contracts.paths import gold_runs_dir
+from core.contracts.rust_abi import BackendPreference
 from data_loading.synthetic import SyntheticDataLoader
 from data_processing.service import DataProcessingService
 from models.config import DEFAULT_STRATEGY_CONFIG_PATH, load_strategy_config

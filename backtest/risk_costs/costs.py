@@ -21,7 +21,7 @@ import numpy as np
 import numpy.typing as npt
 
 from backtest.config import resolve_cost_schedule
-from contracts.execution import (
+from core.contracts.execution import (
     BrokerageMode,
     BrokerageSchedule,
     CostConfig,
@@ -30,7 +30,7 @@ from contracts.execution import (
     OrderSide,
     SlippageSchedule,
 )
-from contracts.market_data import InstrumentType
+from core.contracts.market_data import InstrumentType
 
 
 class ExecutionChannel(StrEnum):

@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from contracts.config_base import ConfigLoadError, read_yaml_mapping
-from contracts.models import ModelConfigBundle, StrategyConfig
-from contracts.paths import CONFIGS_DOMAIN_DIR, CONFIGS_MODELS_DIR, CONFIGS_STRATEGIES_DIR
+from core.contracts.config_base import ConfigLoadError, read_yaml_mapping
+from core.contracts.models import ModelConfigBundle, StrategyConfig
+from core.contracts.paths import CONFIGS_DOMAIN_DIR, CONFIGS_MODELS_DIR, CONFIGS_STRATEGIES_DIR
 
 logger = logging.getLogger(__name__)
 

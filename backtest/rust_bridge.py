@@ -9,8 +9,8 @@ from backtest.analytics.metrics import evaluate_backtest_metrics_pure
 from backtest.portfolio.hedging import compute_delta_hedge_target_pure
 from backtest.risk_costs.costs import compute_fill_cost_pure
 from backtest.risk_costs.margin import evaluate_position_margin_pure
-from contracts.execution import check_margin_pure
-from contracts.rust_abi import (
+from core.contracts.execution import check_margin_pure
+from core.contracts.rust_abi import (
     BackendPreference,
     ServiceBackendDescriptor,
     resolve_rust_backend,

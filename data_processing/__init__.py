@@ -1,6 +1,6 @@
 """Data-processing microservice: Black-76 math, quality audit, & option surface features."""
 
-from contracts.processing import (
+from core.contracts.processing import (
     BhavcopyQualityReport,
     Black76Greeks,
     DataQualityGateError,

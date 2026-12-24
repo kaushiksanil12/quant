@@ -17,9 +17,9 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from contracts.market_data import ExpiryType, OptionType
-from contracts.models import StrategyConfig
-from contracts.processing import PricingKernelPort
+from core.contracts.market_data import ExpiryType, OptionType
+from core.contracts.models import StrategyConfig
+from core.contracts.processing import PricingKernelPort
 
 
 class PositionStructureType(StrEnum):

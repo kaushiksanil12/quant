@@ -19,10 +19,10 @@ from backtest.analytics.stress import (
 from backtest.config import DEFAULT_COSTS_CONFIG_PATH, load_cost_config, resolve_cost_schedule
 from backtest.engine import BacktestResult, BacktestRunConfig, FillProvider, run_eod_backtest
 from backtest.rust_bridge import BacktestBackend, resolve_backtest_backend
-from contracts.execution import CostConfig, CostScheduleVersion
-from contracts.models import StrategyConfig
-from contracts.processing import PricingKernelPort
-from contracts.rust_abi import BackendPreference
+from core.contracts.execution import CostConfig, CostScheduleVersion
+from core.contracts.models import StrategyConfig
+from core.contracts.processing import PricingKernelPort
+from core.contracts.rust_abi import BackendPreference
 
 
 class BacktestService:

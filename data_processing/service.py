@@ -9,13 +9,13 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from contracts.models import StrategyConfig
-from contracts.processing import (
+from core.contracts.models import StrategyConfig
+from core.contracts.processing import (
     Black76Greeks,
     LiquidityFilterConfig,
     PricingConfig,
 )
-from contracts.rust_abi import BackendPreference
+from core.contracts.rust_abi import BackendPreference
 from data_processing.chain_features import (
     build_daily_features_with_report,
     enrich_chain_with_black76,

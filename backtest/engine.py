@@ -55,7 +55,7 @@ from backtest.risk_costs.margin import (
     MarginShortfallRule,
     evaluate_position_margin_pure,
 )
-from contracts.execution import (
+from core.contracts.execution import (
     CostConfig,
     MarginEvaluationResult,
     OrderIntent,
@@ -66,15 +66,15 @@ from contracts.execution import (
     TimeInForce,
     route_order_intent_pure,
 )
-from contracts.market_data import (
+from core.contracts.market_data import (
     SYNTHETIC_DATA_WARNING_MESSAGE,
     ExpiryType,
     InstrumentType,
     OptionType,
     SyntheticDataWarning,
 )
-from contracts.models import SignalAction, StrategyConfig, TradingSignal
-from contracts.processing import PricingKernelPort
+from core.contracts.models import SignalAction, StrategyConfig, TradingSignal
+from core.contracts.processing import PricingKernelPort
 
 logger = logging.getLogger(__name__)
 

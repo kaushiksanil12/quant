@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from contracts.paths import REPO_ROOT
+from core.contracts.paths import REPO_ROOT
 
 logger = logging.getLogger(__name__)
 DEFAULT_FIXTURES_ROOT = REPO_ROOT / "tests" / "fixtures"

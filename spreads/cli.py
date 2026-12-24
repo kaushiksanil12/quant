@@ -7,7 +7,7 @@ import json
 import logging
 from pathlib import Path
 
-from contracts.paths import spread_samples_silver_dir
+from core.contracts.paths import spread_samples_silver_dir
 from spreads.calibrator import calibrate_spreads_pure
 from spreads.config import load_spreads_config
 from spreads.models import FileDropL1QuoteProvider, KiteEnvL1QuoteProvider, SpreadSnapshotLogger

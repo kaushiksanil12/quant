@@ -37,7 +37,7 @@ from adapters_kotak.scrip_master import (
     select_nearest_expiry_band,
 )
 from adapters_kotak.storage import TickParquetStore
-from contracts.paths import kotak_env_path
+from core.contracts.paths import kotak_env_path
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _KOTAK_PACKAGE_DIR = _ROOT / "adapters_kotak"

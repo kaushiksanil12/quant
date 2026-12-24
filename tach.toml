@@ -14,43 +14,43 @@ exclude = [
 ]
 
 [[modules]]
-path = "contracts"
+path = "core.contracts"
 depends_on = []
 
 [[modules]]
 path = "data_loading"
-depends_on = ["contracts"]
+depends_on = ["core.contracts"]
 
 [[modules]]
 path = "data_processing"
-depends_on = ["contracts"]
+depends_on = ["core.contracts"]
 
 [[modules]]
 path = "models"
-depends_on = ["contracts"]
+depends_on = ["core.contracts"]
 
 [[modules]]
 path = "backtest"
-depends_on = ["contracts"]
+depends_on = ["core.contracts"]
 
 [[modules]]
 path = "spreads"
-depends_on = ["contracts"]
+depends_on = ["core.contracts"]
 
 [[modules]]
 path = "adapters_kotak"
-depends_on = ["contracts"]
+depends_on = ["core.contracts"]
 
 [[modules]]
 path = "dashboard_api"
-depends_on = ["contracts"]
+depends_on = ["core.contracts"]
 
 [[modules]]
 path = "paper_runner"
 depends_on = [
     "adapters_kotak",
     "backtest",
-    "contracts",
+    "core.contracts",
     "data_processing",
     "models",
     "spreads",
@@ -60,7 +60,7 @@ depends_on = [
 path = "pipelines"
 depends_on = [
     "backtest",
-    "contracts",
+    "core.contracts",
     "data_loading",
     "data_processing",
     "models",

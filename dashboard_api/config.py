@@ -10,8 +10,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from contracts.config_base import ConfigLoadError, read_yaml_mapping
-from contracts.paths import (
+from core.contracts.config_base import ConfigLoadError, read_yaml_mapping
+from core.contracts.paths import (
     CONFIGS_DASHBOARD_DIR,
     REPO_ROOT,
     expand_data_root_template,

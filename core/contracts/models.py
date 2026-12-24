@@ -13,7 +13,7 @@ import polars as pl
 import pyarrow as pa
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from contracts.processing import PricingConfig, UniverseConfig
+from core.contracts.processing import PricingConfig, UniverseConfig
 
 
 class CapitalMarginConfig(BaseModel):

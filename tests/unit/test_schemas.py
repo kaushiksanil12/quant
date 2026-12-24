@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime
 import numpy as np
 import pytest
 
-from contracts import (
+from core.contracts import (
     DERIVATIVE_TICK_ARROW_SCHEMA,
     DERIVATIVE_TICK_POLARS_SCHEMA,
     ORDER_LEG_INTENT_ARROW_SCHEMA,

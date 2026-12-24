@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from contracts.models import StrategyConfig
+from core.contracts.models import StrategyConfig
 
 logger = logging.getLogger(__name__)
 

@@ -13,10 +13,10 @@ from backtest.config import resolve_cost_schedule
 from backtest.engine import BacktestRunConfig, run_eod_backtest
 from backtest.risk_costs.costs import ExecutionChannel, compute_fill_cost_pure
 from backtest.risk_costs.margin import evaluate_position_margin_pure
-from contracts.execution import CostConfig, CostScheduleVersion, OrderSide
-from contracts.market_data import InstrumentType
-from contracts.models import StrategyConfig
-from contracts.processing import PricingKernelPort
+from core.contracts.execution import CostConfig, CostScheduleVersion, OrderSide
+from core.contracts.market_data import InstrumentType
+from core.contracts.models import StrategyConfig
+from core.contracts.processing import PricingKernelPort
 
 
 @dataclass(frozen=True, slots=True)

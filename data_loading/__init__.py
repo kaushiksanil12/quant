@@ -3,7 +3,7 @@
 Live and historical Kotak Neo ingestion lives in ``adapters_kotak/`` and ``ec2_collector/``.
 """
 
-from contracts.market_data import (
+from core.contracts.market_data import (
     DERIVATIVE_TICK_ARROW_SCHEMA,
     DERIVATIVE_TICK_POLARS_SCHEMA,
     SYNTHETIC_DATA_WARNING_MESSAGE,

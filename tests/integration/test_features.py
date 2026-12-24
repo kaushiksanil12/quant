@@ -11,13 +11,13 @@ import polars as pl
 import pytest
 from polars.testing import assert_frame_equal
 
-from contracts.market_data import (
+from core.contracts.market_data import (
     DERIVATIVE_TICK_POLARS_SCHEMA,
     ExpiryType,
     InstrumentType,
     OptionType,
 )
-from contracts.models import StrategyConfig
+from core.contracts.models import StrategyConfig
 from data_loading.synthetic import SyntheticNiftyGenerator
 from data_processing import (
     LiquidityFilterConfig,

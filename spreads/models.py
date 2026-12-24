@@ -14,8 +14,8 @@ import duckdb
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from contracts.market_data import InstrumentType, OptionType
-from contracts.paths import spread_samples_silver_dir
+from core.contracts.market_data import InstrumentType, OptionType
+from core.contracts.paths import spread_samples_silver_dir
 
 logger = logging.getLogger(__name__)
 IST_ZONE = timezone(timedelta(hours=5, minutes=30), name="IST")

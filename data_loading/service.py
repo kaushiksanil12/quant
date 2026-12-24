@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from contracts.models import StrategyConfig
-from contracts.rust_abi import (
+from core.contracts.models import StrategyConfig
+from core.contracts.rust_abi import (
     BackendPreference,
     ServiceBackendDescriptor,
     resolve_rust_backend,

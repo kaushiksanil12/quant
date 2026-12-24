@@ -7,9 +7,9 @@ import warnings
 from datetime import date
 from pathlib import Path
 
-from contracts.config_base import ConfigLoadError, PlaceholderCostWarning, read_yaml_mapping
-from contracts.execution import CostConfig, CostScheduleVersion
-from contracts.paths import CONFIGS_DOMAIN_DIR
+from core.contracts.config_base import ConfigLoadError, PlaceholderCostWarning, read_yaml_mapping
+from core.contracts.execution import CostConfig, CostScheduleVersion
+from core.contracts.paths import CONFIGS_DOMAIN_DIR
 
 logger = logging.getLogger(__name__)
 

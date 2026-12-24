@@ -29,7 +29,7 @@ import numpy as np
 import numpy.typing as npt
 from scipy.special import ndtr
 
-from contracts.processing import Black76Greeks, PricingConfig, SpotVsBlack76Divergence
+from core.contracts.processing import Black76Greeks, PricingConfig, SpotVsBlack76Divergence
 
 _INV_SQRT_2PI: float = 1.0 / math.sqrt(2.0 * math.pi)
 _VEGA_NEWTON_FLOOR: float = 1e-12

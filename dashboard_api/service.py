@@ -8,8 +8,8 @@ from typing import Any, Literal
 
 import numpy as np
 
-from contracts.config_base import ConfigLoadError, read_yaml_mapping
-from contracts.paths import (
+from core.contracts.config_base import ConfigLoadError, read_yaml_mapping
+from core.contracts.paths import (
     CONFIGS_STRATEGIES_DIR,
     gold_spreads_dir,
     nse_fo_silver_dir,

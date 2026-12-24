@@ -37,7 +37,7 @@ dev = [
 packages = [
     "adapters_kotak",
     "backtest",
-    "contracts",
+    "core",
     "dashboard_api",
     "data_loading",
     "data_processing",

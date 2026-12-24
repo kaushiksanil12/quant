@@ -1,13 +1,13 @@
 """Shared microservice contracts, wire schemas, ports, and Rust ABI registry."""
 
-from contracts.config_base import (
+from core.contracts.config_base import (
     ConfigLoadError,
     PlaceholderCostWarning,
     PlaceholderReferenceWarning,
     is_date_in_effective_window,
     read_yaml_mapping,
 )
-from contracts.execution import (
+from core.contracts.execution import (
     ORDER_LEG_INTENT_ARROW_SCHEMA,
     ORDER_LEG_INTENT_POLARS_SCHEMA,
     BrokerageMode,
@@ -31,7 +31,7 @@ from contracts.execution import (
     order_intents_to_arrow_table,
     route_order_intent_pure,
 )
-from contracts.market_data import (
+from core.contracts.market_data import (
     DERIVATIVE_TICK_ARROW_SCHEMA,
     DERIVATIVE_TICK_POLARS_SCHEMA,
     NON_NULLABLE_TICK_COLUMNS,
@@ -59,7 +59,7 @@ from contracts.market_data import (
     validate_tick_batch_arrays,
     write_eod_chain_parquet,
 )
-from contracts.models import (
+from core.contracts.models import (
     TRADING_SIGNAL_ARROW_SCHEMA,
     TRADING_SIGNAL_POLARS_SCHEMA,
     CapitalMarginConfig,
@@ -76,7 +76,7 @@ from contracts.models import (
     WalkForwardConfig,
     signals_to_arrow_table,
 )
-from contracts.processing import (
+from core.contracts.processing import (
     BhavcopyConfig,
     BhavcopyNewFormatConfig,
     BhavcopyOldFormatConfig,
@@ -95,7 +95,7 @@ from contracts.processing import (
     SpotVsBlack76Divergence,
     UniverseConfig,
 )
-from contracts.rust_abi import (
+from core.contracts.rust_abi import (
     ActiveBackend,
     BackendPreference,
     KernelParityReport,

@@ -23,7 +23,7 @@ import polars as pl
 import pyarrow as pa
 from scipy.special import ndtr
 
-from contracts.market_data import (
+from core.contracts.market_data import (
     DERIVATIVE_TICK_ARROW_SCHEMA,
     DERIVATIVE_TICK_POLARS_SCHEMA,
     SYNTHETIC_DATA_WARNING_MESSAGE,
@@ -34,7 +34,7 @@ from contracts.market_data import (
     SyntheticDataWarning,
     validate_eod_chain_frame,
 )
-from contracts.models import StrategyConfig
+from core.contracts.models import StrategyConfig
 
 logger = logging.getLogger(__name__)
 
