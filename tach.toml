@@ -35,7 +35,7 @@ path = "ml.evaluation.backtest"
 depends_on = ["core.contracts"]
 
 [[modules]]
-path = "spreads"
+path = "backend.broker.spreads"
 depends_on = ["core.contracts"]
 
 [[modules]]
@@ -54,7 +54,7 @@ depends_on = [
     "core.contracts",
     "ml.data_processing",
     "ml.training",
-    "spreads",
+    "backend.broker.spreads",
 ]
 
 [[modules]]
@@ -73,5 +73,5 @@ depends_on = [
     "backend.broker.kotak",
     "paper_runner",
     "ml.evaluation.pipelines",
-    "spreads",
+    "backend.broker.spreads",
 ]

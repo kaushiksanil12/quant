@@ -15,10 +15,10 @@ from typing import Any, Protocol
 
 import polars as pl
 
+from backend.broker.spreads.config import SpreadsConfig, load_spreads_config
 from core.contracts.config_base import ConfigLoadError, read_yaml_mapping
 from core.contracts.execution import CostConfig, CostScheduleVersion
 from core.contracts.paths import CONFIGS_DOMAIN_DIR, gold_spreads_dir, spread_samples_silver_dir
-from spreads.config import SpreadsConfig, load_spreads_config
 
 logger = logging.getLogger(__name__)
 _IST_ZONE = timezone(timedelta(hours=5, minutes=30), name="IST")

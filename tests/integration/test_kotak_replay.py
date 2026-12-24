@@ -437,7 +437,7 @@ def test_restart_recovery_matches_uninterrupted_replay(tmp_path: Path) -> None:
 
 def test_spread_sampler_buckets_flags_and_future_rejected_by_broker(tmp_path: Path) -> None:
     """Spread sampler computes exact bps across buckets; paper broker rejects FUTURE ticks."""
-    from spreads.sampler import persist_spread_artifacts
+    from backend.broker.spreads.sampler import persist_spread_artifacts
 
     tick_store = TickParquetStore(tmp_path / "ticks")
     state_dir = tmp_path / "paper_state"

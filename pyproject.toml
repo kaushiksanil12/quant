@@ -40,7 +40,6 @@ packages = [
     "dashboard_api",
     "ml",
     "paper_runner",
-    "spreads",
 ]
 
 [tool.pytest.ini_options]

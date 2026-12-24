@@ -1,14 +1,14 @@
 """Unified L1 spread sampling, logging, and empirical calibration microservice."""
 
-from spreads.calibrator import calibrate_spreads_pure
-from spreads.config import (
+from backend.broker.spreads.calibrator import calibrate_spreads_pure
+from backend.broker.spreads.config import (
     DEFAULT_SPREADS_CONFIG_PATH,
     SpreadBucketsConfig,
     SpreadCalibrationThresholdsConfig,
     SpreadsConfig,
     load_spreads_config,
 )
-from spreads.models import (
+from backend.broker.spreads.models import (
     SPREAD_SNAPSHOT_POLARS_SCHEMA,
     BrokerL1QuoteProvider,
     FileDropL1QuoteProvider,
@@ -18,7 +18,7 @@ from spreads.models import (
     SpreadSnapshotRecord,
     snapshots_to_polars,
 )
-from spreads.sampler import (
+from backend.broker.spreads.sampler import (
     SPREAD_SAMPLE_POLARS_SCHEMA,
     SPREAD_SUMMARY_POLARS_SCHEMA,
     TickFrameLoader,

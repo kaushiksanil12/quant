@@ -7,8 +7,8 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from spreads.config import SpreadsConfig, load_spreads_config
-from spreads.models import SpreadCalibrationInsufficientError
+from backend.broker.spreads.config import SpreadsConfig, load_spreads_config
+from backend.broker.spreads.models import SpreadCalibrationInsufficientError
 
 
 def calibrate_spreads_pure(
