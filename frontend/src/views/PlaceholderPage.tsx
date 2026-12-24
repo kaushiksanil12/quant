@@ -2,6 +2,11 @@ import { useDashboardStore } from "../store/useDashboardStore";
 import type { DashboardViewId } from "../store/urlState";
 
 const VIEW_DESCRIPTIONS: Record<Exclude<DashboardViewId, "overview">, { title: string; pass: string; detail: string }> = {
+  live: {
+    title: "Live market",
+    pass: "Stage 1",
+    detail: "Live NIFTY 5m chart, India VIX, and selected option contracts (awaiting wireframe approval).",
+  },
   strategy: {
     title: "Strategy chart",
     pass: "Pass C",

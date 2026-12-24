@@ -14,6 +14,18 @@ vi.mock("../components/EChartFrame", () => ({
 }));
 
 vi.mock("../api/hooks", () => ({
+  useAuthStatusQuery: () => ({
+    data: { auth_enabled: false, authenticated: false },
+    isLoading: false,
+    isError: false,
+    refetch: async () => undefined,
+  }),
+  useLiveCollectorStream: () => ({
+    streamState: "disabled",
+    health: null,
+    market: null,
+    volatility: null,
+  }),
   useRunSummaryQuery: () => ({
     data: {
       period_start: "2024-07-01",

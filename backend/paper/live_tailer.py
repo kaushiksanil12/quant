@@ -31,6 +31,11 @@ from ml.data_processing.live_volatility import (
     build_live_volatility_snapshot,
     load_har_rv_h1_artifact,
 )
+from ml.data_processing.market_calendar import (
+    MarketSessionStatus,
+    gap_overlaps_market_session,
+    resolve_market_session_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +45,8 @@ DEFAULT_BAR_CLOSE_GRACE_SECONDS = 5.0
 DEFAULT_STALE_PART_SECONDS = 30.0
 DEFAULT_DEGRADED_PART_SECONDS = 15.0
 DEFAULT_MAX_SEEN_PARTS = 10_000
+MAX_CLOSED_BARS_HISTORY = 78
+MAX_GAPS_TODAY_ITEMS = 50
 
 _NEEDED_COLUMNS: tuple[str, ...] = (
     "schema_version",
@@ -169,6 +176,8 @@ class TailerState:
     latest_vix: dict[str, Any] | None = None
     latest_options: dict[str, dict[str, Any]] = field(default_factory=dict)
     recent_closed_bars: list[dict[str, Any]] = field(default_factory=list)
+    previous_session_trade_date: str | None = None
+    previous_session_closed_bars: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -188,13 +197,27 @@ class TailerState:
             "latest_future": self.latest_future,
             "latest_vix": self.latest_vix,
             "latest_options": self.latest_options,
-            "recent_closed_bars": self.recent_closed_bars[-120:],
+            "recent_closed_bars": self.recent_closed_bars[-MAX_CLOSED_BARS_HISTORY:],
+            "previous_session_trade_date": self.previous_session_trade_date,
+            "previous_session_closed_bars": self.previous_session_closed_bars[
+                -MAX_CLOSED_BARS_HISTORY:
+            ],
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], *, trade_date: str) -> TailerState:
         if data.get("trade_date") != trade_date:
-            return cls(trade_date=trade_date)
+            prev_bars = list(data.get("recent_closed_bars") or [])
+            if prev_bars:
+                prev_date = str(data.get("trade_date") or "") or None
+            else:
+                prev_bars = list(data.get("previous_session_closed_bars") or [])
+                prev_date = data.get("previous_session_trade_date")
+            return cls(
+                trade_date=trade_date,
+                previous_session_trade_date=prev_date,
+                previous_session_closed_bars=prev_bars[-MAX_CLOSED_BARS_HISTORY:],
+            )
         return cls(
             trade_date=trade_date,
             seen_parts=list(data.get("seen_parts") or []),
@@ -217,6 +240,8 @@ class TailerState:
             latest_vix=data.get("latest_vix"),
             latest_options=dict(data.get("latest_options") or {}),
             recent_closed_bars=list(data.get("recent_closed_bars") or []),
+            previous_session_trade_date=data.get("previous_session_trade_date"),
+            previous_session_closed_bars=list(data.get("previous_session_closed_bars") or []),
         )
 
 
@@ -261,10 +286,15 @@ def _to_float(val: object) -> float | None:
     return None
 
 
-def _load_gaps_summary(gaps_path: Path) -> tuple[int, float]:
+def _load_gaps_summary(
+    gaps_path: Path,
+    *,
+    session: MarketSessionStatus,
+) -> tuple[int, float, list[dict[str, Any]]]:
+    """Return ``(total_in_market_count, total_seconds, last_50_in_market_gaps)``."""
     if not gaps_path.exists():
-        return 0, 0.0
-    count = 0
+        return 0, 0.0, []
+    in_market: list[dict[str, Any]] = []
     total_ms = 0.0
     for line in gaps_path.read_text(encoding="utf-8").splitlines():
         text = line.strip()
@@ -272,12 +302,28 @@ def _load_gaps_summary(gaps_path: Path) -> tuple[int, float]:
             continue
         try:
             obj = json.loads(text)
-            if isinstance(obj, dict):
-                count += 1
-                total_ms += float(obj.get("duration_ms") or 0.0)
+            if not isinstance(obj, dict):
+                continue
+            g_start = _parse_iso_naive(obj.get("gap_start_ist"))
+            g_end = _parse_iso_naive(obj.get("gap_end_ist"))
+            if g_start is not None and g_end is not None:
+                if not gap_overlaps_market_session(g_start, g_end, session):
+                    continue
+            elif not session.open_ist:
+                continue
+            dur_ms = int(float(obj.get("duration_ms") or 0.0))
+            total_ms += dur_ms
+            in_market.append(
+                {
+                    "gap_start_ist": str(obj.get("gap_start_ist") or ""),
+                    "gap_end_ist": str(obj.get("gap_end_ist") or ""),
+                    "duration_ms": dur_ms,
+                    "reason": str(obj.get("reason") or "unknown"),
+                }
+            )
         except (json.JSONDecodeError, TypeError, ValueError):
             continue
-    return count, round(total_ms / 1000.0, 3)
+    return len(in_market), round(total_ms / 1000.0, 3), in_market[-MAX_GAPS_TODAY_ITEMS:]
 
 
 def _load_quality_report(path: Path) -> dict[str, Any] | None:
@@ -595,7 +641,18 @@ class LivePartsTailer:
         emitted_bars = self._flush_closed_bars(state, cur_ist)
 
         # 4. Build health & market snapshots.
-        gaps_count, gaps_seconds = _load_gaps_summary(day_dir / "gaps.jsonl")
+        td_iso = state.trade_date
+        has_exp_today = any(
+            str(o.get("expiry_date") or "") == td_iso for o in state.latest_options.values()
+        )
+        session = resolve_market_session_status(
+            cur_ist,
+            is_expiry_day_override=True if has_exp_today else None,
+        )
+        gaps_count, gaps_seconds, gaps_recent = _load_gaps_summary(
+            day_dir / "gaps.jsonl",
+            session=session,
+        )
         q_report = _load_quality_report(day_dir / "quality_report.json")
         disk_free_gb, mem_avail_mb = _read_system_resources(self.config.collector_data_dir)
 
@@ -656,8 +713,14 @@ class LivePartsTailer:
             "new_rows_last_poll": new_rows,
             "stale_rows": state.stale_rows_ingested,
             "stale_rate": stale_rate,
+            "market_is_open": session.is_open,
+            "market_session_label": session.label,
+            "market_is_expiry_day": session.is_expiry_day,
+            "market_open_ist": session.open_ist,
+            "market_close_ist": session.close_ist,
             "gaps_today_count": gaps_count,
             "gaps_today_seconds": gaps_seconds,
+            "gaps_today": gaps_recent,
             "quality_report_status": q_report.get("status") if q_report else None,
             "quality_report": q_report,
             "compacted_fallback_used": compacted_fallback_used,
@@ -670,6 +733,19 @@ class LivePartsTailer:
             "last_error": state.last_error,
         }
 
+        if state.recent_closed_bars:
+            shown_bars = state.recent_closed_bars[-MAX_CLOSED_BARS_HISTORY:]
+            bars_session_label = "CURRENT_SESSION"
+            bars_trade_date: str | None = state.trade_date
+        elif state.previous_session_closed_bars:
+            shown_bars = state.previous_session_closed_bars[-MAX_CLOSED_BARS_HISTORY:]
+            bars_session_label = "PREVIOUS_SESSION"
+            bars_trade_date = state.previous_session_trade_date
+        else:
+            shown_bars = []
+            bars_session_label = "NONE"
+            bars_trade_date = None
+
         market_payload: dict[str, Any] = {
             "updated_at_ist": updated_iso,
             "trade_date": state.trade_date,
@@ -680,7 +756,9 @@ class LivePartsTailer:
             "basis_pts": (state.latest_future or {}).get("basis_pts"),
             "bars_closed_count": len(state.emitted_bar_starts),
             "last_bar_close_ist": state.last_bar_close_ist,
-            "closed_spot_5m": state.recent_closed_bars[-60:],
+            "closed_bars_session_label": bars_session_label,
+            "closed_bars_trade_date": bars_trade_date,
+            "closed_spot_5m": shown_bars,
             "options_snapshot": options_snap,
             "model_status": effective_model_status,
         }

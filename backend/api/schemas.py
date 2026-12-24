@@ -436,6 +436,15 @@ class ClosedSpotBar(_StrictModel):
     emitted_at_ist: str | None = None
 
 
+class GapEvent(_StrictModel):
+    """Single in-market gap event from collector ``gaps.jsonl``."""
+
+    gap_start_ist: str
+    gap_end_ist: str
+    duration_ms: int
+    reason: str
+
+
 class LiveHealthResponse(_StrictModel):
     """Stage 1 live collector, tailer, and EC2 resource health snapshot."""
 
@@ -452,8 +461,14 @@ class LiveHealthResponse(_StrictModel):
     new_rows_last_poll: int = 0
     stale_rows: int = 0
     stale_rate: float = 0.0
+    market_is_open: bool = False
+    market_session_label: str = "UNKNOWN"
+    market_is_expiry_day: bool = False
+    market_open_ist: str | None = None
+    market_close_ist: str | None = None
     gaps_today_count: int = 0
     gaps_today_seconds: float = 0.0
+    gaps_today: list[GapEvent] = Field(default_factory=list)
     quality_report_status: str | None = None
     quality_report: dict[str, Any] | None = None
     compacted_fallback_used: bool = False
@@ -478,6 +493,8 @@ class LiveMarketResponse(_StrictModel):
     basis_pts: float | None = None
     bars_closed_count: int = 0
     last_bar_close_ist: str | None = None
+    closed_bars_session_label: Literal["CURRENT_SESSION", "PREVIOUS_SESSION", "NONE"] = "NONE"
+    closed_bars_trade_date: str | None = None
     closed_spot_5m: list[ClosedSpotBar] = Field(default_factory=list)
     options_snapshot: list[dict[str, Any]] = Field(default_factory=list)
     model_status: Literal["no_model", "shadow", "active"] = "no_model"

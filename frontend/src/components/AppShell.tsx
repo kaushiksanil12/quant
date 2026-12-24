@@ -14,6 +14,7 @@ export interface NavItemConfig {
 
 const NAV_ITEMS: readonly NavItemConfig[] = [
   { id: "overview", label: "Overview", shortcut: "1" },
+  { id: "live", label: "Live market", shortcut: "L" },
   { id: "strategy", label: "Strategy chart", shortcut: "2" },
   { id: "volatility", label: "Volatility", shortcut: "3" },
   { id: "equity", label: "Equity & risk", shortcut: "4" },
@@ -78,7 +79,9 @@ export function AppShell({
       if (ev.metaKey || ev.ctrlKey || ev.altKey) {
         return;
       }
-      const match = NAV_ITEMS.find((item) => item.shortcut === ev.key);
+      const match = NAV_ITEMS.find(
+        (item) => item.shortcut.toLowerCase() === ev.key.toLowerCase(),
+      );
       if (match) {
         ev.preventDefault();
         setView(match.id);

@@ -2,6 +2,7 @@ import type { DatePreset } from "../utils/dateRange";
 
 export type DashboardViewId =
   | "overview"
+  | "live"
   | "strategy"
   | "volatility"
   | "equity"
@@ -28,6 +29,7 @@ export interface DashboardUrlState {
 
 const VALID_VIEWS: ReadonlySet<string> = new Set<DashboardViewId>([
   "overview",
+  "live",
   "strategy",
   "volatility",
   "equity",
