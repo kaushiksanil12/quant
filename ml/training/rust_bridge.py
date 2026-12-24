@@ -11,9 +11,9 @@ from core.contracts.rust_abi import (
     resolve_rust_backend,
     select_kernel_callable,
 )
-from models.baselines import compute_causal_ewma_vol_series
-from models.har_rv import build_har_features_pure
-from models.realized_vol import daily_garman_klass_rv, daily_parkinson_rv
+from ml.training.baselines import compute_causal_ewma_vol_series
+from ml.training.har_rv import build_har_features_pure
+from ml.training.realized_vol import daily_garman_klass_rv, daily_parkinson_rv
 
 RUST_MODULE_NAME = "nse_rust_models"
 EXPECTED_KERNELS: tuple[str, ...] = (

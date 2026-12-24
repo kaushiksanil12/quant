@@ -13,21 +13,21 @@ import polars as pl
 
 from core.contracts.models import ModelConfigBundle, StrategyConfig
 from core.contracts.rust_abi import BackendPreference
-from models.config import (
+from ml.training.config import (
     DEFAULT_MODEL_CONFIG_PATH,
     DEFAULT_STRATEGY_CONFIG_PATH,
     load_model_config,
     load_strategy_config,
 )
-from models.evaluate import WalkForwardEvaluationOutput, run_purged_walk_forward_rv
-from models.har_rv import HarRvConfig
-from models.realized_vol import (
+from ml.training.evaluate import WalkForwardEvaluationOutput, run_purged_walk_forward_rv
+from ml.training.har_rv import HarRvConfig
+from ml.training.realized_vol import (
     RvEstimatorKind,
     extract_near_futures_ohlc,
     select_daily_rv_estimator,
 )
-from models.rust_bridge import ModelsBackend, resolve_models_backend
-from models.walk_forward import PurgedWalkForwardConfig
+from ml.training.rust_bridge import ModelsBackend, resolve_models_backend
+from ml.training.walk_forward import PurgedWalkForwardConfig
 
 
 class ForecastModelService:

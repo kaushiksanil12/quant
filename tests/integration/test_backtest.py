@@ -59,14 +59,14 @@ from ml.data_processing.chain_features import (
 )
 from ml.data_processing.service import DataProcessingService
 from ml.data_processing.synthetic_loading.synthetic import SyntheticDataLoader
-from models.config import load_strategy_config
-from models.evaluate import run_purged_walk_forward_rv
-from models.realized_vol import (
+from ml.training.config import load_strategy_config
+from ml.training.evaluate import run_purged_walk_forward_rv
+from ml.training.realized_vol import (
     RvEstimatorKind,
     extract_near_futures_ohlc,
     select_daily_rv_estimator,
 )
-from models.walk_forward import PurgedWalkForwardConfig
+from ml.training.walk_forward import PurgedWalkForwardConfig
 from pipelines.backtest_runner import run_backtest_pipeline
 
 _PRICING = DataProcessingService()
@@ -1457,7 +1457,7 @@ def test_budget_2026_stt_expiry_day_settle_guard_exit_vega_and_excess_sharpe_rom
         enrich_chain_with_black76,
     )
     from ml.data_processing.service import DataProcessingService
-    from models.config import load_strategy_config
+    from ml.training.config import load_strategy_config
 
     proc_svc = DataProcessingService()
     strat_cfg = load_strategy_config()

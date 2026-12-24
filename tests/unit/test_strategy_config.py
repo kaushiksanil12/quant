@@ -9,7 +9,7 @@ import yaml
 
 from core.contracts.config_base import ConfigLoadError
 from core.contracts.models import StrategyConfig
-from models.config import load_model_config, load_strategy_config
+from ml.training.config import load_model_config, load_strategy_config
 
 
 def test_load_default_strategy_config() -> None:

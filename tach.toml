@@ -26,7 +26,7 @@ path = "ml.data_processing"
 depends_on = ["core.contracts"]
 
 [[modules]]
-path = "models"
+path = "ml.training"
 depends_on = ["core.contracts"]
 
 [[modules]]
@@ -52,7 +52,7 @@ depends_on = [
     "backtest",
     "core.contracts",
     "ml.data_processing",
-    "models",
+    "ml.training",
     "spreads",
 ]
 
@@ -63,7 +63,7 @@ depends_on = [
     "core.contracts",
     "ml.data_processing.synthetic_loading",
     "ml.data_processing",
-    "models",
+    "ml.training",
 ]
 
 [[modules]]

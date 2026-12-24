@@ -34,14 +34,14 @@ from ml.data_processing import (
 )
 from ml.data_processing.service import DataProcessingService
 from ml.data_processing.synthetic_loading.synthetic import SyntheticDataLoader
-from models.config import load_strategy_config
-from models.evaluate import run_purged_walk_forward_rv
-from models.realized_vol import (
+from ml.training.config import load_strategy_config
+from ml.training.evaluate import run_purged_walk_forward_rv
+from ml.training.realized_vol import (
     RvEstimatorKind,
     extract_near_futures_ohlc,
     select_daily_rv_estimator,
 )
-from models.walk_forward import PurgedWalkForwardConfig
+from ml.training.walk_forward import PurgedWalkForwardConfig
 
 _PRICING = DataProcessingService()
 

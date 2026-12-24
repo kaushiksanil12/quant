@@ -11,19 +11,19 @@ from pathlib import Path
 from core.contracts.market_data import SYNTHETIC_DATA_WARNING_MESSAGE, SyntheticDataWarning
 from core.contracts.paths import gold_models_dir
 from ml.data_processing.synthetic_loading.synthetic import SyntheticDataLoader
-from models.config import load_strategy_config
-from models.evaluate import (
+from ml.training.config import load_strategy_config
+from ml.training.evaluate import (
     WalkForwardEvaluationOutput,
     run_purged_walk_forward_rv,
     write_oos_forecasts_parquet,
 )
-from models.har_rv import HarRvConfig
-from models.realized_vol import (
+from ml.training.har_rv import HarRvConfig
+from ml.training.realized_vol import (
     RvEstimatorKind,
     extract_near_futures_ohlc,
     select_daily_rv_estimator,
 )
-from models.walk_forward import DEFAULT_HOLDING_HORIZON_DAYS, PurgedWalkForwardConfig
+from ml.training.walk_forward import DEFAULT_HOLDING_HORIZON_DAYS, PurgedWalkForwardConfig
 
 logger = logging.getLogger(__name__)
 

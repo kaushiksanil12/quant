@@ -37,7 +37,7 @@ from ml.data_processing.chain_features import (
     filter_liquid_options,
 )
 from ml.data_processing.synthetic_loading.synthetic import SyntheticNiftyGenerator
-from models.config import load_strategy_config
+from ml.training.config import load_strategy_config
 
 
 def test_rolling_features_use_no_future_data(default_strategy_config: StrategyConfig) -> None:

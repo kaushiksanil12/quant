@@ -27,18 +27,18 @@ from core.contracts.paths import gold_runs_dir
 from core.contracts.rust_abi import BackendPreference
 from ml.data_processing.service import DataProcessingService
 from ml.data_processing.synthetic_loading.synthetic import SyntheticDataLoader
-from models.config import DEFAULT_STRATEGY_CONFIG_PATH, load_strategy_config
-from models.evaluate import (
+from ml.training.config import DEFAULT_STRATEGY_CONFIG_PATH, load_strategy_config
+from ml.training.evaluate import (
     read_oos_forecasts_parquet,
     run_purged_walk_forward_rv,
     write_oos_forecasts_parquet,
 )
-from models.realized_vol import (
+from ml.training.realized_vol import (
     RvEstimatorKind,
     extract_near_futures_ohlc,
     select_daily_rv_estimator,
 )
-from models.walk_forward import PurgedWalkForwardConfig
+from ml.training.walk_forward import PurgedWalkForwardConfig
 
 logger = logging.getLogger(__name__)
 

@@ -22,7 +22,7 @@ from core.contracts.execution import CostConfig, OrderSide
 from core.contracts.market_data import InstrumentType
 from core.contracts.processing import PricingConfig
 from ml.data_processing.pricing import black76_greeks, implied_volatility_from_config
-from models.config import load_strategy_config
+from ml.training.config import load_strategy_config
 from paper_runner.dashboard_export import (
     export_dashboard_artifacts,
     upsert_daily_eod_snapshot,

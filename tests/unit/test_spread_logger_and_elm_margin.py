@@ -13,7 +13,7 @@ from backtest.risk_costs.margin import compute_position_margin_pure
 from core.contracts.market_data import DERIVATIVE_TICK_POLARS_SCHEMA, InstrumentType
 from core.contracts.processing import LiquidityFilterConfig
 from ml.data_processing.chain_features import filter_liquid_options
-from models.config import load_strategy_config
+from ml.training.config import load_strategy_config
 from spreads.calibrator import calibrate_spreads_pure
 from spreads.cli import main as log_spreads_main
 from spreads.models import (

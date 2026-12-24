@@ -16,7 +16,7 @@ from backtest.risk_costs.costs import ExecutionChannel, compute_fill_cost_pure
 from core.contracts.execution import OrderSide
 from core.contracts.market_data import InstrumentType
 from ml.data_processing.pricing import black76_greeks, implied_volatility_from_config
-from models.config import load_strategy_config
+from ml.training.config import load_strategy_config
 from paper_runner.paper_broker import PaperOptionsBroker, PaperTradeRequest
 from paper_runner.replay import replay_saved_ticks
 

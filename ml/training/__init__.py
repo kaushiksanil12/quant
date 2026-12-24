@@ -10,20 +10,20 @@ from core.contracts.models import (
     VolatilityForecast,
     signals_to_arrow_table,
 )
-from models.baselines import (
+from ml.training.baselines import (
     FittedEwmaModel,
     NaiveLastRvModel,
     compute_causal_ewma_vol_series,
     fit_ewma_rv_fold,
     predict_ewma_rv_fold,
 )
-from models.config import (
+from ml.training.config import (
     DEFAULT_MODEL_CONFIG_PATH,
     DEFAULT_STRATEGY_CONFIG_PATH,
     load_model_config,
     load_strategy_config,
 )
-from models.evaluate import (
+from ml.training.evaluate import (
     OOS_FORECAST_ARROW_SCHEMA,
     OOS_FORECAST_POLARS_SCHEMA,
     MincerZarnowitzResult,
@@ -37,7 +37,7 @@ from models.evaluate import (
     run_purged_walk_forward_rv,
     write_oos_forecasts_parquet,
 )
-from models.har_rv import (
+from ml.training.har_rv import (
     HAR_FEATURE_NAMES,
     FittedHarRvModel,
     HarRvConfig,
@@ -46,7 +46,7 @@ from models.har_rv import (
     fit_har_rv_fold,
     predict_har_rv_fold,
 )
-from models.realized_vol import (
+from ml.training.realized_vol import (
     OhlcRvSeries,
     RvEstimatorKind,
     compute_ohlc_rv_series,
@@ -57,9 +57,9 @@ from models.realized_vol import (
     rolling_rv_from_daily,
     select_daily_rv_estimator,
 )
-from models.rust_bridge import ModelsBackend, resolve_models_backend
-from models.service import ForecastModelService
-from models.walk_forward import (
+from ml.training.rust_bridge import ModelsBackend, resolve_models_backend
+from ml.training.service import ForecastModelService
+from ml.training.walk_forward import (
     DEFAULT_HOLDING_HORIZON_DAYS,
     DataLeakageError,
     PurgedWalkForwardConfig,

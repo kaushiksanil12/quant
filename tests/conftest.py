@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from core.contracts.models import StrategyConfig
-from models.config import load_strategy_config
+from ml.training.config import load_strategy_config
 
 
 @pytest.fixture(scope="session")

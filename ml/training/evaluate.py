@@ -14,8 +14,8 @@ import polars as pl
 import pyarrow as pa
 from scipy.stats import f as f_dist
 
-from models.baselines import NaiveLastRvModel, fit_ewma_rv_fold, predict_ewma_rv_fold
-from models.har_rv import (
+from ml.training.baselines import NaiveLastRvModel, fit_ewma_rv_fold, predict_ewma_rv_fold
+from ml.training.har_rv import (
     HAR_FEATURE_NAMES,
     HarRvConfig,
     build_forward_rv_target_pure,
@@ -23,7 +23,7 @@ from models.har_rv import (
     fit_har_rv_fold,
     predict_har_rv_fold,
 )
-from models.walk_forward import (
+from ml.training.walk_forward import (
     PurgedWalkForwardConfig,
     WalkForwardFold,
     detect_target_leakage_in_features,
