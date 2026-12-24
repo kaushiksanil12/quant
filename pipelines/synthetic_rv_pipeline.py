@@ -10,7 +10,7 @@ from pathlib import Path
 
 from core.contracts.market_data import SYNTHETIC_DATA_WARNING_MESSAGE, SyntheticDataWarning
 from core.contracts.paths import gold_models_dir
-from data_loading.synthetic import SyntheticDataLoader
+from ml.data_processing.synthetic_loading.synthetic import SyntheticDataLoader
 from models.config import load_strategy_config
 from models.evaluate import (
     WalkForwardEvaluationOutput,

@@ -18,7 +18,6 @@ from core.contracts.market_data import (
     OptionType,
 )
 from core.contracts.models import StrategyConfig
-from data_loading.synthetic import SyntheticNiftyGenerator
 from ml.data_processing import (
     LiquidityFilterConfig,
     black76_price,
@@ -37,6 +36,7 @@ from ml.data_processing.chain_features import (
     compute_expiry_surface_metrics,
     filter_liquid_options,
 )
+from ml.data_processing.synthetic_loading.synthetic import SyntheticNiftyGenerator
 from models.config import load_strategy_config
 
 

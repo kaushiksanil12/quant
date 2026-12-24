@@ -11,7 +11,7 @@ from core.contracts.rust_abi import (
     ServiceBackendDescriptor,
     resolve_rust_backend,
 )
-from data_loading.synthetic import SyntheticDataLoader
+from ml.data_processing.synthetic_loading.synthetic import SyntheticDataLoader
 
 
 @dataclass(frozen=True, slots=True)

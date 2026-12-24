@@ -10,7 +10,7 @@ import polars as pl
 import pytest
 
 from core.contracts.models import StrategyConfig
-from data_loading import (
+from ml.data_processing.synthetic_loading import (
     DERIVATIVE_TICK_POLARS_SCHEMA,
     SyntheticDataLoader,
     SyntheticDataWarning,

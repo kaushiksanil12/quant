@@ -30,8 +30,8 @@ from core.contracts.market_data import (
     validate_tick_batch_arrays,
     write_eod_chain_parquet,
 )
-from data_loading.service import DataLoadingService
-from data_loading.synthetic import (
+from ml.data_processing.synthetic_loading.service import DataLoadingService
+from ml.data_processing.synthetic_loading.synthetic import (
     SyntheticDataLoader,
     SyntheticNiftyGenerator,
     generate_trading_calendar,

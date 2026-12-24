@@ -15,7 +15,7 @@ from polars.testing import assert_frame_equal
 
 from core.contracts.market_data import SyntheticDataWarning
 from core.contracts.models import StrategyConfig
-from data_loading.synthetic import SyntheticNiftyGenerator
+from ml.data_processing.synthetic_loading.synthetic import SyntheticNiftyGenerator
 from models import (
     OOS_FORECAST_POLARS_SCHEMA,
     DataLeakageError,

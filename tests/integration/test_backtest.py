@@ -53,12 +53,12 @@ from core.contracts.market_data import (
     validate_eod_chain_frame,
 )
 from core.contracts.models import StrategyConfig
-from data_loading.synthetic import SyntheticDataLoader
 from ml.data_processing.chain_features import (
     build_daily_features_with_report,
     enrich_chain_with_black76,
 )
 from ml.data_processing.service import DataProcessingService
+from ml.data_processing.synthetic_loading.synthetic import SyntheticDataLoader
 from models.config import load_strategy_config
 from models.evaluate import run_purged_walk_forward_rv
 from models.realized_vol import (
