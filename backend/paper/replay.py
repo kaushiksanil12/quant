@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from backend.broker.kotak.storage import MarketTick, TickParquetStore
-from paper_runner.paper_broker import EodReport, PaperOptionsBroker, PaperTradeRequest
+from backend.paper.paper_broker import EodReport, PaperOptionsBroker, PaperTradeRequest
 
 logger = logging.getLogger(__name__)
 

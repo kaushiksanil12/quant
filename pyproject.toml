@@ -39,7 +39,6 @@ packages = [
     "core",
     "dashboard_api",
     "ml",
-    "paper_runner",
 ]
 
 [tool.pytest.ini_options]

@@ -1,6 +1,6 @@
 """Composition root wiring ``adapters_kotak`` + pricing + costs + ``spreads`` for paper trading."""
 
-from paper_runner.cli import (
+from backend.paper.cli import (
     MarketInfoSnapshot,
     build_arg_parser,
     fetch_live_market_info,
@@ -10,14 +10,14 @@ from paper_runner.cli import (
     run_live_session,
     run_offline_replay_cli,
 )
-from paper_runner.dashboard_export import (
+from backend.paper.dashboard_export import (
     DashboardExportPaths,
     build_paper_equity_curve_frame,
     build_paper_trade_log_frame,
     export_dashboard_artifacts,
     upsert_daily_eod_snapshot,
 )
-from paper_runner.paper_broker import (
+from backend.paper.paper_broker import (
     EodReport,
     OptionValuationSnapshot,
     PaperFillRecord,
@@ -26,8 +26,8 @@ from paper_runner.paper_broker import (
     PaperTradeRequest,
     PaperTradeResult,
 )
-from paper_runner.replay import ReplayStrategyHook, ReplaySummary, replay_saved_ticks
-from paper_runner.smoke_strategy import SmokeLongAtmConfig, SmokeLongAtmStrategy
+from backend.paper.replay import ReplayStrategyHook, ReplaySummary, replay_saved_ticks
+from backend.paper.smoke_strategy import SmokeLongAtmConfig, SmokeLongAtmStrategy
 
 __all__ = [
     "DashboardExportPaths",

@@ -1,6 +1,6 @@
 """Strictly paper-mode intraday sequential NIFTY F&O options architecture."""
 
-from paper_runner.intraday.costs import (
+from backend.paper.intraday.costs import (
     DEFAULT_BASELINE_SPREAD_PTS,
     NIFTY_LOT_SIZE,
     BookFillEstimate,
@@ -14,7 +14,7 @@ from paper_runner.intraday.costs import (
     compute_order_flow_imbalance,
     walk_l8_book,
 )
-from paper_runner.intraday.direction_model import (
+from backend.paper.intraday.direction_model import (
     IntradayFeatureRow,
     L2LogRegModel,
     TripleBarrierConfig,
@@ -26,7 +26,7 @@ from paper_runner.intraday.direction_model import (
     label_triple_barrier,
     predict_calibrated_proba,
 )
-from paper_runner.intraday.ev_gate import (
+from backend.paper.intraday.ev_gate import (
     EvGateConfig,
     EvGateDecision,
     IntradayPaperStateMachine,
@@ -34,12 +34,12 @@ from paper_runner.intraday.ev_gate import (
     PaperState,
     evaluate_ev_gate,
 )
-from paper_runner.intraday.validation import (
+from backend.paper.intraday.validation import (
     DsrReport,
     compute_deflated_sharpe_ratio,
     should_enable_hmm_addon,
 )
-from paper_runner.intraday.vol_filter import (
+from backend.paper.intraday.vol_filter import (
     HarRvH1Params,
     VolGateDecision,
     annualize_rv,

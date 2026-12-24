@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from paper_runner.intraday.costs import (
+from backend.paper.intraday.costs import (
     NIFTY_LOT_SIZE,
     compute_option_round_trip_cost,
 )

@@ -41,7 +41,7 @@ from core.contracts.paths import kotak_env_path
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _KOTAK_PACKAGE_DIR = _ROOT / "backend" / "broker" / "kotak"
-_PAPER_RUNNER_DIR = _ROOT / "paper_runner"
+_PAPER_RUNNER_DIR = _ROOT / "backend" / "paper"
 
 _FORBIDDEN_ORDER_IDENTIFIERS: tuple[str, ...] = (
     "place_order",
@@ -169,7 +169,7 @@ def test_live_runner_authenticates_2fa_before_rest_and_captures_base_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Runner executes 2FA first (resolving data_center + base_url) before scrip_master/REST."""
-    from paper_runner.cli import run_live_session
+    from backend.paper.cli import run_live_session
 
     # Live Kotak nse_fo CSV uses NSE 1980 epoch seconds (subtract 315_532_800 from Unix epoch).
     future_exp_ts = (
@@ -240,7 +240,7 @@ def test_live_runner_authenticates_2fa_before_rest_and_captures_base_url(
         http_get_fn=lambda _url: future_csv,
     )
     monkeypatch.setenv("QUAT_DATA_ROOT", str(tmp_path / "quat_data"))
-    monkeypatch.setattr("paper_runner.cli.KotakDataOnlyClient", lambda *a, **k: real_client)
+    monkeypatch.setattr("backend.paper.cli.KotakDataOnlyClient", lambda *a, **k: real_client)
     monkeypatch.setattr("backend.broker.kotak.client.prompt_totp", lambda input_fn=None: "123456")
 
     cfg = KotakPaperConfig(
@@ -280,7 +280,7 @@ def test_trading_session_headers_persistence_and_fetch_info(
     import json
     from types import SimpleNamespace
 
-    from paper_runner.cli import fetch_live_market_info
+    from backend.paper.cli import fetch_live_market_info
 
     # Live Kotak nse_fo CSV uses NSE 1980 epoch seconds (subtract 315_532_800 from Unix epoch).
     future_exp_ts = (
@@ -361,7 +361,7 @@ def test_trading_session_headers_persistence_and_fetch_info(
         sdk_client=sdk2,
         http_get_fn=lambda _url: future_csv,
     )
-    monkeypatch.setattr("paper_runner.cli.KotakDataOnlyClient", lambda *a, **k: restored_client)
+    monkeypatch.setattr("backend.paper.cli.KotakDataOnlyClient", lambda *a, **k: restored_client)
 
     cfg = KotakPaperConfig(
         data_paths=KotakPaperDataPathsConfig(

@@ -11,14 +11,14 @@ import pytest
 
 from backend.broker.kotak.config import KotakPaperBrokerConfig
 from backend.broker.kotak.storage import MarketTick, TickParquetStore
+from backend.paper.paper_broker import PaperOptionsBroker, PaperTradeRequest
+from backend.paper.replay import replay_saved_ticks
 from core.contracts.execution import OrderSide
 from core.contracts.market_data import InstrumentType
 from ml.data_processing.pricing import black76_greeks, implied_volatility_from_config
 from ml.evaluation.backtest.config import load_cost_config, resolve_cost_schedule
 from ml.evaluation.backtest.risk_costs.costs import ExecutionChannel, compute_fill_cost_pure
 from ml.training.config import load_strategy_config
-from paper_runner.paper_broker import PaperOptionsBroker, PaperTradeRequest
-from paper_runner.replay import replay_saved_ticks
 
 
 def _spot_tick(ts: datetime, spot: float, seq: int) -> MarketTick:
@@ -698,7 +698,7 @@ def test_dashboard_export_compatible_with_dashboard_api(tmp_path: Path) -> None:
 
 def test_smoke_long_atm_round_trip_and_export_copies_trades(tmp_path: Path) -> None:
     """SmokeLongAtmStrategy buys ATM CE at ask, exits on hold timeout, exports trades.parquet."""
-    from paper_runner.smoke_strategy import SmokeLongAtmConfig, SmokeLongAtmStrategy
+    from backend.paper.smoke_strategy import SmokeLongAtmConfig, SmokeLongAtmStrategy
 
     trade_day = date(2026, 4, 8)
     front_exp = date(2026, 4, 9)

@@ -16,6 +16,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.broker.kotak.config import KotakPaperBrokerConfig
 from backend.broker.kotak.storage import MarketTick, normalize_naive_ist
+from backend.paper.dashboard_export import (
+    export_dashboard_artifacts,
+    upsert_daily_eod_snapshot,
+)
 from core.contracts.execution import CostConfig, OrderSide
 from core.contracts.market_data import InstrumentType
 from core.contracts.processing import PricingConfig
@@ -23,10 +27,6 @@ from ml.data_processing.pricing import black76_greeks, implied_volatility_from_c
 from ml.evaluation.backtest.config import load_cost_config, resolve_cost_schedule
 from ml.evaluation.backtest.risk_costs.costs import ExecutionChannel, compute_fill_cost_pure
 from ml.training.config import load_strategy_config
-from paper_runner.dashboard_export import (
-    export_dashboard_artifacts,
-    upsert_daily_eod_snapshot,
-)
 
 logger = logging.getLogger(__name__)
 

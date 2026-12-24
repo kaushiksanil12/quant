@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
-from paper_runner.intraday.vol_filter import (
+from backend.paper.intraday.vol_filter import (
     annualize_rv,
     fit_har_rv_h1,
     predict_har_rv_h1_ann,

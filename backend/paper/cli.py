@@ -37,9 +37,9 @@ from backend.broker.kotak.scrip_master import (
 from backend.broker.kotak.storage import MarketTick, TickParquetStore
 from backend.broker.spreads.config import load_spreads_config
 from backend.broker.spreads.sampler import persist_spread_artifacts
-from paper_runner.paper_broker import EodReport, PaperOptionsBroker
-from paper_runner.replay import ReplayStrategyHook, replay_saved_ticks
-from paper_runner.smoke_strategy import SmokeLongAtmConfig, SmokeLongAtmStrategy
+from backend.paper.paper_broker import EodReport, PaperOptionsBroker
+from backend.paper.replay import ReplayStrategyHook, replay_saved_ticks
+from backend.paper.smoke_strategy import SmokeLongAtmConfig, SmokeLongAtmStrategy
 
 logger = logging.getLogger(__name__)
 IST_ZONE = timezone(timedelta(hours=5, minutes=30), name="IST")

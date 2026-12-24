@@ -15,7 +15,7 @@ from datetime import date, datetime
 from typing import Literal
 
 from backend.broker.kotak.storage import MarketTick, normalize_naive_ist
-from paper_runner.paper_broker import PaperOptionsBroker, PaperTradeRequest
+from backend.paper.paper_broker import PaperOptionsBroker, PaperTradeRequest
 
 logger = logging.getLogger(__name__)
 

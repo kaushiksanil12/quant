@@ -47,7 +47,7 @@ path = "dashboard_api"
 depends_on = ["core.contracts"]
 
 [[modules]]
-path = "paper_runner"
+path = "backend.paper"
 depends_on = [
     "backend.broker.kotak",
     "ml.evaluation.backtest",
@@ -71,7 +71,7 @@ depends_on = [
 path = "scripts"
 depends_on = [
     "backend.broker.kotak",
-    "paper_runner",
+    "backend.paper",
     "ml.evaluation.pipelines",
     "backend.broker.spreads",
 ]

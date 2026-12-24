@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from paper_runner.cli import main
+from backend.paper.cli import main
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -30,7 +30,7 @@ def test_no_secret_env_inside_repo_packages() -> None:
     """Ensure broker ``.env`` files are never placed inside repository code packages."""
     assert not (REPO_ROOT / "kotak_paper" / ".env").exists()
     assert not (REPO_ROOT / "backend" / "broker" / "kotak" / ".env").exists()
-    assert not (REPO_ROOT / "paper_runner" / ".env").exists()
+    assert not (REPO_ROOT / "backend" / "paper" / ".env").exists()
     assert CONFIGS_DIR.exists()
 
 

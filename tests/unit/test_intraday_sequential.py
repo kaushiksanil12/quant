@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from paper_runner.intraday import (
+from backend.paper.intraday import (
     DepthLevel,
     EvGateConfig,
     IntradayPaperStateMachine,
