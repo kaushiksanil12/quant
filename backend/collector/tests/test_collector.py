@@ -1,4 +1,4 @@
-"""Unit tests for standalone ec2_collector v2 (zero network, zero secrets)."""
+"""Unit tests for standalone backend/collector v2 (zero network, zero secrets)."""
 
 from __future__ import annotations
 
@@ -68,6 +68,12 @@ def test_standalone_and_read_only_guard() -> None:
     for fname in ("collect.py", "quality_report.py", "recompute_iv_black76.py"):
         src = (EC2_DIR / fname).read_text(encoding="utf-8")
         for forbidden in (
+            "from backend",
+            "import backend",
+            "from core",
+            "import core",
+            "from ml",
+            "import ml",
             "from adapters_kotak",
             "import adapters_kotak",
             "from paper_runner",

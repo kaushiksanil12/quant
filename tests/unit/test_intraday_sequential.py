@@ -80,7 +80,9 @@ def test_triple_barrier_cv_and_platt_logreg() -> None:
     assert compute_session_time_bucket(15 * 60 + 40) == 1.0
 
     sessions = np.repeat(np.arange(12), 5)
-    splits = list(iter_purged_walk_forward_splits(sessions, n_splits=3, min_train_sessions=5))
+    splits = list(
+        iter_purged_walk_forward_splits(sessions.tolist(), n_splits=3, min_train_sessions=5)
+    )
     assert len(splits) >= 1
     for s in splits:
         assert max(sessions[s.train_indices]) + 1 < min(sessions[s.test_indices])
@@ -142,7 +144,7 @@ def test_ev_gate_2x_spread_and_state_machine() -> None:
 
     sm.close_position(bid_fill=70.0)
     assert sm.trades_today == 1
-    assert sm.state == PaperState.CLOSED_DAY  # loss > ₹500 kill-switch triggered
+    assert PaperState(sm.state) == PaperState.CLOSED_DAY  # loss > ₹500 kill-switch triggered
 
 
 def test_dsr_and_hmm_gate() -> None:

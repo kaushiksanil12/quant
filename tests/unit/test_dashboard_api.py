@@ -1,4 +1,4 @@
-"""Unit and API tests for the strictly read-only dashboard_api package (Pass A)."""
+"""Unit and API tests for the strictly read-only backend.api package."""
 
 from __future__ import annotations
 
@@ -26,21 +26,24 @@ from backend.api.schemas import (
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 _PKG_DIR = _ROOT / "backend" / "api"
-_FORBIDDEN_SIBLING_IMPORTS = {
-    "adapters_kotak",
-    "data_loading",
-    "data_processing",
-    "models",
-    "backtest",
-    "spreads",
-    "paper_runner",
-    "pipelines",
+_FORBIDDEN_IMPORT_PREFIXES: tuple[str, ...] = (
+    "backend.broker",
+    "backend.paper",
+    "backend.collector",
+    "ml",
     "scripts",
-}
+)
+
+
+def _is_forbidden_import(module_name: str) -> str | None:
+    for prefix in _FORBIDDEN_IMPORT_PREFIXES:
+        if module_name == prefix or module_name.startswith(f"{prefix}."):
+            return prefix
+    return None
 
 
 def test_dashboard_api_is_isolated_and_get_only() -> None:
-    """Enforce zero cross-service imports (except contracts/) and strictly GET endpoints."""
+    """Enforce zero cross-service imports (except core.contracts) and strictly GET endpoints."""
     py_files = sorted(_PKG_DIR.rglob("*.py"))
     assert len(py_files) >= 8
     for py_path in py_files:
@@ -48,15 +51,11 @@ def test_dashboard_api_is_isolated_and_get_only() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    top = alias.name.split(".")[0]
-                    assert top not in _FORBIDDEN_SIBLING_IMPORTS, (
-                        f"{py_path} imports forbidden package {top!r}"
-                    )
+                    hit = _is_forbidden_import(alias.name)
+                    assert hit is None, f"{py_path} imports forbidden package {hit!r}"
             elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                top = node.module.split(".")[0]
-                assert top not in _FORBIDDEN_SIBLING_IMPORTS, (
-                    f"{py_path} imports forbidden package {top!r}"
-                )
+                hit = _is_forbidden_import(node.module)
+                assert hit is None, f"{py_path} imports forbidden package {hit!r}"
 
     app = create_app()
     for route in app.routes:

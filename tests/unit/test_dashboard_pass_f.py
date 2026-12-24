@@ -58,7 +58,10 @@ _ALLOWED_NEGATIONS: tuple[str, ...] = (
 _FORBIDDEN_FRONTEND_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"""method\s*:\s*["'`](POST|PUT|DELETE|PATCH)["'`]""", "mutating HTTP method"),
     (r"""\baxios\.(post|put|delete|patch)\b""", "mutating axios call"),
-    (r"""from\s+["'`][^"'`]*(adapters_kotak|neo_api_client|kotakneoapi)""", "broker import"),
+    (
+        r"""from\s+["'`][^"'`]*(adapters_kotak|backend[./]broker|backend[./]paper|neo_api_client|kotakneoapi)""",
+        "broker import",
+    ),
     (r"""\b(place_order|modify_order|cancel_order)\b""", "order-execution symbol"),
 )
 

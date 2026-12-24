@@ -62,7 +62,7 @@ def test_scripts_remain_thin_wrappers() -> None:
         max_lines = 95 if py_file.name in {"check.py", "run_dashboard.py"} else 45
         assert len(lines) <= max_lines, (
             f"scripts/{py_file.name} has {len(lines)} lines (limit {max_lines}); "
-            "move orchestration into pipelines/ or package cli.py."
+            "move orchestration into ml/evaluation/pipelines/ or package cli.py."
         )
 
 

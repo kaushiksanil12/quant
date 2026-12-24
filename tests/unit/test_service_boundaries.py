@@ -1,8 +1,10 @@
-"""Architectural tests enforcing microservice loose coupling & Rust PyO3 swap contracts."""
+"""Architectural tests for canonical config files and Rust PyO3 swap contracts.
+
+Layer import boundaries are enforced by ``tests/architecture/test_layer_dependencies.py``.
+"""
 
 from __future__ import annotations
 
-import ast
 import sys
 import types
 from pathlib import Path
@@ -17,48 +19,7 @@ from ml.data_processing.synthetic_loading.service import DataLoadingService
 from ml.evaluation.backtest.service import BacktestService
 from ml.training.service import ForecastModelService
 
-_ISOLATED_SERVICES: tuple[str, ...] = (
-    "data_loading",
-    "data_processing",
-    "models",
-    "backtest",
-    "spreads",
-    "adapters_kotak",
-    "dashboard_api",
-)
 _ROOT = Path(__file__).resolve().parent.parent.parent
-
-
-def _extract_top_level_imports(py_file: Path) -> set[str]:
-    tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-    imported: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                imported.add(alias.name.split(".")[0])
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            imported.add(node.module.split(".")[0])
-    return imported
-
-
-def test_microservices_have_zero_cross_service_imports() -> None:
-    """Enforce DAG isolation: services depend only on ``contracts/`` and themselves."""
-    contracts_files = sorted((_ROOT / "core" / "contracts").rglob("*.py"))
-    assert contracts_files
-    for py_path in contracts_files:
-        imports = _extract_top_level_imports(py_path)
-        forbidden = imports & (set(_ISOLATED_SERVICES) | {"pipelines", "scripts"})
-        assert not forbidden, f"contracts module {py_path} must not import {sorted(forbidden)}"
-
-    for service in _ISOLATED_SERVICES:
-        peers = (set(_ISOLATED_SERVICES) | {"pipelines", "scripts"}) - {service}
-        for py_path in sorted((_ROOT / service).rglob("*.py")):
-            imports = _extract_top_level_imports(py_path)
-            forbidden = imports & peers
-            assert not forbidden, (
-                f"Microservice {service!r} ({py_path.relative_to(_ROOT)}) tightly couples to "
-                f"sibling service(s): {sorted(forbidden)}. Communicate through ``contracts/`` only."
-            )
 
 
 def test_each_microservice_owns_local_config_files() -> None:
