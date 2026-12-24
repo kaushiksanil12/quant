@@ -12,10 +12,6 @@ from typing import Literal
 
 import polars as pl
 
-from backtest.analytics.metrics import metrics_summary_to_polars
-from backtest.config import DEFAULT_COSTS_CONFIG_PATH, load_cost_config
-from backtest.engine import BacktestResult, BacktestRunConfig, FillPriceMode
-from backtest.service import BacktestService
 from core.contracts.execution import CostConfig
 from core.contracts.market_data import (
     SYNTHETIC_DATA_WARNING_MESSAGE,
@@ -27,6 +23,10 @@ from core.contracts.paths import gold_runs_dir
 from core.contracts.rust_abi import BackendPreference
 from ml.data_processing.service import DataProcessingService
 from ml.data_processing.synthetic_loading.synthetic import SyntheticDataLoader
+from ml.evaluation.backtest.analytics.metrics import metrics_summary_to_polars
+from ml.evaluation.backtest.config import DEFAULT_COSTS_CONFIG_PATH, load_cost_config
+from ml.evaluation.backtest.engine import BacktestResult, BacktestRunConfig, FillPriceMode
+from ml.evaluation.backtest.service import BacktestService
 from ml.training.config import DEFAULT_STRATEGY_CONFIG_PATH, load_strategy_config
 from ml.training.evaluate import (
     read_oos_forecasts_parquet,

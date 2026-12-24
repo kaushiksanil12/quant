@@ -36,7 +36,6 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = [
     "adapters_kotak",
-    "backtest",
     "core",
     "dashboard_api",
     "ml",

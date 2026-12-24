@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from backtest.config import load_cost_config
+from ml.evaluation.backtest.config import load_cost_config
 
 logger = logging.getLogger(__name__)
 

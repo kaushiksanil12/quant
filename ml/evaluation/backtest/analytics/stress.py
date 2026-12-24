@@ -9,14 +9,14 @@ from datetime import date
 import numpy as np
 import polars as pl
 
-from backtest.config import resolve_cost_schedule
-from backtest.engine import BacktestRunConfig, run_eod_backtest
-from backtest.risk_costs.costs import ExecutionChannel, compute_fill_cost_pure
-from backtest.risk_costs.margin import evaluate_position_margin_pure
 from core.contracts.execution import CostConfig, CostScheduleVersion, OrderSide
 from core.contracts.market_data import InstrumentType
 from core.contracts.models import StrategyConfig
 from core.contracts.processing import PricingKernelPort
+from ml.evaluation.backtest.config import resolve_cost_schedule
+from ml.evaluation.backtest.engine import BacktestRunConfig, run_eod_backtest
+from ml.evaluation.backtest.risk_costs.costs import ExecutionChannel, compute_fill_cost_pure
+from ml.evaluation.backtest.risk_costs.margin import evaluate_position_margin_pure
 
 
 @dataclass(frozen=True, slots=True)

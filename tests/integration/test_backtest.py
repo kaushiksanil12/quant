@@ -11,7 +11,23 @@ import numpy as np
 import polars as pl
 import pytest
 
-from backtest import (
+from core.contracts.execution import CostConfig, OrderLegIntent, OrderSide
+from core.contracts.market_data import (
+    DERIVATIVE_TICK_POLARS_SCHEMA,
+    ExpiryType,
+    InstrumentType,
+    OptionType,
+    SyntheticDataWarning,
+    validate_eod_chain_frame,
+)
+from core.contracts.models import StrategyConfig
+from ml.data_processing.chain_features import (
+    build_daily_features_with_report,
+    enrich_chain_with_black76,
+)
+from ml.data_processing.service import DataProcessingService
+from ml.data_processing.synthetic_loading.synthetic import SyntheticDataLoader
+from ml.evaluation.backtest import (
     BacktestRunConfig,
     DefaultEodFillProvider,
     ExecutionChannel,
@@ -36,29 +52,13 @@ from backtest import (
     run_eod_backtest,
     validate_fill_causality_pure,
 )
-from backtest.config import load_cost_config, resolve_cost_schedule
-from backtest.engine import resolve_bar_reference_price
-from backtest.portfolio.positions import (
+from ml.evaluation.backtest.config import load_cost_config, resolve_cost_schedule
+from ml.evaluation.backtest.engine import resolve_bar_reference_price
+from ml.evaluation.backtest.portfolio.positions import (
     FuturesHedgeLegPosition,
     MultiLegPosition,
     PositionStructureType,
 )
-from core.contracts.execution import CostConfig, OrderLegIntent, OrderSide
-from core.contracts.market_data import (
-    DERIVATIVE_TICK_POLARS_SCHEMA,
-    ExpiryType,
-    InstrumentType,
-    OptionType,
-    SyntheticDataWarning,
-    validate_eod_chain_frame,
-)
-from core.contracts.models import StrategyConfig
-from ml.data_processing.chain_features import (
-    build_daily_features_with_report,
-    enrich_chain_with_black76,
-)
-from ml.data_processing.service import DataProcessingService
-from ml.data_processing.synthetic_loading.synthetic import SyntheticDataLoader
 from ml.training.config import load_strategy_config
 from ml.training.evaluate import run_purged_walk_forward_rv
 from ml.training.realized_vol import (
@@ -1227,7 +1227,7 @@ def test_cost_engine_hand_calculated_across_versions_and_exercise_stt() -> None:
     sched_v1 = resolve_cost_schedule(cost_cfg, v1_date)
     sched_v2 = resolve_cost_schedule(cost_cfg, v2_date)
 
-    # Hand calculations for both placeholder effective-date regimes from backtest/configs/costs.yaml
+    # Hand calculations for both placeholder effective-date regimes from configs/domain/costs.yaml
     regimes = [
         (v1_date, sched_v1, "v1-placeholder-regime-a", 0.000500, 0.000350, 0.000125, 0.000020),
         (v2_date, sched_v2, "v2-placeholder-regime-b", 0.001000, 0.000400, 0.000200, 0.000025),
@@ -1578,7 +1578,7 @@ def test_vol_scaled_margin_shortfall_deleveraging_and_funding_adjusted_excess_me
     )
 
     # Cash-yield funding adjustment: collateralized CAGR > derivatives CAGR, and flat = 0 excess
-    from backtest.analytics.metrics import compute_metrics_for_series_pure
+    from ml.evaluation.backtest.analytics.metrics import compute_metrics_for_series_pure
 
     assert res_fixed.metrics.net.collateralized_cagr_pct > res_fixed.metrics.net.cagr_pct
     flat_metrics = compute_metrics_for_series_pure(

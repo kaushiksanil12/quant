@@ -8,15 +8,15 @@ import numpy as np
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from backtest.analytics.metrics import (
-    compute_max_drawdown_pure,
-    compute_sharpe_ratio_pure,
-    compute_trade_metrics_pure,
-)
 from ml.data_processing.pricing import (
     black76_greeks,
     black76_price,
     implied_volatility_black76,
+)
+from ml.evaluation.backtest.analytics.metrics import (
+    compute_max_drawdown_pure,
+    compute_sharpe_ratio_pure,
+    compute_trade_metrics_pure,
 )
 
 # Bounded realistic domain strategies keeping Vega away from IEEE-754 underflow

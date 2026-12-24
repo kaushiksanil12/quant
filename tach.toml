@@ -30,7 +30,7 @@ path = "ml.training"
 depends_on = ["core.contracts"]
 
 [[modules]]
-path = "backtest"
+path = "ml.evaluation.backtest"
 depends_on = ["core.contracts"]
 
 [[modules]]
@@ -49,7 +49,7 @@ depends_on = ["core.contracts"]
 path = "paper_runner"
 depends_on = [
     "adapters_kotak",
-    "backtest",
+    "ml.evaluation.backtest",
     "core.contracts",
     "ml.data_processing",
     "ml.training",
@@ -59,7 +59,7 @@ depends_on = [
 [[modules]]
 path = "pipelines"
 depends_on = [
-    "backtest",
+    "ml.evaluation.backtest",
     "core.contracts",
     "ml.data_processing.synthetic_loading",
     "ml.data_processing",

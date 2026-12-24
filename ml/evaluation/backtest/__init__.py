@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from backtest.analytics.attribution import (
+from ml.evaluation.backtest.analytics.attribution import (
     DailyPnlAttribution,
     build_daily_pnl_attribution,
     compute_daily_greek_attribution_pure,
 )
-from backtest.analytics.metrics import (
+from ml.evaluation.backtest.analytics.metrics import (
     BacktestMetricsSummary,
     ExposureMetrics,
     PerformanceMetricsSet,
@@ -23,7 +23,7 @@ from backtest.analytics.metrics import (
     evaluate_backtest_metrics_pure,
     metrics_summary_to_polars,
 )
-from backtest.analytics.statistics import (
+from ml.evaluation.backtest.analytics.statistics import (
     BlockBootstrapResult,
     DeflatedSharpeResult,
     MonteCarloTradeResult,
@@ -35,7 +35,7 @@ from backtest.analytics.statistics import (
     monte_carlo_trade_reshuffle_pure,
     run_parameter_sensitivity_grid,
 )
-from backtest.analytics.stress import (
+from ml.evaluation.backtest.analytics.stress import (
     DEFAULT_STRADDLE_STRESS_SCENARIOS,
     StressScenarioResult,
     StressScenarioSpec,
@@ -43,8 +43,12 @@ from backtest.analytics.stress import (
     run_cost_sensitivity_sweep,
     scale_cost_config,
 )
-from backtest.config import DEFAULT_COSTS_CONFIG_PATH, load_cost_config, resolve_cost_schedule
-from backtest.engine import (
+from ml.evaluation.backtest.config import (
+    DEFAULT_COSTS_CONFIG_PATH,
+    load_cost_config,
+    resolve_cost_schedule,
+)
+from ml.evaluation.backtest.engine import (
     BacktestResult,
     BacktestRunConfig,
     ClosedTradeSummary,
@@ -59,7 +63,7 @@ from backtest.engine import (
     run_eod_backtest,
     validate_fill_causality_pure,
 )
-from backtest.portfolio.expiry import (
+from ml.evaluation.backtest.portfolio.expiry import (
     ExpirySettlementLine,
     FuturesExpiryAction,
     adjust_expiry_date_for_holidays,
@@ -70,7 +74,7 @@ from backtest.portfolio.expiry import (
     resolve_futures_final_settlement_price,
     resolve_option_final_settlement_price,
 )
-from backtest.portfolio.hedging import (
+from ml.evaluation.backtest.portfolio.hedging import (
     HedgeRebalanceDecision,
     PortfolioGreeks,
     compute_delta_hedge_target_pure,
@@ -79,7 +83,7 @@ from backtest.portfolio.hedging import (
     evaluate_legs_delta_hedge,
     select_hedge_futures_contract,
 )
-from backtest.portfolio.positions import (
+from ml.evaluation.backtest.portfolio.positions import (
     FuturesHedgeLegPosition,
     LotSizeEffectiveRule,
     MultiLegPosition,
@@ -94,7 +98,7 @@ from backtest.portfolio.positions import (
     resolve_forward_for_expiry_day,
     resolve_point_in_time_lot_size,
 )
-from backtest.risk_costs.costs import (
+from ml.evaluation.backtest.risk_costs.costs import (
     ExecutionChannel,
     FillCostBreakdown,
     compute_brokerage_pure,
@@ -103,13 +107,13 @@ from backtest.risk_costs.costs import (
     compute_fill_costs_for_date,
     compute_slippage_per_unit_pure,
 )
-from backtest.risk_costs.margin import (
+from ml.evaluation.backtest.risk_costs.margin import (
     MarginShortfallRule,
     compute_position_margin_pure,
     evaluate_position_margin_pure,
 )
-from backtest.rust_bridge import BacktestBackend, resolve_backtest_backend
-from backtest.service import BacktestService
+from ml.evaluation.backtest.rust_bridge import BacktestBackend, resolve_backtest_backend
+from ml.evaluation.backtest.service import BacktestService
 
 __all__ = [
     "DEFAULT_COSTS_CONFIG_PATH",

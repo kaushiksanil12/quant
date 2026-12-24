@@ -10,11 +10,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from backtest.service import BacktestService
 from core.contracts.rust_abi import RustBackendUnavailableError, verify_array_kernel_parity
 from ml.data_processing.pricing import black76_price
 from ml.data_processing.service import DataProcessingService
 from ml.data_processing.synthetic_loading.service import DataLoadingService
+from ml.evaluation.backtest.service import BacktestService
 from ml.training.service import ForecastModelService
 
 _ISOLATED_SERVICES: tuple[str, ...] = (

@@ -20,7 +20,6 @@ from enum import StrEnum
 import numpy as np
 import numpy.typing as npt
 
-from backtest.config import resolve_cost_schedule
 from core.contracts.execution import (
     BrokerageMode,
     BrokerageSchedule,
@@ -31,6 +30,7 @@ from core.contracts.execution import (
     SlippageSchedule,
 )
 from core.contracts.market_data import InstrumentType
+from ml.evaluation.backtest.config import resolve_cost_schedule
 
 
 class ExecutionChannel(StrEnum):

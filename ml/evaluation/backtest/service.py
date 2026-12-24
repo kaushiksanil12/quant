@@ -8,21 +8,33 @@ from pathlib import Path
 
 import polars as pl
 
-from backtest.analytics.statistics import ParameterStabilityReport, run_parameter_sensitivity_grid
-from backtest.analytics.stress import (
+from core.contracts.execution import CostConfig, CostScheduleVersion
+from core.contracts.models import StrategyConfig
+from core.contracts.processing import PricingKernelPort
+from core.contracts.rust_abi import BackendPreference
+from ml.evaluation.backtest.analytics.statistics import (
+    ParameterStabilityReport,
+    run_parameter_sensitivity_grid,
+)
+from ml.evaluation.backtest.analytics.stress import (
     DEFAULT_STRADDLE_STRESS_SCENARIOS,
     StressScenarioResult,
     StressScenarioSpec,
     evaluate_open_straddle_stress_scenarios,
     run_cost_sensitivity_sweep,
 )
-from backtest.config import DEFAULT_COSTS_CONFIG_PATH, load_cost_config, resolve_cost_schedule
-from backtest.engine import BacktestResult, BacktestRunConfig, FillProvider, run_eod_backtest
-from backtest.rust_bridge import BacktestBackend, resolve_backtest_backend
-from core.contracts.execution import CostConfig, CostScheduleVersion
-from core.contracts.models import StrategyConfig
-from core.contracts.processing import PricingKernelPort
-from core.contracts.rust_abi import BackendPreference
+from ml.evaluation.backtest.config import (
+    DEFAULT_COSTS_CONFIG_PATH,
+    load_cost_config,
+    resolve_cost_schedule,
+)
+from ml.evaluation.backtest.engine import (
+    BacktestResult,
+    BacktestRunConfig,
+    FillProvider,
+    run_eod_backtest,
+)
+from ml.evaluation.backtest.rust_bridge import BacktestBackend, resolve_backtest_backend
 
 
 class BacktestService:

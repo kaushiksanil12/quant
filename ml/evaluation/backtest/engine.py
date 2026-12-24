@@ -24,37 +24,6 @@ from typing import Any, Literal, Protocol
 import numpy as np
 import polars as pl
 
-from backtest.analytics.attribution import DailyPnlAttribution, build_daily_pnl_attribution
-from backtest.analytics.metrics import BacktestMetricsSummary, evaluate_backtest_metrics_pure
-from backtest.config import resolve_cost_schedule
-from backtest.portfolio.expiry import (
-    FuturesExpiryAction,
-    build_expiring_option_settlements,
-    plan_futures_expiry_action,
-    resolve_futures_final_settlement_price,
-)
-from backtest.portfolio.hedging import (
-    evaluate_legs_delta_hedge,
-    select_hedge_futures_contract,
-)
-from backtest.portfolio.positions import (
-    FuturesHedgeLegPosition,
-    LotSizeEffectiveRule,
-    MultiLegPosition,
-    OptionLegPosition,
-    PositionStructureType,
-    build_short_straddle_legs,
-    compute_cost_to_close_inr,
-    compute_option_legs_mtm_value_inr_pure,
-    mark_option_legs_with_market_data,
-    resolve_forward_for_expiry_day,
-    resolve_point_in_time_lot_size,
-)
-from backtest.risk_costs.costs import ExecutionChannel, FillCostBreakdown, compute_fill_cost_pure
-from backtest.risk_costs.margin import (
-    MarginShortfallRule,
-    evaluate_position_margin_pure,
-)
 from core.contracts.execution import (
     CostConfig,
     MarginEvaluationResult,
@@ -75,6 +44,47 @@ from core.contracts.market_data import (
 )
 from core.contracts.models import SignalAction, StrategyConfig, TradingSignal
 from core.contracts.processing import PricingKernelPort
+from ml.evaluation.backtest.analytics.attribution import (
+    DailyPnlAttribution,
+    build_daily_pnl_attribution,
+)
+from ml.evaluation.backtest.analytics.metrics import (
+    BacktestMetricsSummary,
+    evaluate_backtest_metrics_pure,
+)
+from ml.evaluation.backtest.config import resolve_cost_schedule
+from ml.evaluation.backtest.portfolio.expiry import (
+    FuturesExpiryAction,
+    build_expiring_option_settlements,
+    plan_futures_expiry_action,
+    resolve_futures_final_settlement_price,
+)
+from ml.evaluation.backtest.portfolio.hedging import (
+    evaluate_legs_delta_hedge,
+    select_hedge_futures_contract,
+)
+from ml.evaluation.backtest.portfolio.positions import (
+    FuturesHedgeLegPosition,
+    LotSizeEffectiveRule,
+    MultiLegPosition,
+    OptionLegPosition,
+    PositionStructureType,
+    build_short_straddle_legs,
+    compute_cost_to_close_inr,
+    compute_option_legs_mtm_value_inr_pure,
+    mark_option_legs_with_market_data,
+    resolve_forward_for_expiry_day,
+    resolve_point_in_time_lot_size,
+)
+from ml.evaluation.backtest.risk_costs.costs import (
+    ExecutionChannel,
+    FillCostBreakdown,
+    compute_fill_cost_pure,
+)
+from ml.evaluation.backtest.risk_costs.margin import (
+    MarginShortfallRule,
+    evaluate_position_margin_pure,
+)
 
 logger = logging.getLogger(__name__)
 

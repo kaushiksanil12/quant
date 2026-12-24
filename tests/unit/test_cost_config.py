@@ -8,9 +8,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from backtest.config import DEFAULT_COSTS_CONFIG_PATH, load_cost_config, resolve_cost_schedule
 from core.contracts.config_base import ConfigLoadError, PlaceholderCostWarning
 from core.contracts.execution import CostConfig, GstComponent
+from ml.evaluation.backtest.config import (
+    DEFAULT_COSTS_CONFIG_PATH,
+    load_cost_config,
+    resolve_cost_schedule,
+)
 
 
 def test_load_default_cost_config_emits_placeholder_warning() -> None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from backtest.portfolio.expiry import (
+from ml.evaluation.backtest.portfolio.expiry import (
     ExpirySettlementLine,
     FuturesExpiryAction,
     adjust_expiry_date_for_holidays,
@@ -13,7 +13,7 @@ from backtest.portfolio.expiry import (
     resolve_futures_final_settlement_price,
     resolve_option_final_settlement_price,
 )
-from backtest.portfolio.hedging import (
+from ml.evaluation.backtest.portfolio.hedging import (
     HedgeRebalanceDecision,
     PortfolioGreeks,
     compute_delta_hedge_target_pure,
@@ -22,7 +22,7 @@ from backtest.portfolio.hedging import (
     evaluate_legs_delta_hedge,
     select_hedge_futures_contract,
 )
-from backtest.portfolio.positions import (
+from ml.evaluation.backtest.portfolio.positions import (
     FuturesHedgeLegPosition,
     LotSizeEffectiveRule,
     MultiLegPosition,

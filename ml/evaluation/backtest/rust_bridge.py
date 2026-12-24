@@ -5,10 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from backtest.analytics.metrics import evaluate_backtest_metrics_pure
-from backtest.portfolio.hedging import compute_delta_hedge_target_pure
-from backtest.risk_costs.costs import compute_fill_cost_pure
-from backtest.risk_costs.margin import evaluate_position_margin_pure
 from core.contracts.execution import check_margin_pure
 from core.contracts.rust_abi import (
     BackendPreference,
@@ -16,6 +12,10 @@ from core.contracts.rust_abi import (
     resolve_rust_backend,
     select_kernel_callable,
 )
+from ml.evaluation.backtest.analytics.metrics import evaluate_backtest_metrics_pure
+from ml.evaluation.backtest.portfolio.hedging import compute_delta_hedge_target_pure
+from ml.evaluation.backtest.risk_costs.costs import compute_fill_cost_pure
+from ml.evaluation.backtest.risk_costs.margin import evaluate_position_margin_pure
 
 RUST_MODULE_NAME = "nse_rust_execution"
 EXPECTED_KERNELS: tuple[str, ...] = (
