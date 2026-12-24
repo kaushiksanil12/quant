@@ -22,7 +22,7 @@ path = "data_loading"
 depends_on = ["core.contracts"]
 
 [[modules]]
-path = "data_processing"
+path = "ml.data_processing"
 depends_on = ["core.contracts"]
 
 [[modules]]
@@ -51,7 +51,7 @@ depends_on = [
     "adapters_kotak",
     "backtest",
     "core.contracts",
-    "data_processing",
+    "ml.data_processing",
     "models",
     "spreads",
 ]
@@ -62,7 +62,7 @@ depends_on = [
     "backtest",
     "core.contracts",
     "data_loading",
-    "data_processing",
+    "ml.data_processing",
     "models",
 ]
 

@@ -40,7 +40,7 @@ packages = [
     "core",
     "dashboard_api",
     "data_loading",
-    "data_processing",
+    "ml",
     "models",
     "paper_runner",
     "pipelines",

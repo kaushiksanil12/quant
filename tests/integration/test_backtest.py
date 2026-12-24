@@ -54,11 +54,11 @@ from core.contracts.market_data import (
 )
 from core.contracts.models import StrategyConfig
 from data_loading.synthetic import SyntheticDataLoader
-from data_processing.chain_features import (
+from ml.data_processing.chain_features import (
     build_daily_features_with_report,
     enrich_chain_with_black76,
 )
-from data_processing.service import DataProcessingService
+from ml.data_processing.service import DataProcessingService
 from models.config import load_strategy_config
 from models.evaluate import run_purged_walk_forward_rv
 from models.realized_vol import (
@@ -1452,11 +1452,11 @@ def test_budget_2026_stt_expiry_day_settle_guard_exit_vega_and_excess_sharpe_rom
     assert pe_sp == 0.0
 
     # Verify non-zero exit-day Vega attribution & Excess Sharpe / RoM metrics on synthetic backtest
-    from data_processing.chain_features import (
+    from ml.data_processing.chain_features import (
         build_daily_features_with_report,
         enrich_chain_with_black76,
     )
-    from data_processing.service import DataProcessingService
+    from ml.data_processing.service import DataProcessingService
     from models.config import load_strategy_config
 
     proc_svc = DataProcessingService()
@@ -1510,11 +1510,11 @@ def test_vol_scaled_margin_shortfall_deleveraging_and_funding_adjusted_excess_me
         base_straddle_lots=3,
     )
 
-    from data_processing.chain_features import (
+    from ml.data_processing.chain_features import (
         build_daily_features_with_report,
         enrich_chain_with_black76,
     )
-    from data_processing.service import DataProcessingService
+    from ml.data_processing.service import DataProcessingService
 
     proc_svc = DataProcessingService()
     loader = SyntheticDataLoader(strat_scaled)

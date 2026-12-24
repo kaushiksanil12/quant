@@ -19,7 +19,7 @@ from core.contracts.market_data import (
 )
 from core.contracts.models import StrategyConfig
 from data_loading.synthetic import SyntheticNiftyGenerator
-from data_processing import (
+from ml.data_processing import (
     LiquidityFilterConfig,
     black76_price,
     build_daily_features_with_report,
@@ -33,7 +33,7 @@ from data_processing import (
     query_daily_features_duckdb,
     write_daily_features_parquet,
 )
-from data_processing.chain_features import (
+from ml.data_processing.chain_features import (
     compute_expiry_surface_metrics,
     filter_liquid_options,
 )
@@ -488,7 +488,7 @@ def test_liquidity_filter_logging_gap_check_and_partitioned_duckdb(
         pl.max_horizontal("ask", "close").alias("ask"),
     )
 
-    with caplog.at_level(logging.INFO, logger="data_processing.chain_features"):
+    with caplog.at_level(logging.INFO, logger="ml.data_processing.chain_features"):
         daily, report = build_daily_features_with_report(
             modified_chain,
             cfg,

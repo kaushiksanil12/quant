@@ -16,17 +16,17 @@ from core.contracts.processing import (
     PricingConfig,
 )
 from core.contracts.rust_abi import BackendPreference
-from data_processing.chain_features import (
+from ml.data_processing.chain_features import (
     build_daily_features_with_report,
     enrich_chain_with_black76,
 )
-from data_processing.config import (
+from ml.data_processing.config import (
     DEFAULT_PROCESSING_CONFIG_PATH,
     ProcessingServiceConfig,
     load_processing_config,
 )
-from data_processing.kotak_v2 import KotakV2ProcessingOutput, process_kotak_v2_day
-from data_processing.rust_bridge import DataProcessingBackend, resolve_data_processing_backend
+from ml.data_processing.kotak_v2 import KotakV2ProcessingOutput, process_kotak_v2_day
+from ml.data_processing.rust_bridge import DataProcessingBackend, resolve_data_processing_backend
 
 
 class DataProcessingService:

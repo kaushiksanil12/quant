@@ -26,7 +26,7 @@ from core.contracts.models import StrategyConfig
 from core.contracts.paths import gold_runs_dir
 from core.contracts.rust_abi import BackendPreference
 from data_loading.synthetic import SyntheticDataLoader
-from data_processing.service import DataProcessingService
+from ml.data_processing.service import DataProcessingService
 from models.config import DEFAULT_STRATEGY_CONFIG_PATH, load_strategy_config
 from models.evaluate import (
     read_oos_forecasts_parquet,

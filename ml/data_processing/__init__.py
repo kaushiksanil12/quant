@@ -7,7 +7,7 @@ from core.contracts.processing import (
     LiquidityFilterConfig,
     SpotVsBlack76Divergence,
 )
-from data_processing.chain_features import (
+from ml.data_processing.chain_features import (
     DEFAULT_CONSTANT_MATURITY_DAYS,
     DEFAULT_MAX_CALENDAR_GAP_DAYS,
     build_daily_features_with_report,
@@ -23,13 +23,13 @@ from data_processing.chain_features import (
     query_daily_features_duckdb,
     write_daily_features_parquet,
 )
-from data_processing.config import (
+from ml.data_processing.config import (
     DEFAULT_PROCESSING_CONFIG_PATH,
     LiquidityFilterSchema,
     ProcessingServiceConfig,
     load_processing_config,
 )
-from data_processing.kotak_v2 import (
+from ml.data_processing.kotak_v2 import (
     REQUIRED_KOTAK_V2_COLUMNS,
     KotakV2ProcessingOutput,
     KotakV2SchemaError,
@@ -39,15 +39,15 @@ from data_processing.kotak_v2 import (
     process_kotak_v2_day,
     validate_kotak_v2_schema,
 )
-from data_processing.pricing import (
+from ml.data_processing.pricing import (
     black76_greeks,
     black76_price,
     compare_black76_vs_spot_bs,
     implied_volatility_black76,
     implied_volatility_from_config,
 )
-from data_processing.rust_bridge import DataProcessingBackend, resolve_data_processing_backend
-from data_processing.service import DataProcessingService
+from ml.data_processing.rust_bridge import DataProcessingBackend, resolve_data_processing_backend
+from ml.data_processing.service import DataProcessingService
 
 __all__ = [
     "DEFAULT_CONSTANT_MATURITY_DAYS",
