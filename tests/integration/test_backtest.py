@@ -59,6 +59,7 @@ from ml.evaluation.backtest.portfolio.positions import (
     MultiLegPosition,
     PositionStructureType,
 )
+from ml.evaluation.pipelines.backtest_runner import run_backtest_pipeline
 from ml.training.config import load_strategy_config
 from ml.training.evaluate import run_purged_walk_forward_rv
 from ml.training.realized_vol import (
@@ -67,7 +68,6 @@ from ml.training.realized_vol import (
     select_daily_rv_estimator,
 )
 from ml.training.walk_forward import PurgedWalkForwardConfig
-from pipelines.backtest_runner import run_backtest_pipeline
 
 _PRICING = DataProcessingService()
 

@@ -16,6 +16,7 @@ from polars.testing import assert_frame_equal
 from core.contracts.market_data import SyntheticDataWarning
 from core.contracts.models import StrategyConfig
 from ml.data_processing.synthetic_loading.synthetic import SyntheticNiftyGenerator
+from ml.evaluation.pipelines.synthetic_rv_pipeline import run_synthetic_rv_pipeline
 from ml.training import (
     OOS_FORECAST_POLARS_SCHEMA,
     DataLeakageError,
@@ -43,7 +44,6 @@ from ml.training import (
     run_purged_walk_forward_rv,
     verify_fold_no_leakage,
 )
-from pipelines.synthetic_rv_pipeline import run_synthetic_rv_pipeline
 
 
 def test_ohlc_rv_estimators_analytical_and_rollover_safe() -> None:

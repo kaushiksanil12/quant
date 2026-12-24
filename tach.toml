@@ -57,7 +57,7 @@ depends_on = [
 ]
 
 [[modules]]
-path = "pipelines"
+path = "ml.evaluation.pipelines"
 depends_on = [
     "ml.evaluation.backtest",
     "core.contracts",
@@ -71,6 +71,6 @@ path = "scripts"
 depends_on = [
     "adapters_kotak",
     "paper_runner",
-    "pipelines",
+    "ml.evaluation.pipelines",
     "spreads",
 ]
