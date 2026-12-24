@@ -73,3 +73,7 @@ fail_under = 65
 [[tool.mypy.overrides]]
 module = ["pyarrow", "pyarrow.*", "scipy", "scipy.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["collect", "quality_report", "recompute_iv_black76"]
+ignore_missing_imports = true

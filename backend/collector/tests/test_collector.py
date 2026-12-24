@@ -349,7 +349,7 @@ def test_reconnect_resubscribe_and_gap_log(tmp_path: Path) -> None:
 
 def test_quality_report_pass_and_fail(tmp_path: Path) -> None:
     now = datetime(2026, 12, 23, 10, 0, 0)
-    row = {k: None for k in collect.TICK_SCHEMA}
+    row: dict[str, Any] = {k: None for k in collect.TICK_SCHEMA}
     row.update(
         {
             "schema_version": "v2",
