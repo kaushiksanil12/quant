@@ -14,14 +14,14 @@ from typing import Any
 import polars as pl
 from neo_api_client.websocket.feed.models import SFeedIndex, SFeedScrip, WsToken
 
-from adapters_kotak.client import KotakDataClientError, KotakDataOnlyClient
-from adapters_kotak.config import KotakPaperConfig
-from adapters_kotak.scrip_master import (
+from backend.broker.kotak.client import KotakDataClientError, KotakDataOnlyClient
+from backend.broker.kotak.config import KotakPaperConfig
+from backend.broker.kotak.scrip_master import (
     ScripMasterRecord,
     SelectedOptionUniverse,
     select_nearest_expiry_band,
 )
-from adapters_kotak.storage import MarketTick, TickParquetStore, normalize_naive_ist
+from backend.broker.kotak.storage import MarketTick, TickParquetStore, normalize_naive_ist
 
 logger = logging.getLogger(__name__)
 IST_ZONE = timezone(timedelta(hours=5, minutes=30), name="IST")

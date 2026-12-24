@@ -11,8 +11,8 @@ from typing import Any
 
 import polars as pl
 
-from adapters_kotak.client import KotakDataClientError, KotakDataOnlyClient
-from adapters_kotak.scrip_master import SelectedOptionUniverse
+from backend.broker.kotak.client import KotakDataClientError, KotakDataOnlyClient
+from backend.broker.kotak.scrip_master import SelectedOptionUniverse
 
 logger = logging.getLogger(__name__)
 IST_ZONE = timezone(timedelta(hours=5, minutes=30), name="IST")

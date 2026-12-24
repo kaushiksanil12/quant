@@ -12,7 +12,7 @@ from typing import Any, Literal
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field
 
-from adapters_kotak.client import KotakDataClientError, KotakDataOnlyClient
+from backend.broker.kotak.client import KotakDataClientError, KotakDataOnlyClient
 
 logger = logging.getLogger(__name__)
 IST_ZONE = timezone(timedelta(hours=5, minutes=30), name="IST")

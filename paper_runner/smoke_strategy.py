@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Literal
 
-from adapters_kotak.storage import MarketTick, normalize_naive_ist
+from backend.broker.kotak.storage import MarketTick, normalize_naive_ist
 from paper_runner.paper_broker import PaperOptionsBroker, PaperTradeRequest
 
 logger = logging.getLogger(__name__)

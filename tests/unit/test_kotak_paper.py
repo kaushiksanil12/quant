@@ -11,14 +11,14 @@ from typing import Any
 import pytest
 from neo_api_client.websocket.feed.models import DepthLevel, SFeedIndex, SFeedScrip
 
-from adapters_kotak.candles import backfill_today_candles
-from adapters_kotak.client import (
+from backend.broker.kotak.candles import backfill_today_candles
+from backend.broker.kotak.client import (
     AUTH_REQUIREMENTS,
     KotakDataClientError,
     KotakDataOnlyClient,
     MarketDataSdkProtocol,
 )
-from adapters_kotak.config import (
+from backend.broker.kotak.config import (
     DEFAULT_KOTAK_ENV_PATH,
     KotakCredentialError,
     KotakPaperBrokerConfig,
@@ -28,19 +28,19 @@ from adapters_kotak.config import (
     load_kotak_paper_config,
     prompt_totp,
 )
-from adapters_kotak.feed import KotakMarketFeedRunner
-from adapters_kotak.scrip_master import (
+from backend.broker.kotak.feed import KotakMarketFeedRunner
+from backend.broker.kotak.scrip_master import (
     ScripMasterError,
     ensure_daily_instruments,
     ensure_daily_scrip_master,
     parse_nse_fo_scrip_master_csv,
     select_nearest_expiry_band,
 )
-from adapters_kotak.storage import TickParquetStore
+from backend.broker.kotak.storage import TickParquetStore
 from core.contracts.paths import kotak_env_path
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
-_KOTAK_PACKAGE_DIR = _ROOT / "adapters_kotak"
+_KOTAK_PACKAGE_DIR = _ROOT / "backend" / "broker" / "kotak"
 _PAPER_RUNNER_DIR = _ROOT / "paper_runner"
 
 _FORBIDDEN_ORDER_IDENTIFIERS: tuple[str, ...] = (
@@ -241,7 +241,7 @@ def test_live_runner_authenticates_2fa_before_rest_and_captures_base_url(
     )
     monkeypatch.setenv("QUAT_DATA_ROOT", str(tmp_path / "quat_data"))
     monkeypatch.setattr("paper_runner.cli.KotakDataOnlyClient", lambda *a, **k: real_client)
-    monkeypatch.setattr("adapters_kotak.client.prompt_totp", lambda input_fn=None: "123456")
+    monkeypatch.setattr("backend.broker.kotak.client.prompt_totp", lambda input_fn=None: "123456")
 
     cfg = KotakPaperConfig(
         data_paths=KotakPaperDataPathsConfig(
@@ -971,7 +971,7 @@ def test_auth_diagnostics_validates_formats_and_never_leaks_secrets(tmp_path: Pa
     """Auth diagnostics catch malformed env/session fields without exposing raw secrets."""
     import json
 
-    from adapters_kotak.client import diagnose_auth_setup
+    from backend.broker.kotak.client import diagnose_auth_setup
 
     bad_env = tmp_path / "bad.env"
     bad_env.write_text(
@@ -1054,7 +1054,7 @@ def test_candle_backfill_skips_cached_flushes_and_pauses_on_429(tmp_path: Path) 
     """Resumable backfill skips cached symbols, flushes incrementally, and pauses on 429s."""
     import polars as pl
 
-    from adapters_kotak.candles import CANDLE_POLARS_SCHEMA
+    from backend.broker.kotak.candles import CANDLE_POLARS_SCHEMA
 
     parsed = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv())
     universe = select_nearest_expiry_band(
@@ -1191,7 +1191,7 @@ def test_candle_backfill_skips_cached_flushes_and_pauses_on_429(tmp_path: Path) 
 
 def test_futures_spread_subscription_and_normalization(tmp_path: Path) -> None:
     """Runner subscribes nearest future and tags its L1 ticks as instrument_kind='FUTURE'."""
-    from adapters_kotak.scrip_master import (
+    from backend.broker.kotak.scrip_master import (
         parse_futures_chain_payload,
         select_nearest_futures_contract,
     )
@@ -1269,7 +1269,7 @@ def test_futures_spread_subscription_and_normalization(tmp_path: Path) -> None:
 
 def test_get_quotes_wraps_live_list_payload(tmp_path: Path) -> None:
     """Regression: Kotak Neo live REST quotes returns a bare list; wrap as {'data': raw}."""
-    from adapters_kotak.feed import extract_spot_from_quotes_payload
+    from backend.broker.kotak.feed import extract_spot_from_quotes_payload
 
     class _ListQuotesSdk(_MockFakeSdk):
         def quotes(  # type: ignore[override]
@@ -1329,7 +1329,7 @@ def test_depth_mode_subscribes_level8_and_persists_5_levels(tmp_path: Path) -> N
 
     from neo_api_client.websocket.feed.models import DepthLevel
 
-    from adapters_kotak.scrip_master import select_nearest_futures_contract
+    from backend.broker.kotak.scrip_master import select_nearest_futures_contract
 
     parsed = parse_nse_fo_scrip_master_csv(_sample_nse_fo_csv(), include_futures=True)
     fut = select_nearest_futures_contract(parsed, as_of_date=date(2026, 4, 8))
@@ -1430,7 +1430,7 @@ def test_tick_store_loads_legacy_l1_and_depth_partitions(tmp_path: Path) -> None
     """Legacy L1-only Parquet partitions load seamlessly alongside level-8 partitions."""
     import polars as pl
 
-    from adapters_kotak.storage import MarketTick
+    from backend.broker.kotak.storage import MarketTick
 
     store = TickParquetStore(tmp_path / "ticks")
     legacy_path = store.tick_path(date(2026, 4, 7))
@@ -1499,7 +1499,7 @@ def test_tick_store_chunked_append_and_compact_day(tmp_path: Path) -> None:
     """append_ticks writes O(1) part chunks; compact_day merges legacy + chunks via sink."""
     import polars as pl
 
-    from adapters_kotak.storage import MarketTick
+    from backend.broker.kotak.storage import MarketTick
 
     d = date(2026, 4, 8)
     store = TickParquetStore(tmp_path / "ticks")
@@ -1591,7 +1591,7 @@ def test_feed_runner_flushes_in_thread_and_compacts_on_clean_shutdown(
         called_via_thread.append(getattr(func, "__name__", repr(func)))
         return await real_to_thread(func, *args, **kwargs)
 
-    monkeypatch.setattr("adapters_kotak.feed.asyncio.to_thread", _spy_to_thread)
+    monkeypatch.setattr("backend.broker.kotak.feed.asyncio.to_thread", _spy_to_thread)
 
     stop_event = asyncio.Event()
     t_base = 1775620200

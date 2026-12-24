@@ -11,6 +11,7 @@ exclude = [
     "docs",
     "data",
     "artifacts",
+    "backend/collector",
 ]
 
 [[modules]]
@@ -38,7 +39,7 @@ path = "spreads"
 depends_on = ["core.contracts"]
 
 [[modules]]
-path = "adapters_kotak"
+path = "backend.broker.kotak"
 depends_on = ["core.contracts"]
 
 [[modules]]
@@ -48,7 +49,7 @@ depends_on = ["core.contracts"]
 [[modules]]
 path = "paper_runner"
 depends_on = [
-    "adapters_kotak",
+    "backend.broker.kotak",
     "ml.evaluation.backtest",
     "core.contracts",
     "ml.data_processing",
@@ -69,7 +70,7 @@ depends_on = [
 [[modules]]
 path = "scripts"
 depends_on = [
-    "adapters_kotak",
+    "backend.broker.kotak",
     "paper_runner",
     "ml.evaluation.pipelines",
     "spreads",

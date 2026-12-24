@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 
-from adapters_kotak.storage import MarketTick, TickParquetStore
+from backend.broker.kotak.storage import MarketTick, TickParquetStore
 from paper_runner.paper_broker import EodReport, PaperOptionsBroker, PaperTradeRequest
 
 logger = logging.getLogger(__name__)

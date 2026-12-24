@@ -14,13 +14,13 @@ from pathlib import Path
 
 import polars as pl
 
-from adapters_kotak.candles import (
+from backend.broker.kotak.candles import (
     CANDLE_POLARS_SCHEMA,
     IST_ZONE,
     parse_historical_candles_payload,
 )
-from adapters_kotak.client import KotakDataClientError, KotakDataOnlyClient
-from adapters_kotak.config import load_kotak_credentials
+from backend.broker.kotak.client import KotakDataClientError, KotakDataOnlyClient
+from backend.broker.kotak.config import load_kotak_credentials
 
 
 def parse_args() -> argparse.Namespace:

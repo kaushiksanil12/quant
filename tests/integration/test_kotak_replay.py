@@ -9,8 +9,8 @@ from typing import Literal
 import numpy as np
 import pytest
 
-from adapters_kotak.config import KotakPaperBrokerConfig
-from adapters_kotak.storage import MarketTick, TickParquetStore
+from backend.broker.kotak.config import KotakPaperBrokerConfig
+from backend.broker.kotak.storage import MarketTick, TickParquetStore
 from core.contracts.execution import OrderSide
 from core.contracts.market_data import InstrumentType
 from ml.data_processing.pricing import black76_greeks, implied_volatility_from_config

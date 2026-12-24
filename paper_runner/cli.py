@@ -11,14 +11,14 @@ from pathlib import Path
 
 import polars as pl
 
-from adapters_kotak.candles import backfill_today_candles
-from adapters_kotak.client import (
+from backend.broker.kotak.candles import backfill_today_candles
+from backend.broker.kotak.client import (
     AUTH_REQUIREMENTS,
     KotakDataClientError,
     KotakDataOnlyClient,
     diagnose_auth_setup,
 )
-from adapters_kotak.config import (
+from backend.broker.kotak.config import (
     DEFAULT_KOTAK_ENV_PATH,
     DEFAULT_KOTAK_PAPER_CONFIG_PATH,
     DEFAULT_KOTAK_SESSION_PATH,
@@ -26,15 +26,15 @@ from adapters_kotak.config import (
     load_kotak_credentials,
     load_kotak_paper_config,
 )
-from adapters_kotak.feed import KotakMarketFeedRunner, extract_spot_from_quotes_payload
-from adapters_kotak.scrip_master import (
+from backend.broker.kotak.feed import KotakMarketFeedRunner, extract_spot_from_quotes_payload
+from backend.broker.kotak.scrip_master import (
     SelectedOptionUniverse,
     ensure_daily_futures_contract,
     ensure_daily_instruments,
     extract_spot_from_option_chain_payload,
     select_nearest_expiry_band,
 )
-from adapters_kotak.storage import MarketTick, TickParquetStore
+from backend.broker.kotak.storage import MarketTick, TickParquetStore
 from paper_runner.paper_broker import EodReport, PaperOptionsBroker
 from paper_runner.replay import ReplayStrategyHook, replay_saved_ticks
 from paper_runner.smoke_strategy import SmokeLongAtmConfig, SmokeLongAtmStrategy

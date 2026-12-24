@@ -20,7 +20,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 import httpx
 from pydantic import BaseModel, ConfigDict, SecretStr
 
-from adapters_kotak.config import (
+from backend.broker.kotak.config import (
     AuthCheckItem,
     AuthDiagnosticReport,
     KotakCredentialError,

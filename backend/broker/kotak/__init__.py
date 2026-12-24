@@ -1,7 +1,7 @@
 """Strictly data-only Kotak Neo market-data adapter (imports ``contracts/`` only)."""
 
-from adapters_kotak.candles import CandleBackfillResult, backfill_today_candles
-from adapters_kotak.client import (
+from backend.broker.kotak.candles import CandleBackfillResult, backfill_today_candles
+from backend.broker.kotak.client import (
     AUTH_REQUIREMENTS,
     KotakDataClientError,
     KotakDataOnlyClient,
@@ -9,7 +9,7 @@ from adapters_kotak.client import (
     SdkAuthRequirement,
     diagnose_auth_setup,
 )
-from adapters_kotak.config import (
+from backend.broker.kotak.config import (
     DEFAULT_KOTAK_ENV_PATH,
     DEFAULT_KOTAK_PAPER_CONFIG_PATH,
     DEFAULT_KOTAK_SESSION_PATH,
@@ -26,8 +26,8 @@ from adapters_kotak.config import (
     load_kotak_paper_config,
     prompt_totp,
 )
-from adapters_kotak.feed import KotakMarketFeedRunner, extract_spot_from_quotes_payload
-from adapters_kotak.scrip_master import (
+from backend.broker.kotak.feed import KotakMarketFeedRunner, extract_spot_from_quotes_payload
+from backend.broker.kotak.scrip_master import (
     ScripMasterError,
     ScripMasterRecord,
     SelectedOptionUniverse,
@@ -41,7 +41,7 @@ from adapters_kotak.scrip_master import (
     select_nearest_expiry_band,
     select_nearest_futures_contract,
 )
-from adapters_kotak.storage import MarketTick, TickParquetStore, normalize_naive_ist
+from backend.broker.kotak.storage import MarketTick, TickParquetStore, normalize_naive_ist
 
 __all__ = [
     "AUTH_REQUIREMENTS",

@@ -14,8 +14,8 @@ import numpy as np
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field
 
-from adapters_kotak.config import KotakPaperBrokerConfig
-from adapters_kotak.storage import MarketTick, normalize_naive_ist
+from backend.broker.kotak.config import KotakPaperBrokerConfig
+from backend.broker.kotak.storage import MarketTick, normalize_naive_ist
 from core.contracts.execution import CostConfig, OrderSide
 from core.contracts.market_data import InstrumentType
 from core.contracts.processing import PricingConfig
