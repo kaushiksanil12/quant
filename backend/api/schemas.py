@@ -409,6 +409,80 @@ class HealthResponse(_StrictModel):
     disclaimer: str = FOOTER_DISCLAIMER
 
 
+class AuthStatusResponse(_StrictModel):
+    """Current HttpOnly cookie authentication status for private live endpoints."""
+
+    auth_enabled: bool
+    authenticated: bool
+
+
+class AuthLoginRequest(_StrictModel):
+    """Token login payload used solely to issue an HttpOnly session cookie."""
+
+    token: str = Field(min_length=1)
+
+
+class ClosedSpotBar(_StrictModel):
+    """Strictly causal closed 5-minute NIFTY spot bar."""
+
+    trade_date: str
+    bar_start_ist: str
+    bar_close_ist: str
+    open: float
+    high: float
+    low: float
+    close: float
+    tick_count: int
+    emitted_at_ist: str | None = None
+
+
+class LiveHealthResponse(_StrictModel):
+    """Stage 1 live collector, tailer, and EC2 resource health snapshot."""
+
+    status: Literal["healthy", "degraded", "stale", "no_data"] = "no_data"
+    updated_at_ist: str | None = None
+    trade_date: str | None = None
+    collector_data_dir: str | None = None
+    day_dir_exists: bool = False
+    parts_seen_count: int = 0
+    last_part_name: str | None = None
+    last_part_age_seconds: float | None = None
+    flush_lag_ms: int | None = None
+    rows_ingested: int = 0
+    new_rows_last_poll: int = 0
+    stale_rows: int = 0
+    stale_rate: float = 0.0
+    gaps_today_count: int = 0
+    gaps_today_seconds: float = 0.0
+    quality_report_status: str | None = None
+    quality_report: dict[str, Any] | None = None
+    compacted_fallback_used: bool = False
+    compacted_fallback_count: int = 0
+    last_bar_close_ist: str | None = None
+    bars_emitted_last_poll: int = 0
+    disk_free_gb: float | None = None
+    mem_available_mb: float | None = None
+    model_status: Literal["no_model", "shadow", "active"] = "no_model"
+    last_error: str | None = None
+
+
+class LiveMarketResponse(_StrictModel):
+    """Stage 1 latest spot, future, VIX, closed 5m bars, and near-ATM option quotes."""
+
+    updated_at_ist: str | None = None
+    trade_date: str | None = None
+    last_epoch_ms: int = 0
+    spot: dict[str, Any] | None = None
+    future: dict[str, Any] | None = None
+    vix: dict[str, Any] | None = None
+    basis_pts: float | None = None
+    bars_closed_count: int = 0
+    last_bar_close_ist: str | None = None
+    closed_spot_5m: list[ClosedSpotBar] = Field(default_factory=list)
+    options_snapshot: list[dict[str, Any]] = Field(default_factory=list)
+    model_status: Literal["no_model", "shadow", "active"] = "no_model"
+
+
 class ErrorDetailResponse(_StrictModel):
     """Structured API error response."""
 

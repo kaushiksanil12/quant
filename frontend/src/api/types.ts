@@ -615,6 +615,74 @@ export interface PaperStatusResponse {
   footer_disclaimer: string;
 }
 
+export interface AuthStatusResponse {
+  auth_enabled: boolean;
+  authenticated: boolean;
+}
+
+export interface ClosedSpotBar {
+  trade_date: string;
+  bar_start_ist: string;
+  bar_close_ist: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  tick_count: number;
+  emitted_at_ist: string | null;
+}
+
+export interface LiveHealthResponse {
+  status: "healthy" | "degraded" | "stale" | "no_data";
+  updated_at_ist: string | null;
+  trade_date: string | null;
+  collector_data_dir: string | null;
+  day_dir_exists: boolean;
+  parts_seen_count: number;
+  last_part_name: string | null;
+  last_part_age_seconds: number | null;
+  flush_lag_ms: number | null;
+  rows_ingested: number;
+  new_rows_last_poll: number;
+  stale_rows: number;
+  stale_rate: number;
+  gaps_today_count: number;
+  gaps_today_seconds: number;
+  quality_report_status: string | null;
+  quality_report: Record<string, unknown> | null;
+  compacted_fallback_used: boolean;
+  compacted_fallback_count: number;
+  last_bar_close_ist: string | null;
+  bars_emitted_last_poll: number;
+  disk_free_gb: number | null;
+  mem_available_mb: number | null;
+  model_status: "no_model" | "shadow" | "active";
+  last_error: string | null;
+}
+
+export interface LiveMarketResponse {
+  updated_at_ist: string | null;
+  trade_date: string | null;
+  last_epoch_ms: number;
+  spot: { ltp?: number; received_at_ist?: string | null; received_epoch_ms?: number } | null;
+  future: {
+    trading_symbol?: string | null;
+    ltp?: number | null;
+    bid?: number | null;
+    ask?: number | null;
+    spread_pts?: number | null;
+    basis_pts?: number | null;
+    received_at_ist?: string | null;
+  } | null;
+  vix: { ltp?: number; received_at_ist?: string | null } | null;
+  basis_pts: number | null;
+  bars_closed_count: number;
+  last_bar_close_ist: string | null;
+  closed_spot_5m: ClosedSpotBar[];
+  options_snapshot: Record<string, string | number | null>[];
+  model_status: "no_model" | "shadow" | "active";
+}
+
 export const SYNTHETIC_BANNER_TEXT = "SYNTHETIC DATA - NOT EVIDENCE OF EDGE";
 export const PLACEHOLDER_COST_BANNER_TEXT = "COST AND SPREAD ASSUMPTIONS ARE PLACEHOLDERS";
 export const FOOTER_DISCLAIMER_TEXT = "Research tool, not investment advice.";

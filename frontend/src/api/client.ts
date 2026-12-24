@@ -1,5 +1,6 @@
 import type {
   AttributionResponse,
+  AuthStatusResponse,
   CostSensitivityResponse,
   EquityResponse,
   ErrorDetailResponse,
@@ -7,6 +8,8 @@ import type {
   FillsResponse,
   ForecastsResponse,
   HealthResponse,
+  LiveHealthResponse,
+  LiveMarketResponse,
   PaperStatusResponse,
   ParameterGridResponse,
   QualityAnomaliesResponse,
@@ -53,11 +56,12 @@ function buildQueryString(params: Record<string, string | number | null | undefi
   return encoded ? `?${encoded}` : "";
 }
 
-/** Strictly GET-only fetch wrapper against read-only dashboard_api. */
+/** Strictly GET-only fetch wrapper against read-only backend.api data routes. */
 async function getJson<T>(path: string): Promise<T> {
   const url = `${API_BASE}${path}`;
   const resp = await fetch(url, {
     method: "GET",
+    credentials: "same-origin",
     headers: { Accept: "application/json" },
   });
 
@@ -237,4 +241,45 @@ export const dashboardApi = {
     getJson<PaperStatusResponse>(
       `/runs/${encodeURIComponent(runId)}/paper/status${buildQueryString({ compare: compareRunId })}`,
     ),
+
+  authStatus: (): Promise<AuthStatusResponse> => getJson<AuthStatusResponse>("/auth/status"),
+
+  authLogin: async (token: string): Promise<AuthStatusResponse> => {
+    const resp = await fetch(`${API_BASE}/auth/login`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    if (!resp.ok) {
+      throw new ApiClientError(resp.status, {
+        error: `http_${resp.status}`,
+        message: resp.status === 401 ? "Invalid access token." : `Login failed (HTTP ${resp.status}).`,
+        details: {},
+      });
+    }
+    return (await resp.json()) as AuthStatusResponse;
+  },
+
+  authLogout: async (): Promise<AuthStatusResponse> => {
+    const resp = await fetch(`${API_BASE}/auth/logout`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    });
+    if (!resp.ok) {
+      throw new ApiClientError(resp.status, {
+        error: `http_${resp.status}`,
+        message: `Logout failed (HTTP ${resp.status}).`,
+        details: {},
+      });
+    }
+    return (await resp.json()) as AuthStatusResponse;
+  },
+
+  getLiveHealth: (): Promise<LiveHealthResponse> => getJson<LiveHealthResponse>("/live/health"),
+
+  getLiveMarket: (): Promise<LiveMarketResponse> => getJson<LiveMarketResponse>("/live/market"),
 };
+
+export const LIVE_SSE_URL = `${API_BASE}/live/stream`;

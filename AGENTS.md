@@ -41,7 +41,7 @@ Enforced by `tach.toml` and `tests/architecture/test_layer_dependencies.py`:
 ## Hard Boundaries & Safety
 
 - **Paper mode & data collection only:** No real order placement, modification, or cancellation code anywhere (`place_order`, `modify_order`, `cancel_order` are forbidden).
-- **Read-only API:** `backend/api/` exposes strictly `GET` endpoints.
+- **Read-only API:** `backend/api/` exposes strictly `GET` endpoints (only exception: `POST /auth/login` and `POST /auth/logout` to issue/clear the `HttpOnly` cookie for private SSE).
 - **No secrets in git:** Never commit, read, or print `.env`, `backend/collector/.env`, `C:\quat_data\secrets\*`, or `data/kotak_session.json`.
 - **External data root:** Local research data lives outside the repo at `QUAT_DATA_ROOT` (`C:\quat_data`). Do not change data paths or Parquet schemas without explicit approval.
 - **EC2 collector isolation:** Live collector runs on `ubuntu@3.7.73.143:~/ec2_collector/` (1 GB RAM, IST). Never deploy or restart during market hours (`09:10–15:47 IST`). Sync only `backend/collector/` with trailing slash via `rsync` (excluding `.env`, `.venv`, `data/`, `logs/`, `__pycache__/`).

@@ -58,12 +58,18 @@ def test_dashboard_api_is_isolated_and_get_only() -> None:
                 assert hit is None, f"{py_path} imports forbidden package {hit!r}"
 
     app = create_app()
+    allowed_auth_posts = {"/auth/login", "/auth/logout"}
     for route in app.routes:
         if isinstance(route, APIRoute):
             methods = (route.methods or set()) - {"HEAD", "OPTIONS"}
-            assert methods == {"GET"}, (
-                f"Route {route.path!r} exposes non-GET method(s): {sorted(methods)}"
-            )
+            if route.path in allowed_auth_posts:
+                assert methods == {"POST"}, (
+                    f"Auth route {route.path!r} must only allow POST, got {sorted(methods)}"
+                )
+            else:
+                assert methods == {"GET"}, (
+                    f"Route {route.path!r} exposes non-GET method(s): {sorted(methods)}"
+                )
 
 
 def _write_temp_runs_yaml(tmp_path: Path, fixtures_root: Path) -> Path:

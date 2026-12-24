@@ -66,14 +66,22 @@ _FORBIDDEN_FRONTEND_PATTERNS: tuple[tuple[str, str], ...] = (
 )
 
 
+_ALLOWED_AUTH_POST_ROUTES: frozenset[str] = frozenset({"/auth/login", "/auth/logout"})
+
+
 def assert_app_is_get_only(app: FastAPI) -> None:
-    """Fail loudly if any APIRoute exposes a method other than GET/HEAD/OPTIONS."""
+    """Fail if any non-auth APIRoute exposes a method other than GET/HEAD/OPTIONS."""
     for route in app.routes:
         if isinstance(route, APIRoute):
             methods = (route.methods or set()) - {"HEAD", "OPTIONS"}
-            assert methods == {"GET"}, (
-                f"Route {route.path!r} exposes forbidden non-GET method(s): {sorted(methods)}"
-            )
+            if route.path in _ALLOWED_AUTH_POST_ROUTES:
+                assert methods == {"POST"}, (
+                    f"Auth route {route.path!r} must expose only POST, got {sorted(methods)}"
+                )
+            else:
+                assert methods == {"GET"}, (
+                    f"Route {route.path!r} exposes forbidden non-GET method(s): {sorted(methods)}"
+                )
 
 
 def find_banned_ui_phrases(text: str, phrases: tuple[str, ...] = BANNED_UI_PHRASES) -> list[str]:
@@ -205,8 +213,17 @@ def test_frontend_static_readonly_and_no_broker_imports() -> None:
     violations: list[str] = []
     for path in files:
         content = path.read_text(encoding="utf-8")
+        # Allow POST strictly inside api/client.ts for HttpOnly cookie /auth/login & /auth/logout.
+        sanitized = content
+        if path.name == "client.ts" and path.parent.name == "api":
+            sanitized = re.sub(
+                r'fetch\(`\$\{API_BASE\}/auth/(login|logout)`[^)]*method:\s*"POST"',
+                "",
+                content,
+                flags=re.DOTALL,
+            )
         for pat, desc in _FORBIDDEN_FRONTEND_PATTERNS:
-            if re.search(pat, content, flags=re.IGNORECASE):
+            if re.search(pat, sanitized, flags=re.IGNORECASE):
                 violations.append(f"{path.relative_to(_ROOT)}: {desc} (/{pat}/)")
     assert not violations, "Read-only frontend violations:\n" + "\n".join(violations)
 

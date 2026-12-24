@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ApiClientError, dashboardApi, type DateFilterParams } from "./client";
+import { ApiClientError, LIVE_SSE_URL, dashboardApi, type DateFilterParams } from "./client";
+import type { LiveHealthResponse, LiveMarketResponse } from "./types";
 
 function shouldRetry(failureCount: number, error: unknown): boolean {
   if (error instanceof ApiClientError) {
@@ -229,4 +231,88 @@ export function usePaperStatusQuery(runId: string | null, compareRunId?: string 
     staleTime: 30_000,
     retry: shouldRetry,
   });
+}
+
+export function useAuthStatusQuery() {
+  return useQuery({
+    queryKey: ["auth-status"],
+    queryFn: () => dashboardApi.authStatus(),
+    staleTime: 10_000,
+    retry: false,
+  });
+}
+
+export type LiveStreamState = "connecting" | "live" | "reconnecting" | "disabled";
+
+export function useLiveCollectorStream(enabled: boolean) {
+  const [streamState, setStreamState] = useState<LiveStreamState>(
+    enabled ? "connecting" : "disabled",
+  );
+  const [health, setHealth] = useState<LiveHealthResponse | null>(null);
+  const [market, setMarket] = useState<LiveMarketResponse | null>(null);
+
+  useEffect(() => {
+    if (!enabled || typeof EventSource === "undefined") {
+      setStreamState("disabled");
+      return;
+    }
+
+    let closed = false;
+    let es: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+
+    const connect = () => {
+      if (closed) {
+        return;
+      }
+      setStreamState(attempt === 0 ? "connecting" : "reconnecting");
+      es = new EventSource(LIVE_SSE_URL, { withCredentials: true });
+      es.onopen = () => {
+        attempt = 0;
+        setStreamState("live");
+      };
+      es.addEventListener("health", (ev: MessageEvent<string>) => {
+        try {
+          setHealth(JSON.parse(ev.data) as LiveHealthResponse);
+          setStreamState("live");
+        } catch {
+          // Ignore malformed event frame.
+        }
+      });
+      es.addEventListener("market", (ev: MessageEvent<string>) => {
+        try {
+          setMarket(JSON.parse(ev.data) as LiveMarketResponse);
+        } catch {
+          // Ignore malformed event frame.
+        }
+      });
+      es.onerror = () => {
+        if (es) {
+          es.close();
+          es = null;
+        }
+        if (closed) {
+          return;
+        }
+        attempt += 1;
+        setStreamState("reconnecting");
+        const delayMs = Math.min(30_000, 1000 * Math.pow(2, Math.min(attempt, 5)));
+        retryTimer = setTimeout(connect, delayMs);
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+      }
+      if (es) {
+        es.close();
+      }
+    };
+  }, [enabled]);
+
+  return { streamState, health, market };
 }

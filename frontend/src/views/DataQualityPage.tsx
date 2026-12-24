@@ -9,6 +9,7 @@ import type { RunListItem } from "../api/types";
 import { ChartFrame } from "../components/ChartFrame";
 import { EChartFrame } from "../components/EChartFrame";
 import { ErrorPanel } from "../components/ErrorPanel";
+import { LiveHealthPanel } from "../components/LiveHealthPanel";
 import { MetricCard } from "../components/MetricCard";
 import { useDashboardStore } from "../store/useDashboardStore";
 import { resolveDateFilterForPreset } from "../utils/dateRange";
@@ -177,6 +178,8 @@ export function DataQualityPage({ activeRun }: DataQualityPageProps) {
           )}
         </div>
       </div>
+
+      <LiveHealthPanel />
 
       <div className="metric-grid">
         <MetricCard

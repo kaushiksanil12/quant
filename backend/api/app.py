@@ -6,15 +6,32 @@ from datetime import date
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
+from backend.api.auth import (
+    LiveAuthConfig,
+    clear_session_cookie,
+    is_request_authenticated,
+    require_live_auth,
+    set_session_cookie,
+    verify_login_token,
+)
 from backend.api.config import DEFAULT_RUNS_CONFIG_PATH, load_dashboard_config
 from backend.api.db import ParquetSchemaMismatchError
+from backend.api.live import (
+    DEFAULT_SSE_INTERVAL_SECONDS,
+    read_live_health,
+    read_live_market,
+    resolve_live_state_dir,
+    sse_live_events,
+)
 from backend.api.schemas import (
     FOOTER_DISCLAIMER,
     AttributionResponse,
+    AuthLoginRequest,
+    AuthStatusResponse,
     CostSensitivityResponse,
     EquityResponse,
     ErrorDetailResponse,
@@ -22,6 +39,8 @@ from backend.api.schemas import (
     FillsResponse,
     ForecastsResponse,
     HealthResponse,
+    LiveHealthResponse,
+    LiveMarketResponse,
     PaperStatusResponse,
     ParameterGridResponse,
     QualityAnomaliesResponse,
@@ -48,10 +67,14 @@ def create_app(
     *,
     config_path: Path = DEFAULT_RUNS_CONFIG_PATH,
     base_dir: Path | None = None,
+    live_state_dir: Path | None = None,
+    auth_config: LiveAuthConfig | None = None,
 ) -> FastAPI:
     """Create the configured read-only FastAPI research dashboard backend."""
     cfg, resolved_runs = load_dashboard_config(config_path, base_dir=base_dir)
     service = DashboardDataService(cfg, resolved_runs)
+    resolved_live_dir = resolve_live_state_dir(live_state_dir)
+    resolved_auth = auth_config if auth_config is not None else LiveAuthConfig.from_env()
 
     app = FastAPI(
         title="NSE NIFTY Quant Research Dashboard API (Read-Only)",
@@ -64,6 +87,8 @@ def create_app(
     )
     app.state.dashboard_service = service
     app.state.dashboard_config = cfg
+    app.state.live_state_dir = resolved_live_dir
+    app.state.live_auth_config = resolved_auth
 
     app.add_middleware(
         CORSMiddleware,
@@ -118,6 +143,67 @@ def create_app(
     def get_health() -> HealthResponse:
         """Return API health status and read-only disclaimer."""
         return HealthResponse()
+
+    @app.get("/auth/status", response_model=AuthStatusResponse, tags=["auth"])
+    def get_auth_status(request: Request) -> AuthStatusResponse:
+        """Report whether private live auth is enabled and the cookie is valid."""
+        return AuthStatusResponse(
+            auth_enabled=resolved_auth.enabled,
+            authenticated=is_request_authenticated(request, resolved_auth),
+        )
+
+    @app.post("/auth/login", response_model=AuthStatusResponse, tags=["auth"])
+    def post_auth_login(payload: AuthLoginRequest, response: Response) -> AuthStatusResponse:
+        """Validate access token and issue an HttpOnly cookie (for browser EventSource/SSE)."""
+        if not resolved_auth.enabled:
+            raise HTTPException(
+                status_code=503,
+                detail="Auth disabled: configure QUAT_API_AUTH_TOKEN.",
+            )
+        if not verify_login_token(payload.token, resolved_auth):
+            raise HTTPException(status_code=401, detail="Invalid access token.")
+        set_session_cookie(response, resolved_auth)
+        return AuthStatusResponse(auth_enabled=True, authenticated=True)
+
+    @app.post("/auth/logout", response_model=AuthStatusResponse, tags=["auth"])
+    def post_auth_logout(response: Response) -> AuthStatusResponse:
+        """Clear the HttpOnly session cookie."""
+        clear_session_cookie(response, resolved_auth)
+        return AuthStatusResponse(auth_enabled=resolved_auth.enabled, authenticated=False)
+
+    @app.get("/live/health", response_model=LiveHealthResponse, tags=["live"])
+    def get_live_health(request: Request) -> LiveHealthResponse:
+        """Return live collector, tailer, gap, quality, and EC2 resource health."""
+        require_live_auth(request, resolved_auth)
+        return read_live_health(resolved_live_dir)
+
+    @app.get("/live/market", response_model=LiveMarketResponse, tags=["live"])
+    def get_live_market(request: Request) -> LiveMarketResponse:
+        """Return latest spot, future, VIX, closed 5m spot bars, and option snapshot."""
+        require_live_auth(request, resolved_auth)
+        return read_live_market(resolved_live_dir)
+
+    @app.get("/live/stream", tags=["live"])
+    async def get_live_stream(
+        request: Request,
+        interval_seconds: Annotated[float, Query(ge=1.0, le=60.0)] = DEFAULT_SSE_INTERVAL_SECONDS,
+        max_events: Annotated[int | None, Query(ge=1, le=1000)] = None,
+    ) -> StreamingResponse:
+        """SSE stream pushing Stage 1 health and market snapshots (HttpOnly cookie auth)."""
+        require_live_auth(request, resolved_auth)
+        return StreamingResponse(
+            sse_live_events(
+                request,
+                resolved_live_dir,
+                interval_seconds=interval_seconds,
+                max_events=max_events,
+            ),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @app.get("/runs", response_model=RunListResponse, tags=["runs"])
     def list_runs() -> RunListResponse:
