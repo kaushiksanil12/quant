@@ -11,7 +11,7 @@ exclude = [
     "docs",
     "data",
     "artifacts",
-    "backend/collector",
+    "ml/collector",
 ]
 
 [[modules]]

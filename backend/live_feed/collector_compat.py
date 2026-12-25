@@ -1,7 +1,7 @@
-"""Read-only loader exposing pure parsing & schema helpers from ``backend/collector/collect.py``.
+"""Read-only loader exposing pure parsing & schema helpers from ``ml/collector/collect.py``.
 
-Never modifies ``backend/collector/``. Loads ``collect.py`` via ``importlib`` with
-``backend/collector`` temporarily on ``sys.path`` so standalone EC2 deployment stays intact.
+Never modifies ``ml/collector/``. Loads ``collect.py`` via ``importlib`` with
+``ml/collector`` temporarily on ``sys.path`` so standalone EC2 deployment stays intact.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import Any
 
 import polars as pl
 
-_COLLECTOR_DIR = Path(__file__).resolve().parent.parent / "collector"
+_COLLECTOR_DIR = Path(__file__).resolve().parent.parent.parent / "ml" / "collector"
 _COLLECT_PY = _COLLECTOR_DIR / "collect.py"
 
 

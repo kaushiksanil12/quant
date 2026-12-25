@@ -1,4 +1,4 @@
-"""Schema-identical live message parser reusing ``backend/collector/collect.py`` helpers.
+"""Schema-identical live message parser reusing ``ml/collector/collect.py`` helpers.
 
 Mirrors the collector's exact ``SFeedIndex`` and ``SFeedScrip`` normalization logic so live
 inference and archive Parquet rows match field-for-field, while recording receipt timestamp

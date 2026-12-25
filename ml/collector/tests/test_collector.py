@@ -1,4 +1,4 @@
-"""Unit tests for standalone backend/collector v2 (zero network, zero secrets)."""
+"""Unit tests for standalone ml/collector v2 (zero network, zero secrets)."""
 
 from __future__ import annotations
 

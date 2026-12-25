@@ -73,7 +73,7 @@ def test_layer_import_rules() -> None:
     for layer, allowed in _ALLOWED_INTERNAL_IMPORTS.items():
         layer_dir = REPO_ROOT / layer
         assert layer_dir.is_dir(), f"Missing layer directory: {layer}"
-        exclude = frozenset({"collector"}) if layer == "backend" else frozenset()
+        exclude = frozenset({"collector"}) if layer == "ml" else frozenset()
         py_files = _iter_python_files(layer_dir, exclude_dirs=exclude)
         assert py_files, f"No Python files found in layer: {layer}"
 
@@ -93,11 +93,11 @@ def test_layer_import_rules() -> None:
 
 
 def test_collector_is_strictly_standalone() -> None:
-    """backend/collector/ must stay 100% standalone for isolated EC2 deployment."""
-    collector_dir = REPO_ROOT / "backend" / "collector"
-    assert collector_dir.is_dir(), "Missing backend/collector directory"
+    """ml/collector/ must stay 100% standalone for isolated EC2 deployment."""
+    collector_dir = REPO_ROOT / "ml" / "collector"
+    assert collector_dir.is_dir(), "Missing ml/collector directory"
     py_files = _iter_python_files(collector_dir)
-    assert py_files, "No Python files found in backend/collector"
+    assert py_files, "No Python files found in ml/collector"
 
     violations: list[str] = []
     forbidden = _INTERNAL_TOP_LEVEL | _LEGACY_TOP_LEVEL
@@ -112,7 +112,7 @@ def test_collector_is_strictly_standalone() -> None:
             depth = len(py_file.parent.relative_to(collector_dir).parts)
             if node.level > depth:
                 violations.append(
-                    f"{rel}: relative import level {node.level} escapes backend/collector/"
+                    f"{rel}: relative import level {node.level} escapes ml/collector/"
                 )
 
     assert not violations, "Standalone collector violations:\n" + "\n".join(violations)

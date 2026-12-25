@@ -98,7 +98,7 @@ class LiveTailerConfig:
         raw_state = os.environ.get("LIVE_STATE_DIR", "").strip()
         raw_har_model = os.environ.get("HAR_RV_H1_MODEL_PATH", "").strip()
         if not raw_collector:
-            raw_collector = str(Path.cwd() / "backend" / "collector" / "data")
+            raw_collector = str(Path.cwd() / "ml" / "collector" / "data")
         if not raw_state:
             raw_state = str(Path.cwd() / "var" / "live_state")
         return cls(

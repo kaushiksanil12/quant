@@ -29,7 +29,6 @@ _PKG_DIR = _ROOT / "backend" / "api"
 _FORBIDDEN_IMPORT_PREFIXES: tuple[str, ...] = (
     "backend.broker",
     "backend.paper",
-    "backend.collector",
     "ml",
     "scripts",
 )

@@ -25,7 +25,7 @@ from backend.live_feed import (
 )
 
 IST = timezone(timedelta(hours=5, minutes=30), name="IST")
-_COLLECTOR_DIR = Path(__file__).resolve().parent.parent.parent / "backend" / "collector"
+_COLLECTOR_DIR = Path(__file__).resolve().parent.parent.parent / "ml" / "collector"
 _LIVE_FEED_DIR = Path(__file__).resolve().parent.parent.parent / "backend" / "live_feed"
 _PROBE_SCRIPT = (
     Path(__file__).resolve().parent.parent.parent / "scripts" / "probe_kotak_concurrent_ws.py"

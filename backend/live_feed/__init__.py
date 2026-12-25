@@ -1,7 +1,7 @@
 """Low-latency, read-only Kotak live feed service with exact replay (Part A, Step 1).
 
 Strictly paper/data-only: zero order placement, modification, or cancellation APIs.
-Reuses ``backend/collector/collect.py`` pure parsing/schema helpers read-only without
+Reuses ``ml/collector/collect.py`` pure parsing/schema helpers read-only without
 modifying or restarting the standalone archive collector.
 """
 
