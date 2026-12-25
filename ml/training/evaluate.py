@@ -89,6 +89,50 @@ def compute_rmse(y_true: npt.ArrayLike, y_pred: npt.ArrayLike) -> float:
     return float(np.sqrt(np.mean(err * err)))
 
 
+def compute_mae(y_true: npt.ArrayLike, y_pred: npt.ArrayLike) -> float:
+    """Compute Mean Absolute Error over finite paired observations."""
+    yt = np.asarray(y_true, dtype=np.float64)
+    yp = np.asarray(y_pred, dtype=np.float64)
+    if yt.shape != yp.shape or yt.ndim != 1:
+        raise ValueError("y_true and y_pred must be 1D arrays of equal shape.")
+    valid = np.isfinite(yt) & np.isfinite(yp)
+    if not np.any(valid):
+        return float("nan")
+    return float(np.mean(np.abs(yp[valid] - yt[valid])))
+
+
+def compute_bias(y_true: npt.ArrayLike, y_pred: npt.ArrayLike) -> float:
+    """Compute mean forecast bias ``mean(y_pred - y_true)`` over finite paired observations."""
+    yt = np.asarray(y_true, dtype=np.float64)
+    yp = np.asarray(y_pred, dtype=np.float64)
+    if yt.shape != yp.shape or yt.ndim != 1:
+        raise ValueError("y_true and y_pred must be 1D arrays of equal shape.")
+    valid = np.isfinite(yt) & np.isfinite(yp)
+    if not np.any(valid):
+        return float("nan")
+    return float(np.mean(yp[valid] - yt[valid]))
+
+
+def compute_qlike_variance(
+    var_true: npt.ArrayLike,
+    var_pred: npt.ArrayLike,
+    *,
+    min_var: float = _MIN_EVAL_VOL * _MIN_EVAL_VOL,
+) -> float:
+    """Compute Patton (2011) QLIKE directly on variance: ``mean(v/v_hat - ln(v/v_hat) - 1)``."""
+    vt = np.asarray(var_true, dtype=np.float64)
+    vp = np.asarray(var_pred, dtype=np.float64)
+    if vt.shape != vp.shape or vt.ndim != 1:
+        raise ValueError("var_true and var_pred must be 1D arrays of equal shape.")
+    valid = np.isfinite(vt) & np.isfinite(vp) & (vt > 0.0) & (vp > 0.0)
+    if not np.any(valid):
+        return float("nan")
+    safe_t = np.maximum(vt[valid], min_var)
+    safe_p = np.maximum(vp[valid], min_var)
+    ratio = safe_t / safe_p
+    return float(np.mean(ratio - np.log(ratio) - 1.0))
+
+
 def compute_qlike(
     y_true: npt.ArrayLike,
     y_pred: npt.ArrayLike,

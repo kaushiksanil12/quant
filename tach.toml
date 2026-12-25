@@ -73,5 +73,6 @@ depends_on = [
     "backend.broker.kotak",
     "backend.paper",
     "ml.evaluation.pipelines",
+    "ml.training",
     "backend.broker.spreads",
 ]
