@@ -2,7 +2,7 @@
 set -euo pipefail
 
 BASE_DIR="$(cd "$(dirname "$0")" && pwd)"
-chmod +x "${BASE_DIR}/start_daily.sh" "${BASE_DIR}/stop_daily.sh"
+chmod +x "${BASE_DIR}/start_daily.sh" "${BASE_DIR}/stop_daily.sh" "${BASE_DIR}/upload_to_s3.sh"
 
 MARKER_BEGIN="# BEGIN ec2_collector"
 MARKER_END="# END ec2_collector"
@@ -17,6 +17,8 @@ CRON_TZ=Asia/Kolkata
 10 9 * * 1-5 ${BASE_DIR}/start_daily.sh
 # Safety-net graceful stop at 15:47 IST Mon-Fri (collect.py also self-stops & writes quality_report.json)
 47 15 * * 1-5 ${BASE_DIR}/stop_daily.sh
+# Upload verified daily Parquet outputs to private S3 at 16:05 IST Mon-Fri (no-op if QUAT_S3_BUCKET unset)
+5 16 * * 1-5 ${BASE_DIR}/upload_to_s3.sh --prune-verified
 ${MARKER_END}
 EOF
 )"
