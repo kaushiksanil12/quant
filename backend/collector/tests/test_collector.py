@@ -395,3 +395,54 @@ def test_quality_report_pass_and_fail(tmp_path: Path) -> None:
     )
     assert fail_rep["status"] == "FAIL"
     assert any("missing_expected_symbols" in r for r in fail_rep["reasons"])
+
+
+def test_compact_day_merges_restarts_and_deletes_verified_parts(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 23, 10, 0, 0)
+    r1: dict[str, Any] = {k: None for k in collect.TICK_SCHEMA}
+    r1.update(
+        {
+            "schema_version": "v2",
+            "pricing_model_version": "black76_v1.0",
+            "risk_free_rate": 0.065,
+            "received_at_ist": now,
+            "received_at_ms": now,
+            "received_epoch_ms": int(now.timestamp() * 1000),
+            "exchange_time_ist": now,
+            "has_exchange_time": True,
+            "quote_age_ms": 100,
+            "is_stale": False,
+            "trade_date": date(2026, 12, 23),
+            "instrument_kind": "OPTION",
+            "exchange_segment": "nse_fo",
+            "instrument_token": "t1",
+            "trading_symbol": "NIFTY26DEC25000CE",
+            "expiry_date": date(2026, 12, 29),
+            "strike_price": 25000.0,
+            "option_type": "CE",
+            "lot_size": 65,
+            "ltp": 100.0,
+            "bid": 99.9,
+            "ask": 100.1,
+            "spread_pts": 0.2,
+            "full_spread_bps": 20.0,
+            "moneyness_pts": 0.0,
+            "iv": 0.12,
+            "greeks_status": "OK",
+            "sequence_no": 1,
+        }
+    )
+    parts_dir = tmp_path / "parts"
+    collect.flush_chunk([r1], parts_dir)
+    collect.compact_day(tmp_path, delete_parts_after_verify=True)
+    assert not parts_dir.exists()
+    assert pl.read_parquet(tmp_path / "ticks_v2.parquet").height == 1
+
+    # Simulated mid-day restart: new part flushed after previous compaction must merge, not drop.
+    r2 = dict(r1, sequence_no=2, received_epoch_ms=int(now.timestamp() * 1000) + 1000)
+    collect.flush_chunk([r2], parts_dir)
+    collect.compact_day(tmp_path, delete_parts_after_verify=True)
+    assert not parts_dir.exists()
+    merged = pl.read_parquet(tmp_path / "ticks_v2.parquet")
+    assert merged.height == 2
+    assert sorted(merged["sequence_no"].to_list()) == [1, 2]

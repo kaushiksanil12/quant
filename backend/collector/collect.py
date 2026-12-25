@@ -1009,16 +1009,56 @@ def flush_chunk(rows: list[dict[str, Any]], parts_dir: Path) -> Path | None:
     return final_path
 
 
-def compact_day(day_dir: Path) -> Path | None:
+def _count_parquet_rows_streaming(source: str) -> int:
+    return int(
+        pl.scan_parquet(source).select(pl.len().alias("n")).collect(engine="streaming")["n"][0]
+    )
+
+
+def compact_day(day_dir: Path, *, delete_parts_after_verify: bool = False) -> Path | None:
     parts_dir = day_dir / "parts"
-    if not parts_dir.exists() or not list(parts_dir.glob("part-*.parquet")):
+    part_files = (
+        sorted(p for p in parts_dir.glob("part-*.parquet") if p.is_file())
+        if parts_dir.exists()
+        else []
+    )
+    if not part_files:
         return None
     out_path = day_dir / "ticks_v2.parquet"
     tmp_path = out_path.with_suffix(".parquet.tmp")
-    pl.scan_parquet(str(parts_dir / "part-*.parquet")).sink_parquet(
-        str(tmp_path), compression="zstd"
-    )
+    parts_glob = str(parts_dir / "part-*.parquet")
+    existing_rows = _count_parquet_rows_streaming(str(out_path)) if out_path.exists() else 0
+    parts_rows = _count_parquet_rows_streaming(parts_glob)
+
+    parts_lf = pl.scan_parquet(parts_glob)
+    if out_path.exists() and existing_rows > 0:
+        combined_lf = pl.concat(
+            [pl.scan_parquet(str(out_path)), parts_lf],
+            how="diagonal_relaxed",
+        )
+    else:
+        combined_lf = parts_lf
+    combined_lf.sink_parquet(str(tmp_path), compression="zstd")
     tmp_path.replace(out_path)
+
+    if delete_parts_after_verify:
+        expected_rows = existing_rows + parts_rows
+        actual_rows = _count_parquet_rows_streaming(str(out_path))
+        if actual_rows > 0 and actual_rows == expected_rows:
+            for p in part_files:
+                with contextlib.suppress(OSError):
+                    p.unlink()
+            for tmp_part in parts_dir.glob("*.tmp"):
+                with contextlib.suppress(OSError):
+                    tmp_part.unlink()
+            with contextlib.suppress(OSError):
+                parts_dir.rmdir()
+        else:
+            logging.getLogger("ec2_collector").critical(
+                "Keeping parts/ because compacted row count mismatch: actual=%d expected=%d",
+                actual_rows,
+                expected_rows,
+            )
     return out_path
 
 
@@ -1542,7 +1582,9 @@ async def _stream_with_supervisor(
             await asyncio.to_thread(flush_chunk, buffer.copy(), parts_dir)
             buffer.clear()
             total_saved += n
-        compacted = await asyncio.to_thread(compact_day, day_dir)
+        compacted = await asyncio.to_thread(
+            compact_day, day_dir, delete_parts_after_verify=True
+        )
         expected_syms = [c.trading_symbol for c in contracts_map.values()]
         report = await asyncio.to_thread(
             generate_quality_report, day_dir, expected_symbols=expected_syms
