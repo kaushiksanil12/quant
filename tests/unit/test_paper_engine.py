@@ -1,0 +1,229 @@
+"""Unit tests for single-position restart-safe PaperOrderEngine (Part A, Step 2)."""
+
+from __future__ import annotations
+
+import ast
+from datetime import date, datetime
+from pathlib import Path
+
+from backend.paper.paper_engine import (
+    EntryCandidate,
+    OptionQuoteTick,
+    PaperEngineConfig,
+    PaperOrderEngine,
+    simulate_sequential_paper_trades,
+)
+
+TD = date(2026, 12, 24)
+EXP = date(2026, 12, 29)
+
+
+def _cand(
+    hh: int,
+    mm: int,
+    sym: str = "NIFTY26DEC25500CE",
+    opt_type: str = "CE",
+    *,
+    bid: float = 100.0,
+    ask: float = 100.3,
+    ev: float = 120.0,
+    is_stale: bool = False,
+) -> EntryCandidate:
+    return EntryCandidate(
+        timestamp_ist=datetime(2026, 12, 24, hh, mm, 0),
+        trade_date=TD,
+        trading_symbol=sym,
+        option_type="CE" if opt_type == "CE" else "PE",
+        expiry_date=EXP,
+        strike_price=25500.0,
+        lot_size=65,
+        bid=bid,
+        ask=ask,
+        expected_ev_base_inr=ev,
+        is_stale=is_stale,
+    )
+
+
+def _tick(
+    hh: int,
+    mm: int,
+    ss: int = 0,
+    sym: str = "NIFTY26DEC25500CE",
+    *,
+    bid: float = 100.0,
+    ask: float = 100.3,
+    is_stale: bool = False,
+) -> OptionQuoteTick:
+    return OptionQuoteTick(
+        timestamp_ist=datetime(2026, 12, 24, hh, mm, ss),
+        trading_symbol=sym,
+        bid=bid,
+        ask=ask,
+        is_stale=is_stale,
+    )
+
+
+def test_confirmation_bars_and_single_position_lock(tmp_path: Path) -> None:
+    cfg = PaperEngineConfig(
+        state_dir=tmp_path,
+        confirmation_bars=2,
+        max_spread_bps=50.0,
+        post_exit_cooldown_sec=120,
+    )
+    eng = PaperOrderEngine(cfg)
+
+    # First positive bar awaits confirmation (no entry on single spike).
+    r1 = eng.evaluate_entry(_cand(9, 45), datetime(2026, 12, 24, 9, 45))
+    assert r1["action"] == "SKIP"
+    assert r1["reason"] == "awaiting_confirmation:1/2"
+    assert not eng.has_open_position
+
+    # Symbol switch resets streak to 1.
+    r_sw = eng.evaluate_entry(
+        _cand(9, 46, sym="NIFTY26DEC25500PE", opt_type="PE"),
+        datetime(2026, 12, 24, 9, 46),
+    )
+    assert r_sw["reason"] == "awaiting_confirmation:1/2"
+
+    # Second consecutive bar on same symbol opens the position.
+    r2 = eng.evaluate_entry(
+        _cand(9, 47, sym="NIFTY26DEC25500PE", opt_type="PE", bid=100.0, ask=100.4),
+        datetime(2026, 12, 24, 9, 47),
+    )
+    assert r2["action"] == "ENTER"
+    assert eng.has_open_position
+
+    # Single-position lock blocks any second entry while open.
+    r3 = eng.evaluate_entry(_cand(9, 48, sym="NIFTY26DEC25500CE"), datetime(2026, 12, 24, 9, 48))
+    assert r3["action"] == "HOLD"
+    assert r3["reason"] == "position_already_open"
+
+    # Target hit (+30% on bid vs entry ask 100.4 -> 130.52).
+    closed = eng.on_quote_tick(_tick(9, 55, sym="NIFTY26DEC25500PE", bid=131.0, ask=131.5))
+    assert closed is not None
+    assert closed["exit_reason"] == "TARGET"
+    assert closed["net_pnl_base_inr"] > closed["net_pnl_stress_inr"]
+    assert abs((closed["costs_stress_inr"] - closed["costs_base_inr"]) - 47.20) < 0.05
+    assert not eng.has_open_position
+
+    # Post-exit cooldown blocks immediate re-entry.
+    rc = eng.evaluate_entry(_cand(9, 56), datetime(2026, 12, 24, 9, 56))
+    assert rc["action"] == "SKIP"
+    assert rc["reason"] == "cooldown_active"
+
+
+def test_spread_gate_and_stop_cooldown(tmp_path: Path) -> None:
+    cfg = PaperEngineConfig(
+        state_dir=tmp_path,
+        confirmation_bars=1,
+        max_spread_bps=40.0,
+        post_stop_cooldown_sec=300,
+    )
+    eng = PaperOrderEngine(cfg)
+
+    # Wide spread (~198 bps) rejected.
+    r_wide = eng.evaluate_entry(_cand(10, 0, bid=100.0, ask=102.0), datetime(2026, 12, 24, 10, 0))
+    assert r_wide["action"] == "SKIP"
+    assert r_wide["reason"].startswith("spread_too_wide:")
+
+    # Clean quote enters.
+    assert (
+        eng.evaluate_entry(_cand(10, 1, bid=100.0, ask=100.2), datetime(2026, 12, 24, 10, 1))[
+            "action"
+        ]
+        == "ENTER"
+    )
+    # -12% stop hit (100.2 * 0.88 = 88.176).
+    closed = eng.on_quote_tick(_tick(10, 5, bid=88.0, ask=88.3))
+    assert closed is not None and closed["exit_reason"] == "STOP"
+
+    # 5-minute post-stop cooldown blocks at 10:09, allows at 10:10.
+    assert (
+        eng.evaluate_entry(_cand(10, 9), datetime(2026, 12, 24, 10, 9))["reason"]
+        == "cooldown_active"
+    )
+    assert (
+        eng.evaluate_entry(_cand(10, 10), datetime(2026, 12, 24, 10, 10))["action"] == "ENTER"
+    )
+
+
+def test_degraded_feed_marks_and_exits_on_first_valid_bid_after_recovery(tmp_path: Path) -> None:
+    cfg = PaperEngineConfig(state_dir=tmp_path, confirmation_bars=1)
+    eng = PaperOrderEngine(cfg)
+    assert eng.evaluate_entry(_cand(11, 0, bid=100.0, ask=100.2), datetime(2026, 12, 24, 11, 0))[
+        "action"
+    ] == "ENTER"
+
+    # Feed lost while holding -> mark degraded, reject new entries.
+    eng.mark_feed_lost(datetime(2026, 12, 24, 11, 2, 0), reason="ws_disconnect")
+    assert eng.state.open_position is not None
+    assert eng.state.open_position["degraded_feed"] is True
+
+    # Recover at 11:04:10 -> stale tick ignored, first valid bid exits with delay logged.
+    eng.mark_feed_recovered(datetime(2026, 12, 24, 11, 4, 10))
+    assert eng.on_quote_tick(_tick(11, 4, 11, bid=99.0, is_stale=True)) is None
+
+    closed = eng.on_quote_tick(_tick(11, 4, 15, bid=98.5, ask=98.9))
+    assert closed is not None
+    assert closed["exit_reason"] == "DEGRADED_FEED_RECOVERY"
+    assert closed["degraded_feed"] is True
+    assert closed["recovery_exit_delay_ms"] == 135_000.0
+
+
+def test_restart_preserves_open_position_and_daily_limits(tmp_path: Path) -> None:
+    cfg = PaperEngineConfig(
+        state_dir=tmp_path,
+        confirmation_bars=1,
+        daily_max_trades=1,
+        post_exit_cooldown_sec=0,
+    )
+    eng1 = PaperOrderEngine(cfg)
+    assert eng1.evaluate_entry(_cand(12, 0, bid=100.0, ask=100.2), datetime(2026, 12, 24, 12, 0))[
+        "action"
+    ] == "ENTER"
+
+    # Simulated restart creates a brand new instance pointing to same state_dir.
+    eng2 = PaperOrderEngine(cfg)
+    assert eng2.has_open_position
+    assert eng2.state.daily_trade_count == 1
+
+    # Timeout exit at 12:30 (30m hold).
+    closed = eng2.on_quote_tick(_tick(12, 30, bid=102.0, ask=102.3))
+    assert closed is not None and closed["exit_reason"] == "TIMEOUT"
+
+    # Another restart on the SAME day must still enforce daily_max_trades=1.
+    eng3 = PaperOrderEngine(cfg)
+    assert eng3.state.daily_trade_count == 1
+    r_lim = eng3.evaluate_entry(_cand(12, 35), datetime(2026, 12, 24, 12, 35))
+    assert r_lim["action"] == "SKIP"
+    assert r_lim["reason"] == "daily_max_trades_reached"
+
+
+def test_session_cutoff_exit_and_sequential_replay(tmp_path: Path) -> None:
+    cfg = PaperEngineConfig(
+        state_dir=tmp_path,
+        confirmation_bars=2,
+        session_exit_cutoff_ist="15:10",
+        last_entry_cutoff_ist="15:05",
+    )
+    cands = [_cand(15, 0, bid=100.0, ask=100.2), _cand(15, 1, bid=100.0, ask=100.2)]
+    ticks = [_tick(15, 10, 0, bid=104.0, ask=104.4)]
+    trades = simulate_sequential_paper_trades(candidates=cands, ticks=ticks, config=cfg)
+    assert len(trades) == 1
+    assert trades[0]["exit_reason"] == "SESSION_CUTOFF"
+
+
+def test_paper_engine_has_zero_order_placement_apis() -> None:
+    src_path = (
+        Path(__file__).resolve().parent.parent.parent / "backend" / "paper" / "paper_engine.py"
+    )
+    text = src_path.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    forbidden = {"place_order", "modify_order", "cancel_order"}
+    found = [
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and node.attr in forbidden
+    ]
+    assert not found, f"Forbidden broker order calls found: {found}"
+    assert not any(tok in text for tok in forbidden)
