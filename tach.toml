@@ -43,6 +43,10 @@ path = "backend.broker.kotak"
 depends_on = ["core.contracts"]
 
 [[modules]]
+path = "backend.live_feed"
+depends_on = []
+
+[[modules]]
 path = "backend.api"
 depends_on = ["core.contracts"]
 
@@ -71,6 +75,7 @@ depends_on = [
 path = "scripts"
 depends_on = [
     "backend.broker.kotak",
+    "backend.live_feed",
     "backend.paper",
     "ml.evaluation.pipelines",
     "ml.training",

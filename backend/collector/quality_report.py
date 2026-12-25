@@ -9,10 +9,73 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Sequence
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
 import polars as pl
+
+
+def _parse_hhmm(raw: str) -> time:
+    hh, mm = raw.strip().split(":", 1)
+    return time(int(hh), int(mm))
+
+
+def _infer_session_date(day_dir: Path, raw_first_ts: Any) -> date | None:
+    name = day_dir.name
+    if name.startswith("date="):
+        try:
+            return date.fromisoformat(name.split("=", 1)[1])
+        except ValueError:
+            pass
+    if isinstance(raw_first_ts, datetime):
+        return raw_first_ts.date()
+    return None
+
+
+def _clip_gaps_to_window(
+    gaps: Sequence[dict[str, Any]],
+    *,
+    session_start: datetime | None,
+    session_end: datetime | None,
+) -> tuple[list[dict[str, Any]], float]:
+    clipped: list[dict[str, Any]] = []
+    total_sec = 0.0
+    for g in gaps:
+        raw_s = g.get("gap_start_ist")
+        raw_e = g.get("gap_end_ist")
+        if session_start is None or session_end is None or not raw_s or not raw_e:
+            dur_s = max(0.0, float(g.get("duration_ms", 0.0)) / 1000.0)
+            if dur_s > 0.0:
+                total_sec += dur_s
+                clipped.append(
+                    {
+                        "gap_start_ist": str(raw_s or ""),
+                        "gap_end_ist": str(raw_e or ""),
+                        "clipped_duration_seconds": round(dur_s, 3),
+                        "reason": str(g.get("reason") or "unknown"),
+                    }
+                )
+            continue
+        try:
+            gs = datetime.fromisoformat(str(raw_s).replace("Z", "+00:00")).replace(tzinfo=None)
+            ge = datetime.fromisoformat(str(raw_e).replace("Z", "+00:00")).replace(tzinfo=None)
+        except ValueError:
+            continue
+        cs = max(gs, session_start)
+        ce = min(ge, session_end)
+        if ce > cs:
+            dur_s = (ce - cs).total_seconds()
+            total_sec += dur_s
+            clipped.append(
+                {
+                    "gap_start_ist": cs.isoformat(),
+                    "gap_end_ist": ce.isoformat(),
+                    "clipped_duration_seconds": round(dur_s, 3),
+                    "reason": str(g.get("reason") or "unknown"),
+                }
+            )
+    return clipped, round(total_sec, 3)
 
 
 def _load_gaps(gaps_path: Path) -> list[dict[str, Any]]:
@@ -76,8 +139,15 @@ def generate_quality_report(
     max_crossed_quotes: int = 0,
     min_iv_solve_rate: float = 0.90,
     max_total_gap_seconds: float = 120.0,
+    session_open_ist: str = "09:15",
+    session_close_ist: str = "15:45",
 ) -> dict[str, Any]:
-    """Build and write quality_report.json inside ``day_dir`` with minimal RAM usage."""
+    """Build and write quality_report.json inside ``day_dir`` with minimal RAM usage.
+
+    Judges gaps, stale rate, crossed/zero quotes, IV solve rate, and spreads strictly
+    within ``[session_open_ist, session_close_ist]`` IST, clipping gaps at both ends.
+    Never modifies raw tick or gap files.
+    """
     ticks_file = day_dir / "ticks_v2.parquet"
     if not ticks_file.exists():
         ticks_file = day_dir / "ticks.parquet"
@@ -96,9 +166,33 @@ def generate_quality_report(
         (day_dir / "quality_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
 
-    lf = pl.scan_parquet(source)
-    schema = lf.collect_schema()
+    raw_lf = pl.scan_parquet(source)
+    schema = raw_lf.collect_schema()
     cols = set(schema.names())
+
+    raw_meta = (
+        raw_lf.select(
+            [
+                pl.len().alias("raw_total_rows"),
+                pl.col("received_at_ist").min().alias("raw_first_ts"),
+            ]
+        )
+        .collect(engine="streaming")
+        .to_dicts()[0]
+    )
+    raw_total_rows = int(raw_meta["raw_total_rows"] or 0)
+    session_date = _infer_session_date(day_dir, raw_meta.get("raw_first_ts"))
+    session_start: datetime | None = None
+    session_end: datetime | None = None
+    if session_date is not None:
+        session_start = datetime.combine(session_date, _parse_hhmm(session_open_ist))
+        session_end = datetime.combine(session_date, _parse_hhmm(session_close_ist))
+        lf = raw_lf.filter(
+            (pl.col("received_at_ist") >= session_start)
+            & (pl.col("received_at_ist") <= session_end)
+        )
+    else:
+        lf = raw_lf
 
     # 1. Basic counts & timestamps (column-pruned, low RAM)
     basic_aggs = [
@@ -185,8 +279,12 @@ def generate_quality_report(
         else {"count": 0}
     )
 
-    gaps = _load_gaps(day_dir / "gaps.jsonl")
-    total_gap_sec = round(sum(float(g.get("duration_ms", 0.0)) for g in gaps) / 1000.0, 3)
+    raw_gaps = _load_gaps(day_dir / "gaps.jsonl")
+    clipped_gaps, total_gap_sec = _clip_gaps_to_window(
+        raw_gaps,
+        session_start=session_start,
+        session_end=session_end,
+    )
 
     reasons: list[str] = []
     if total_rows == 0:
@@ -206,13 +304,17 @@ def generate_quality_report(
         "status": "PASS" if not reasons else "FAIL",
         "reasons": reasons,
         "schema_version": schema_version,
+        "market_window_ist": f"{session_open_ist}-{session_close_ist}",
+        "raw_total_rows": raw_total_rows,
         "total_rows": total_rows,
         "unique_symbols": len(observed_symbols),
         "rows_by_kind": by_kind,
         "first_received_ist": str(basic.get("first_ts")),
         "last_received_ist": str(basic.get("last_ts")),
-        "gap_count": len(gaps),
+        "raw_gap_count": len(raw_gaps),
+        "gap_count": len(clipped_gaps),
         "total_gap_seconds": total_gap_sec,
+        "clipped_gaps": clipped_gaps,
         "missing_expected_symbols": missing_symbols,
         "crossed_quotes": crossed,
         "zero_bid_quotes": zero_bid,
@@ -239,8 +341,14 @@ def generate_quality_report(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate daily quality report JSON.")
     parser.add_argument("--day-dir", required=True, help="Path to schema=v2/date=YYYY-MM-DD dir")
+    parser.add_argument("--open-ist", default="09:15", help="Market open HH:MM IST")
+    parser.add_argument("--close-ist", default="15:45", help="Market close HH:MM IST")
     args = parser.parse_args()
-    rep = generate_quality_report(Path(args.day_dir))
+    rep = generate_quality_report(
+        Path(args.day_dir),
+        session_open_ist=args.open_ist,
+        session_close_ist=args.close_ist,
+    )
     print(json.dumps(rep, indent=2))
     return 0 if rep["status"] == "PASS" else 1
 

@@ -446,3 +446,97 @@ def test_compact_day_merges_restarts_and_deletes_verified_parts(tmp_path: Path) 
     merged = pl.read_parquet(tmp_path / "ticks_v2.parquet")
     assert merged.height == 2
     assert sorted(merged["sequence_no"].to_list()) == [1, 2]
+
+
+def test_quality_report_clips_dec24_gaps_and_filters_market_hours(tmp_path: Path) -> None:
+    day_dir = tmp_path / "date=2026-12-24"
+    day_dir.mkdir(parents=True, exist_ok=True)
+
+    def _mk_row(
+        ts: datetime, *, bid: float, ask: float, is_stale: bool, seq: int
+    ) -> dict[str, Any]:
+        r: dict[str, Any] = {k: None for k in collect.TICK_SCHEMA}
+        r.update(
+            {
+                "schema_version": "v2",
+                "pricing_model_version": "black76_v1.0",
+                "risk_free_rate": 0.065,
+                "received_at_ist": ts,
+                "received_at_ms": ts,
+                "received_epoch_ms": int(ts.timestamp() * 1000),
+                "exchange_time_ist": ts,
+                "has_exchange_time": True,
+                "quote_age_ms": 100,
+                "is_stale": is_stale,
+                "trade_date": date(2026, 12, 24),
+                "instrument_kind": "OPTION",
+                "exchange_segment": "nse_fo",
+                "instrument_token": "t1",
+                "trading_symbol": "NIFTY26DEC25500CE",
+                "expiry_date": date(2026, 12, 29),
+                "strike_price": 25500.0,
+                "option_type": "CE",
+                "lot_size": 65,
+                "ltp": 100.0,
+                "bid": bid,
+                "ask": ask,
+                "spread_pts": round(ask - bid, 4) if ask >= bid > 0 else 0.0,
+                "full_spread_bps": 20.0 if ask >= bid > 0 else None,
+                "moneyness_pts": 0.0,
+                "iv": 0.11,
+                "greeks_status": "OK",
+                "sequence_no": seq,
+            }
+        )
+        return r
+
+    rows = [
+        # Pre-open bad/stale row (must be ignored by market-hours metrics!)
+        _mk_row(datetime(2026, 12, 24, 9, 12, 0), bid=0.0, ask=0.0, is_stale=True, seq=1),
+        # Valid in-market row
+        _mk_row(datetime(2026, 12, 24, 10, 0, 0), bid=99.9, ask=100.1, is_stale=False, seq=2),
+        # Post-close bad/stale row (must be ignored!)
+        _mk_row(datetime(2026, 12, 24, 15, 47, 0), bid=0.0, ask=0.0, is_stale=True, seq=3),
+    ]
+    collect.flush_chunk(rows, day_dir / "parts")
+    collect.compact_day(day_dir)
+
+    # Exact two gaps from 2026-12-24 capture
+    gaps_path = day_dir / "gaps.jsonl"
+    gaps_text = "\n".join(
+        [
+            json.dumps(
+                {
+                    "gap_start_ist": "2026-12-24T09:10:14.042382",
+                    "gap_end_ist": "2026-12-24T09:15:00.058621",
+                    "duration_ms": 286016,
+                    "reason": "tick_silence",
+                }
+            ),
+            json.dumps(
+                {
+                    "gap_start_ist": "2026-12-24T15:45:00.953209",
+                    "gap_end_ist": "2026-12-24T15:49:05.431165",
+                    "duration_ms": 244478,
+                    "reason": "tick_silence",
+                }
+            ),
+        ]
+    )
+    gaps_path.write_text(gaps_text + "\n", encoding="utf-8")
+    raw_gaps_before = gaps_path.read_bytes()
+
+    rep = quality_report.generate_quality_report(day_dir, expected_symbols=["NIFTY26DEC25500CE"])
+    assert rep["status"] == "PASS"
+    assert rep["raw_total_rows"] == 3
+    assert rep["total_rows"] == 1
+    assert rep["zero_bid_quotes"] == 0
+    assert rep["zero_ask_quotes"] == 0
+    assert rep["stale_count"] == 0
+    assert rep["raw_gap_count"] == 2
+    assert rep["gap_count"] == 1
+    assert rep["total_gap_seconds"] == 0.059
+    assert rep["clipped_gaps"][0]["gap_start_ist"] == "2026-12-24T09:15:00"
+    assert rep["clipped_gaps"][0]["gap_end_ist"] == "2026-12-24T09:15:00.058621"
+    # Raw gaps file untouched
+    assert gaps_path.read_bytes() == raw_gaps_before
