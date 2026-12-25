@@ -24,6 +24,7 @@ from ml.data_processing.intraday_v2_dataset import (
 )
 from ml.data_processing.intraday_v2_features import (
     BASELINE_FEATURE_NAMES,
+    CANDIDATE_FEATURE_NAMES,
     compute_intraday_v2_features_at,
     trading_days_between,
 )
@@ -300,9 +301,57 @@ def test_intraday_v2_features_strict_no_lookahead() -> None:
 
     f_base = _run_on(base)
     f_pert = _run_on(pert)
-    for feat in BASELINE_FEATURE_NAMES:
+    for feat in (*BASELINE_FEATURE_NAMES, *CANDIDATE_FEATURE_NAMES):
         assert f_base[feat] == f_pert[feat], f"Look-ahead leak in {feat}!"
     assert f_base["trading_days_to_expiry"] == 2
+    assert f_base["india_vix_level"] == 13.0
+    assert f_base["basis_pts"] == 40.0
+    assert f_base["spread_bps"] is not None and f_base["spread_bps"] > 0.0
+
+
+def test_late_session_start_nulls_opening_momentum() -> None:
+    td = date(2026, 12, 24)
+    late_start = datetime(2026, 12, 24, 12, 53, 0)
+    dec_dt = datetime(2026, 12, 24, 13, 45, 0)
+    spot_ts = np.array(
+        [
+            int(np.datetime64(late_start, "ns").astype("int64")),
+            int(np.datetime64(dec_dt, "ns").astype("int64")),
+        ]
+    )
+    feats = compute_intraday_v2_features_at(
+        decision_time_ist=dec_dt,
+        trade_date=td,
+        expiry_date=date(2026, 12, 29),
+        spot_ts_ns=spot_ts,
+        spot_ltp=np.array([25000.0, 25100.0]),
+        fut_ts_ns=np.empty(0, dtype="int64"),
+        fut_ltp=np.empty(0, dtype=np.float64),
+        fut_vol=np.empty(0, dtype=np.float64),
+        opt_window_df=pl.DataFrame({"received_at_ist": pl.Series([], dtype=pl.Datetime("us"))}),
+        opt_latest_row=None,
+        holidays=load_holidays(),
+    )
+    assert feats["opening_momentum_30m"] is None
+    assert feats["opening_momentum_30m_reason"] == "late_session_start"
+
+
+def test_require_quality_pass_skips_failed_day(tmp_path: Path) -> None:
+    td = date(2026, 12, 24)
+    day_dir = tmp_path / "date=2026-12-24"
+    day_dir.mkdir()
+    ticks_path = day_dir / "ticks_v2.parquet"
+    _make_minimal_v2_ticks(td).write_parquet(ticks_path)
+    (day_dir / "quality_report.json").write_text('{"status": "FAIL"}', encoding="utf-8")
+    try:
+        build_intraday_v2_dataset(
+            ticks_paths=[ticks_path],
+            output_dir=tmp_path / "out",
+            cfg=DatasetBuilderConfig(require_quality_pass=True),
+        )
+        raise AssertionError("Expected ValueError when all days fail QA")
+    except ValueError as exc:
+        assert "No valid decision rows" in str(exc)
 
 
 def test_end_to_end_dataset_builder_ce_pe_and_dual_brokerage(tmp_path: Path) -> None:

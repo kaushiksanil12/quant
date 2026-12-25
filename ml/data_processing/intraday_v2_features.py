@@ -42,7 +42,15 @@ BASELINE_FEATURE_NAMES: tuple[str, ...] = (
     "session_time_bucket",
     "trading_days_to_expiry",
 )
+CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
+    "iv_change_5m",
+    "india_vix_level",
+    "basis_pts",
+    "oi_change_5m",
+    "spread_bps",
+)
 OPEN_MIN_IST = 9 * 60 + 15  # 09:15 IST
+MAX_OPEN_START_DELAY_MIN = 5  # Require first spot tick by 09:20 IST for opening_momentum_30m
 
 
 def trading_days_between(
@@ -201,11 +209,14 @@ def compute_intraday_v2_features_at(
     opt_window_df: pl.DataFrame,
     opt_latest_row: dict[str, Any] | None,
     holidays: dict[date, str],
+    vix_ts_ns: np.ndarray | None = None,
+    vix_ltp: np.ndarray | None = None,
     ofi_window_minutes: int = 5,
     ofi_levels: int = 3,
     min_open_delay_minutes: int = 30,
+    max_open_start_delay_minutes: int = MAX_OPEN_START_DELAY_MIN,
 ) -> dict[str, Any]:
-    """Compute all 8 ``intraday_v2`` features strictly using data received by ``decision_time_ist``.
+    """Compute 8 baseline + 5 candidate ``intraday_v2`` features strictly <= ``decision_time_ist``.
 
     Shared pure builder for offline training dataset generation and live inference parity.
     Caller may pass full-session sorted arrays for speed; every lookup uses ``side="right"``
@@ -214,6 +225,7 @@ def compute_intraday_v2_features_at(
     dec_ns = int(np.datetime64(decision_time_ist, "ns").astype("int64"))
     open_dt = datetime.combine(trade_date, datetime.min.time()) + timedelta(hours=9, minutes=15)
     open_ns = int(np.datetime64(open_dt, "ns").astype("int64"))
+    max_open_ns = open_ns + max_open_start_delay_minutes * 60 * 1_000_000_000
     elapsed_min = (dec_ns - open_ns) / 60_000_000_000.0
 
     # Strictly causal slice for spot
@@ -221,16 +233,22 @@ def compute_intraday_v2_features_at(
     spot_open_pos = int(np.searchsorted(spot_ts_ns, open_ns, side="left"))
     spot_end_pos = int(np.searchsorted(spot_ts_ns, dec_ns, side="right"))
     spot_open: float | None = None
+    late_session_start = False
     if spot_open_pos < spot_end_pos:
-        val = float(spot_ltp[spot_open_pos])
-        if isfinite(val) and val > 0.0:
-            spot_open = val
+        if int(spot_ts_ns[spot_open_pos]) > max_open_ns:
+            late_session_start = True
+        else:
+            val = float(spot_ltp[spot_open_pos])
+            if isfinite(val) and val > 0.0:
+                spot_open = val
 
     # 1. opening_momentum_30m
     opening_mom: float | None = None
     opening_mom_reason: str | None = None
     if elapsed_min < min_open_delay_minutes:
         opening_mom_reason = "before_30m_open"
+    elif late_session_start:
+        opening_mom_reason = "late_session_start"
     elif spot_curr is None or spot_open is None:
         opening_mom_reason = "missing_spot_open_or_current"
     else:
@@ -288,6 +306,90 @@ def compute_intraday_v2_features_at(
     # 8. trading_days_to_expiry (dated market calendar)
     tdte = trading_days_between(trade_date, expiry_date, holidays=holidays)
 
+    # ---- 5 Candidate features (computed & logged; NOT used by baseline model) ----
+    opt_5m_ago_df = opt_window_df.filter(
+        pl.col("received_at_ist") <= decision_time_ist - timedelta(minutes=5)
+    ).sort("received_at_ist")
+    opt_5m_ago_row = (
+        opt_5m_ago_df.tail(1).to_dicts()[0] if opt_5m_ago_df.height > 0 else None
+    )
+
+    # C1. iv_change_5m (exact CE/PE contract)
+    iv_change_5m: float | None = None
+    iv_change_5m_reason: str | None = None
+    curr_iv = opt_latest_row.get("iv") if opt_latest_row is not None else None
+    prev_iv = opt_5m_ago_row.get("iv") if opt_5m_ago_row is not None else None
+    if (
+        isinstance(curr_iv, (int, float))
+        and isinstance(prev_iv, (int, float))
+        and isfinite(float(curr_iv))
+        and isfinite(float(prev_iv))
+        and float(curr_iv) > 0.0
+        and float(prev_iv) > 0.0
+    ):
+        iv_change_5m = float(curr_iv) - float(prev_iv)
+    else:
+        iv_change_5m_reason = "missing_option_iv_or_5m_lookback"
+
+    # C2. india_vix_level (latest valid VIX <= decision_time_ist)
+    india_vix_level: float | None = None
+    india_vix_level_reason: str | None = None
+    if vix_ts_ns is not None and vix_ltp is not None and vix_ts_ns.size > 0:
+        india_vix_level = _lookup_price_at_or_before(vix_ts_ns, vix_ltp, dec_ns)
+    if india_vix_level is None and opt_latest_row is not None:
+        raw_vix = opt_latest_row.get("india_vix_at_tick")
+        if isinstance(raw_vix, (int, float)) and isfinite(float(raw_vix)) and float(raw_vix) > 0.0:
+            india_vix_level = float(raw_vix)
+    if india_vix_level is None:
+        india_vix_level_reason = "missing_india_vix"
+
+    # C3. basis_pts (latest futures LTP - spot LTP <= decision_time_ist)
+    basis_pts: float | None = None
+    basis_pts_reason: str | None = None
+    fut_curr = _lookup_price_at_or_before(fut_ts_ns, fut_ltp, dec_ns)
+    if fut_curr is not None and spot_curr is not None:
+        basis_pts = fut_curr - spot_curr
+    elif opt_latest_row is not None:
+        raw_basis = opt_latest_row.get("basis_pts")
+        if isinstance(raw_basis, (int, float)) and isfinite(float(raw_basis)):
+            basis_pts = float(raw_basis)
+    if basis_pts is None:
+        basis_pts_reason = "missing_futures_or_spot"
+
+    # C4. oi_change_5m (exact CE/PE contract OI delta over last 5m)
+    oi_change_5m: float | None = None
+    oi_change_5m_reason: str | None = None
+    curr_oi = opt_latest_row.get("open_interest") if opt_latest_row is not None else None
+    prev_oi = opt_5m_ago_row.get("open_interest") if opt_5m_ago_row is not None else None
+    if (
+        isinstance(curr_oi, (int, float))
+        and isinstance(prev_oi, (int, float))
+        and isfinite(float(curr_oi))
+        and isfinite(float(prev_oi))
+    ):
+        oi_change_5m = float(curr_oi) - float(prev_oi)
+    else:
+        oi_change_5m_reason = "missing_option_oi_or_5m_lookback"
+
+    # C5. spread_bps (exact CE/PE contract L1 spread in bps)
+    spread_bps: float | None = None
+    spread_bps_reason: str | None = None
+    if opt_latest_row is not None:
+        bid = opt_latest_row.get("bid")
+        ask = opt_latest_row.get("ask")
+        if (
+            isinstance(bid, (int, float))
+            and isinstance(ask, (int, float))
+            and isfinite(float(bid))
+            and isfinite(float(ask))
+            and float(bid) > 0.0
+            and float(ask) >= float(bid)
+        ):
+            mid = 0.5 * (float(bid) + float(ask))
+            spread_bps = ((float(ask) - float(bid)) / mid) * 10_000.0
+    if spread_bps is None:
+        spread_bps_reason = "missing_valid_bid_ask"
+
     return {
         "feature_version": FEATURE_VERSION,
         "opening_momentum_30m": opening_mom,
@@ -304,4 +406,14 @@ def compute_intraday_v2_features_at(
         "book_pressure_reason": bp_reason,
         "session_time_bucket": bucket,
         "trading_days_to_expiry": tdte,
+        "iv_change_5m": iv_change_5m,
+        "iv_change_5m_reason": iv_change_5m_reason,
+        "india_vix_level": india_vix_level,
+        "india_vix_level_reason": india_vix_level_reason,
+        "basis_pts": basis_pts,
+        "basis_pts_reason": basis_pts_reason,
+        "oi_change_5m": oi_change_5m,
+        "oi_change_5m_reason": oi_change_5m_reason,
+        "spread_bps": spread_bps,
+        "spread_bps_reason": spread_bps_reason,
     }

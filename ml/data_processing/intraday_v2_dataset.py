@@ -32,6 +32,7 @@ import yaml
 from core.contracts.paths import CONFIGS_DOMAIN_DIR
 from ml.data_processing.intraday_v2_features import (
     BASELINE_FEATURE_NAMES,
+    CANDIDATE_FEATURE_NAMES,
     FEATURE_VERSION,
     compute_intraday_v2_features_at,
 )
@@ -83,6 +84,7 @@ class DatasetBuilderConfig:
     ofi_levels: int = 3
     min_open_delay_minutes: int = 30
     max_entry_wait_sec: float = 30.0
+    require_quality_pass: bool = False
     costs_yaml_path: Path = DEFAULT_INTRADAY_COSTS_YAML
     holidays_csv_path: Path = DEFAULT_HOLIDAYS_CSV
 
@@ -301,6 +303,18 @@ def build_dataset_for_day(
     holidays: dict[date, str],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Build causal ``intraday_v2`` CE/PE decision rows for a single cleaned ``ticks_v2`` file."""
+    if cfg.require_quality_pass:
+        qa_path = ticks_path.parent / "quality_report.json"
+        if not qa_path.exists():
+            return [], {"ticks_path": str(ticks_path), "rows": 0, "skipped_reason": "missing_qa"}
+        qa = json.loads(qa_path.read_text(encoding="utf-8"))
+        if str(qa.get("status")) != "PASS":
+            return [], {
+                "ticks_path": str(ticks_path),
+                "rows": 0,
+                "skipped_reason": f"qa_{qa.get('status')}",
+            }
+
     validate_kotak_v2_schema(ticks_path)
     cols_needed = [
         "received_at_ist",
@@ -317,6 +331,10 @@ def build_dataset_for_day(
         "ask",
         "book_pressure",
         "volume",
+        "open_interest",
+        "iv",
+        "india_vix_at_tick",
+        "basis_pts",
         "bid_p1",
         "bid_q1",
         "ask_p1",
@@ -366,11 +384,24 @@ def build_dataset_for_day(
     fut_df = df.filter(
         (pl.col("instrument_kind") == "FUTURE") & (pl.col("ltp") > 0.0) & (~pl.col("is_stale"))
     ).sort("received_at_ist")
+    vix_df = df.filter(
+        (pl.col("instrument_kind") == "VIX") & (pl.col("ltp") > 0.0) & (~pl.col("is_stale"))
+    ).sort("received_at_ist")
     if spot_df.is_empty():
         return [], {"trade_date": td.isoformat(), "rows": 0, "skipped_reason": "no_spot_ticks"}
 
     spot_ts_ns = _to_ns_array(spot_df["received_at_ist"])
     spot_ltp = spot_df["ltp"].to_numpy().astype(np.float64)
+    vix_ts_ns = (
+        _to_ns_array(vix_df["received_at_ist"])
+        if not vix_df.is_empty()
+        else np.empty(0, dtype="int64")
+    )
+    vix_ltp = (
+        vix_df["ltp"].to_numpy().astype(np.float64)
+        if not vix_df.is_empty()
+        else np.empty(0, dtype=np.float64)
+    )
     fut_ts_ns = (
         _to_ns_array(fut_df["received_at_ist"])
         if not fut_df.is_empty()
@@ -481,6 +512,8 @@ def build_dataset_for_day(
                 opt_window_df=opt_win,
                 opt_latest_row=opt_latest,
                 holidays=holidays,
+                vix_ts_ns=vix_ts_ns,
+                vix_ltp=vix_ltp,
                 ofi_window_minutes=cfg.ofi_window_minutes,
                 ofi_levels=cfg.ofi_levels,
                 min_open_delay_minutes=cfg.min_open_delay_minutes,
@@ -610,6 +643,16 @@ def build_intraday_v2_dataset(
         "order_flow_imbalance_reason": pl.String(),
         "book_pressure": pl.Float64(),
         "book_pressure_reason": pl.String(),
+        "iv_change_5m": pl.Float64(),
+        "iv_change_5m_reason": pl.String(),
+        "india_vix_level": pl.Float64(),
+        "india_vix_level_reason": pl.String(),
+        "basis_pts": pl.Float64(),
+        "basis_pts_reason": pl.String(),
+        "oi_change_5m": pl.Float64(),
+        "oi_change_5m_reason": pl.String(),
+        "spread_bps": pl.Float64(),
+        "spread_bps_reason": pl.String(),
     }
     df = pl.DataFrame(
         all_rows, infer_schema_length=None, schema_overrides=schema_overrides
@@ -622,7 +665,7 @@ def build_intraday_v2_dataset(
 
     null_rates = {
         feat: round(float(df[feat].null_count()) / float(df.height), 4)
-        for feat in BASELINE_FEATURE_NAMES
+        for feat in (*BASELINE_FEATURE_NAMES, *CANDIDATE_FEATURE_NAMES)
     }
     by_opt_type: dict[str, dict[str, Any]] = {}
     for ot in ("CE", "PE"):
@@ -648,6 +691,7 @@ def build_intraday_v2_dataset(
     manifest = {
         "feature_version": FEATURE_VERSION,
         "features": list(BASELINE_FEATURE_NAMES),
+        "candidate_features": list(CANDIDATE_FEATURE_NAMES),
         "rows": int(df.height),
         "unique_dates": int(df["trade_date"].n_unique()),
         "effective_sample_size": round(n_eff, 2),
@@ -698,6 +742,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--entry-latency-ms", type=int, default=250)
     parser.add_argument("--exit-latency-ms", type=int, default=250)
     parser.add_argument("--strike-band-pts", type=float, default=0.0)
+    parser.add_argument(
+        "--require-quality-pass",
+        action="store_true",
+        help="Skip days whose sibling quality_report.json status is not PASS.",
+    )
     args = parser.parse_args(argv)
 
     paths = sorted(args.ticks_dir.rglob("ticks_v2.parquet"))
@@ -713,6 +762,7 @@ def main(argv: list[str] | None = None) -> int:
         entry_latency_ms=args.entry_latency_ms,
         exit_latency_ms=args.exit_latency_ms,
         strike_band_pts=args.strike_band_pts,
+        require_quality_pass=args.require_quality_pass,
     )
     ds_path, manifest = build_intraday_v2_dataset(
         ticks_paths=paths, output_dir=args.output_dir, cfg=cfg
