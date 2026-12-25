@@ -1,0 +1,42 @@
+# Verified NSE Equity Options Cost Schedule for intraday_v2 (Stage 2+)
+# Kept separate from configs/domain/costs.yaml so legacy backtests reproduce identically.
+#
+# Verified regulatory & exchange sources (checked 2026-12-25):
+#   - NSE options exchange txn charge: 0.03503% (NSE/FA/64232, True-to-Label eff. 2024-10-01)
+#     + IPFT 0.00050% (Rs 50/crore) = 0.03553% of premium turnover per side.
+#   - STT (Union Budget 2026, eff. 2026-04-01): 0.15% on option sell premium;
+#     0.15% on exercised intrinsic value. Zero STT on buy entry.
+#   - SEBI turnover fee: 0.0001% (Rs 10/crore) per side on premium turnover.
+#   - Stamp duty (Indian Stamp Act): 0.003% on buy premium only.
+#   - GST: 18% on (brokerage + exchange_txn_charges + sebi_turnover_fee).
+#   - Brokerage scenarios computed on EVERY run and EVERY row:
+#       * base   : Rs 0 per executed order (e.g. zero-brokerage API plan)
+#       * stress : Rs 20 per executed order (standard flat discount-broker tariff)
+
+schema_version: "1.0.0"
+
+versions:
+  - version: "v4-verified-2026-nse-ttl-ipft"
+    effective_from: 2026-04-01
+    effective_to: null
+    is_placeholder: false
+    notes: >-
+      Verified post-Budget-2026 STT (0.15%) and NSE True-to-Label + IPFT option txn
+      charge (0.03503% + 0.00050% = 0.03553%). Always report both Rs 0 base and Rs 20 stress
+      brokerage. Execution already crosses ask entry / bid exit with latency.
+    gst_rate: 0.18
+    gst_applicable_components:
+      - "brokerage"
+      - "exchange_txn_charges"
+      - "sebi_turnover_fee"
+    options:
+      stt_sell_premium_rate: 0.001500
+      stt_exercise_intrinsic_rate: 0.001500
+      exchange_txn_base_rate: 0.0003503
+      ipft_rate: 0.0000050
+      exchange_txn_premium_rate: 0.0003553
+      sebi_turnover_rate: 0.0000010
+      stamp_duty_buy_premium_rate: 0.0000300
+      brokerage_scenarios:
+        base_flat_per_order_inr: 0.0
+        stress_flat_per_order_inr: 20.0
