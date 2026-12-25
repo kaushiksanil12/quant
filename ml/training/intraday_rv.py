@@ -81,9 +81,15 @@ def build_daily_rv_from_1min(
     candles_1m: pl.DataFrame,
     *,
     min_1m_bars: int = 200,
+    max_flat_ratio: float = 0.50,
     min_variance_floor: float = 1e-10,
 ) -> DailyRvBuildResult:
-    """Build daily 1m/5m intraday, overnight, and total RV table from 1-min candles."""
+    """Build daily 1m/5m intraday, overnight, and total RV table from 1-min candles.
+
+    Filters strictly to regular market hours, drops truncated days (< ``min_1m_bars``),
+    and drops forward-filled special sessions (e.g. Muhurat/DR mock days with
+    ``flat_bar_ratio > max_flat_ratio``).
+    """
     required = {"timestamp_ist", "trade_date", "open", "close"}
     missing = sorted(required - set(candles_1m.columns))
     if missing:
@@ -121,14 +127,40 @@ def build_daily_rv_from_1min(
     )
     session_rows = int(session.height)
 
-    # Identify and drop partial sessions below min_1m_bars (e.g. Diwali Muhurat).
-    day_counts = session.group_by("trade_date").agg(pl.len().cast(pl.Int32).alias("n_1m_bars"))
-    dropped_df = day_counts.filter(pl.col("n_1m_bars") < min_1m_bars).sort("trade_date")
+    # Identify and drop partial or predominantly flat special sessions (e.g. Muhurat / DR mock).
+    has_hl = "high" in session.columns and "low" in session.columns
+    flat_expr = (
+        (
+            (pl.col("open") == pl.col("high"))
+            & (pl.col("high") == pl.col("low"))
+            & (pl.col("low") == pl.col("close"))
+        )
+        if has_hl
+        else (pl.col("open") == pl.col("close"))
+    )
+    day_stats = (
+        session.group_by("trade_date")
+        .agg(
+            pl.len().cast(pl.Int32).alias("n_1m_bars"),
+            flat_expr.sum().cast(pl.Int32).alias("n_flat_bars"),
+        )
+        .with_columns((pl.col("n_flat_bars") / pl.col("n_1m_bars")).alias("flat_ratio"))
+    )
+    dropped_df = day_stats.filter(
+        (pl.col("n_1m_bars") < min_1m_bars) | (pl.col("flat_ratio") > max_flat_ratio)
+    ).sort("trade_date")
     dropped_sessions = [
-        {"trade_date": r["trade_date"].isoformat(), "n_1m_bars": int(r["n_1m_bars"])}
+        {
+            "trade_date": r["trade_date"].isoformat(),
+            "n_1m_bars": int(r["n_1m_bars"]),
+            "flat_ratio": round(float(r["flat_ratio"]), 4),
+            "reason": "low_bar_count" if int(r["n_1m_bars"]) < min_1m_bars else "high_flat_ratio",
+        }
         for r in dropped_df.to_dicts()
     ]
-    valid_days = day_counts.filter(pl.col("n_1m_bars") >= min_1m_bars).select("trade_date")
+    valid_days = day_stats.filter(
+        (pl.col("n_1m_bars") >= min_1m_bars) & (pl.col("flat_ratio") <= max_flat_ratio)
+    ).select("trade_date")
     session = session.join(valid_days, on="trade_date", how="inner").sort(
         ["trade_date", "timestamp_ist"]
     )

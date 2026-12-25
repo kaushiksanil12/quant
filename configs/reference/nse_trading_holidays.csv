@@ -1,5 +1,11 @@
-# PLACEHOLDER NSE F&O CLEARING & TRADING HOLIDAY CALENDAR (2015+)
-# TODO: Download and verify the complete multi-year official NSE F&O holiday list (including unscheduled closures and special Muhurat sessions).
+# NSE F&O CLEARING & TRADING HOLIDAY CALENDAR
+# - 2015-2021: PLACEHOLDER entries (Jan 26 only; TODO verify if backtesting pre-2022).
+# - 2022-2026: Verified against official NSE Equity & Derivatives holiday circulars,
+#   including unscheduled/rescheduled closures (2023-06-29 Bakri Id shift,
+#   2024-01-22 Ram Mandir Pran Pratishtha, 2024-05-20 Lok Sabha Mumbai,
+#   2024-11-20 Maharashtra Assembly, 2026-01-15 BMC/Municipal elections).
+# - Special Saturday DR live session (NOT a holiday): 2024-05-18 (Sat, 373 1m bars).
+# - Muhurat weekday closures (1-hr special evening session): 2022-10-24, 2024-11-01, 2025-10-21.
 holiday_date,holiday_name,segment,is_placeholder,source_note
 2015-01-26,PLACEHOLDER_REPUBLIC_DAY,FO,true,PLACEHOLDER - TODO: Replace with verified 2015 NSE F&O holiday calendar
 2016-01-26,PLACEHOLDER_REPUBLIC_DAY,FO,true,PLACEHOLDER - TODO: Replace with verified 2016 NSE F&O holiday calendar
@@ -8,10 +14,78 @@ holiday_date,holiday_name,segment,is_placeholder,source_note
 2019-01-26,PLACEHOLDER_REPUBLIC_DAY,FO,true,PLACEHOLDER - TODO: Replace with verified 2019 NSE F&O holiday calendar
 2020-01-01,PLACEHOLDER_NEW_YEAR_OR_EXCHANGE_CHECK,FO,true,PLACEHOLDER - TODO: Replace with verified 2020 NSE F&O holiday calendar
 2021-01-26,PLACEHOLDER_REPUBLIC_DAY,FO,true,PLACEHOLDER - TODO: Replace with verified 2021 NSE F&O holiday calendar
-2022-01-26,PLACEHOLDER_REPUBLIC_DAY,FO,true,PLACEHOLDER - TODO: Replace with verified 2022 NSE F&O holiday calendar
-2023-01-26,PLACEHOLDER_REPUBLIC_DAY,FO,true,PLACEHOLDER - TODO: Replace with verified 2023 NSE F&O holiday calendar
-2024-01-26,PLACEHOLDER_REPUBLIC_DAY,FO,true,PLACEHOLDER - TODO: Replace with verified 2024 NSE F&O holiday calendar
-2024-08-15,PLACEHOLDER_INDEPENDENCE_DAY,FO,true,PLACEHOLDER - TODO: Replace with verified 2024 NSE F&O holiday calendar
-2024-10-02,PLACEHOLDER_GANDHI_JAYANTI,FO,true,PLACEHOLDER - TODO: Replace with verified 2024 NSE F&O holiday calendar
-2025-01-26,PLACEHOLDER_REPUBLIC_DAY,FO,true,PLACEHOLDER - TODO: Replace with verified 2025 NSE F&O holiday calendar
-2026-01-26,PLACEHOLDER_REPUBLIC_DAY,FO,true,PLACEHOLDER - TODO: Replace with verified 2026 NSE F&O holiday calendar
+2022-01-26,REPUBLIC_DAY,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-03-01,MAHASHIVRATRI,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-03-18,HOLI,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-04-14,AMBEDKAR_JAYANTI_MAHAVIR_JAYANTI,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-04-15,GOOD_FRIDAY,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-05-03,ID_UL_FITR,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-08-09,MUHARRAM,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-08-15,INDEPENDENCE_DAY,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-08-31,GANESH_CHATURTHI,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-10-05,DUSSEHRA,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-10-24,DIWALI_LAXMI_PUJAN_MUHURAT,FO,false,NSE/CMTR/50560 (1h Muhurat evening session)
+2022-10-26,DIWALI_BALIPRATIPADA,FO,false,NSE/CMTR/50560 (2022 circular)
+2022-11-08,GURU_NANAK_JAYANTI,FO,false,NSE/CMTR/50560 (2022 circular)
+2023-01-26,REPUBLIC_DAY,FO,false,NSE 2023 holiday circular
+2023-03-07,HOLI,FO,false,NSE 2023 holiday circular
+2023-03-30,RAM_NAVAMI,FO,false,NSE 2023 holiday circular
+2023-04-04,MAHAVIR_JAYANTI,FO,false,NSE 2023 holiday circular
+2023-04-07,GOOD_FRIDAY,FO,false,NSE 2023 holiday circular
+2023-04-14,AMBEDKAR_JAYANTI,FO,false,NSE 2023 holiday circular
+2023-05-01,MAHARASHTRA_DAY,FO,false,NSE 2023 holiday circular
+2023-06-29,BAKRI_ID,FO,false,NSE revised circular (shifted from 2023-06-28 to 2023-06-29)
+2023-08-15,INDEPENDENCE_DAY,FO,false,NSE 2023 holiday circular
+2023-09-19,GANESH_CHATURTHI,FO,false,NSE 2023 holiday circular
+2023-10-02,GANDHI_JAYANTI,FO,false,NSE 2023 holiday circular
+2023-10-24,DUSSEHRA,FO,false,NSE 2023 holiday circular
+2023-11-14,DIWALI_BALIPRATIPADA,FO,false,NSE 2023 holiday circular
+2023-11-27,GURU_NANAK_JAYANTI,FO,false,NSE 2023 holiday circular
+2023-12-25,CHRISTMAS,FO,false,NSE 2023 holiday circular
+2024-01-22,RAM_MANDIR_PRAN_PRATISHTHA,FO,false,NSE unscheduled public holiday circular
+2024-01-26,REPUBLIC_DAY,FO,false,NSE 2024 holiday circular
+2024-03-08,MAHASHIVRATRI,FO,false,NSE 2024 holiday circular
+2024-03-25,HOLI,FO,false,NSE 2024 holiday circular
+2024-03-29,GOOD_FRIDAY,FO,false,NSE 2024 holiday circular
+2024-04-11,ID_UL_FITR,FO,false,NSE 2024 holiday circular
+2024-04-17,RAM_NAVAMI,FO,false,NSE 2024 holiday circular
+2024-05-01,MAHARASHTRA_DAY,FO,false,NSE 2024 holiday circular
+2024-05-20,LOK_SABHA_ELECTIONS_MUMBAI,FO,false,NSE election holiday circular
+2024-06-17,BAKRI_ID,FO,false,NSE 2024 holiday circular
+2024-07-17,MUHARRAM,FO,false,NSE 2024 holiday circular
+2024-08-15,INDEPENDENCE_DAY,FO,false,NSE 2024 holiday circular
+2024-10-02,GANDHI_JAYANTI,FO,false,NSE 2024 holiday circular
+2024-11-01,DIWALI_LAXMI_PUJAN_MUHURAT,FO,false,NSE 2024 holiday circular (1h Muhurat evening session)
+2024-11-15,GURU_NANAK_JAYANTI,FO,false,NSE 2024 holiday circular
+2024-11-20,MAHARASHTRA_ASSEMBLY_ELECTIONS,FO,false,NSE election holiday circular
+2024-12-25,CHRISTMAS,FO,false,NSE 2024 holiday circular
+2025-02-26,MAHASHIVRATRI,FO,false,NSE 2025 holiday circular
+2025-03-14,HOLI,FO,false,NSE 2025 holiday circular
+2025-03-31,ID_UL_FITR,FO,false,NSE 2025 holiday circular
+2025-04-10,MAHAVIR_JAYANTI,FO,false,NSE 2025 holiday circular
+2025-04-14,AMBEDKAR_JAYANTI,FO,false,NSE 2025 holiday circular
+2025-04-18,GOOD_FRIDAY,FO,false,NSE 2025 holiday circular
+2025-05-01,MAHARASHTRA_DAY,FO,false,NSE 2025 holiday circular
+2025-08-15,INDEPENDENCE_DAY,FO,false,NSE 2025 holiday circular
+2025-08-27,GANESH_CHATURTHI,FO,false,NSE 2025 holiday circular
+2025-10-02,GANDHI_JAYANTI_DUSSEHRA,FO,false,NSE 2025 holiday circular
+2025-10-21,DIWALI_LAXMI_PUJAN_MUHURAT,FO,false,NSE 2025 holiday circular (1h Muhurat evening session)
+2025-10-22,DIWALI_BALIPRATIPADA,FO,false,NSE 2025 holiday circular
+2025-11-05,GURU_NANAK_JAYANTI,FO,false,NSE 2025 holiday circular
+2025-12-25,CHRISTMAS,FO,false,NSE 2025 holiday circular
+2026-01-15,MUNICIPAL_CORPORATION_ELECTIONS_MH,FO,false,NSE municipal election holiday circular
+2026-01-26,REPUBLIC_DAY,FO,false,NSE 2026 holiday circular
+2026-03-03,HOLI,FO,false,NSE 2026 holiday circular
+2026-03-26,RAM_NAVAMI,FO,false,NSE 2026 holiday circular
+2026-03-31,MAHAVIR_JAYANTI,FO,false,NSE 2026 holiday circular
+2026-04-03,GOOD_FRIDAY,FO,false,NSE 2026 holiday circular
+2026-04-14,AMBEDKAR_JAYANTI,FO,false,NSE 2026 holiday circular
+2026-05-01,MAHARASHTRA_DAY,FO,false,NSE 2026 holiday circular
+2026-05-28,BAKRI_ID,FO,false,NSE 2026 holiday circular
+2026-06-26,MUHARRAM,FO,false,NSE 2026 holiday circular
+2026-09-14,GANESH_CHATURTHI,FO,false,NSE 2026 holiday circular
+2026-10-02,GANDHI_JAYANTI,FO,false,NSE 2026 holiday circular
+2026-10-20,DUSSEHRA,FO,false,NSE 2026 holiday circular
+2026-11-10,DIWALI_BALIPRATIPADA,FO,false,NSE 2026 holiday circular
+2026-11-24,GURU_NANAK_JAYANTI,FO,false,NSE 2026 holiday circular
+2026-12-25,CHRISTMAS,FO,false,NSE 2026 holiday circular

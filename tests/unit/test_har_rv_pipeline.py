@@ -100,7 +100,10 @@ def test_build_daily_rv_drops_partial_sessions() -> None:
         ]
     )
     res = build_daily_rv_from_1min(pl.concat([df, extra]), min_1m_bars=20)
-    assert res.dropped_sessions == [{"trade_date": "2024-01-10", "n_1m_bars": 10}]
+    assert len(res.dropped_sessions) == 1
+    assert res.dropped_sessions[0]["trade_date"] == "2024-01-10"
+    assert res.dropped_sessions[0]["n_1m_bars"] == 10
+    assert res.dropped_sessions[0]["reason"] == "low_bar_count"
     assert muhurat not in res.daily_table.get_column("trade_date").to_list()
 
 

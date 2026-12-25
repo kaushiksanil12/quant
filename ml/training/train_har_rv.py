@@ -55,7 +55,7 @@ class HarRvStage1Config:
     weekly_lag: int = 5
     monthly_lag: int = 22
     horizon_days: int = 1
-    initial_train_days: int = 252
+    initial_train_days: int = 273  # 252 valid rows after 21-day lag warmup
     test_window_days: int = 21
     step_days: int = 21
     ridge_alpha: float = 0.0
@@ -427,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Stage 1: Train 1m & 5m log HAR-RV models.")
     parser.add_argument("--candles-1m", type=Path, default=default_candles)
     parser.add_argument("--models-root", type=Path, default=default_models)
-    parser.add_argument("--initial-train-days", type=int, default=252)
+    parser.add_argument("--initial-train-days", type=int, default=273)
     parser.add_argument("--test-window-days", type=int, default=21)
     parser.add_argument("--step-days", type=int, default=21)
     parser.add_argument("--min-1m-bars", type=int, default=200)
