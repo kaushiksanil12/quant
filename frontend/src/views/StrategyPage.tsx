@@ -169,7 +169,7 @@ export function StrategyPage({ activeRun }: StrategyPageProps) {
       {
         id: "spot_line",
         label: "Nifty spot",
-        color: "#e4eaf2",
+        color: "#eef0f2",
         lineWidth: 2,
         data: equityPoints
           .filter((p) => p.underlying_spot !== null)
@@ -203,7 +203,7 @@ export function StrategyPage({ activeRun }: StrategyPageProps) {
       out.push({
         id: "atm_iv",
         label: "ATM IV (%)",
-        color: "#5b9cf5",
+        color: "#6ca6e8",
         lineWidth: 2,
         data: atm,
         formatValue: (v) => formatPct(v, { decimals: 2 }),
@@ -234,7 +234,7 @@ export function StrategyPage({ activeRun }: StrategyPageProps) {
       out.push({
         id: "rv_21d",
         label: "RV 21d (%)",
-        color: "#e08d38",
+        color: "#e3913b",
         lineWidth: 1,
         data: rv21,
         formatValue: (v) => formatPct(v, { decimals: 2 }),
@@ -244,7 +244,7 @@ export function StrategyPage({ activeRun }: StrategyPageProps) {
       out.push({
         id: "har_fc",
         label: "HAR-RV fcst (date MADE)",
-        color: "#c4a0f5",
+        color: "#a894e6",
         lineWidth: 2,
         data: madeForecasts.map((f) => ({ time: f.time, value: f.value * 100 })),
         formatValue: (v) => formatPct(v, { decimals: 2 }),
@@ -267,7 +267,7 @@ export function StrategyPage({ activeRun }: StrategyPageProps) {
       out.push({
         id: "iv_rank",
         label: "IV Rank",
-        color: "#5b9cf5",
+        color: "#6ca6e8",
         lineWidth: 2,
         data: ivr,
         formatValue: (v) => v.toFixed(1),
@@ -300,7 +300,7 @@ export function StrategyPage({ activeRun }: StrategyPageProps) {
       out.push({
         id: "margin_util",
         label: "Margin util (%)",
-        color: "#e08d38",
+        color: "#e3913b",
         lineWidth: 2,
         data: marginUtil,
         formatValue: (v) => formatPct(v, { decimals: 1 }),
@@ -310,7 +310,7 @@ export function StrategyPage({ activeRun }: StrategyPageProps) {
       out.push({
         id: "net_delta",
         label: "Net delta (lots)",
-        color: "#5b9cf5",
+        color: "#6ca6e8",
         lineWidth: 1,
         data: netDelta,
         formatValue: (v) => formatRatio(v, 2),
@@ -641,7 +641,7 @@ export function StrategyPage({ activeRun }: StrategyPageProps) {
             horizontalLines={[
               {
                 value: ivRankThreshold,
-                color: "#e08d38",
+                color: "#e3913b",
                 label: `Entry ${ivRankThreshold}`,
                 dashed: true,
               },

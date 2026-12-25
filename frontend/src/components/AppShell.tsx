@@ -10,20 +10,23 @@ export interface NavItemConfig {
   id: DashboardViewId;
   label: string;
   shortcut: string;
+  group: "Live desk" | "Research" | "Operations";
 }
 
+const NAV_GROUPS: readonly NavItemConfig["group"][] = ["Live desk", "Research", "Operations"];
+
 const NAV_ITEMS: readonly NavItemConfig[] = [
-  { id: "overview", label: "Overview", shortcut: "1" },
-  { id: "live", label: "Live market", shortcut: "L" },
-  { id: "strategy", label: "Strategy chart", shortcut: "2" },
-  { id: "volatility", label: "Volatility", shortcut: "3" },
-  { id: "equity", label: "Equity & risk", shortcut: "4" },
-  { id: "trades", label: "Trade inspector", shortcut: "5" },
-  { id: "attribution", label: "Attribution", shortcut: "6" },
-  { id: "structure", label: "Market structure", shortcut: "7" },
-  { id: "robustness", label: "Robustness", shortcut: "8" },
-  { id: "quality", label: "Data quality", shortcut: "9" },
-  { id: "paper", label: "Paper trading", shortcut: "0" },
+  { id: "live", label: "Live market", shortcut: "L", group: "Live desk" },
+  { id: "overview", label: "Overview", shortcut: "1", group: "Research" },
+  { id: "strategy", label: "Strategy chart", shortcut: "2", group: "Research" },
+  { id: "volatility", label: "Volatility", shortcut: "3", group: "Research" },
+  { id: "equity", label: "Equity & risk", shortcut: "4", group: "Research" },
+  { id: "trades", label: "Trade inspector", shortcut: "5", group: "Research" },
+  { id: "attribution", label: "Attribution", shortcut: "6", group: "Research" },
+  { id: "structure", label: "Market structure", shortcut: "7", group: "Research" },
+  { id: "robustness", label: "Robustness", shortcut: "8", group: "Research" },
+  { id: "quality", label: "Data quality", shortcut: "9", group: "Operations" },
+  { id: "paper", label: "Paper trading", shortcut: "0", group: "Operations" },
 ];
 
 export interface AppShellProps {
@@ -104,7 +107,10 @@ export function AppShell({
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true" />
-          <span>NIFTY Research Terminal</span>
+          <span className="brand-name">
+            <span className="brand-wordmark">QUAT</span>
+            <span className="brand-sub">NIFTY Terminal</span>
+          </span>
           <span className="pill pill-readonly">READ-ONLY</span>
           {activeRun?.kind === "paper" && <span className="pill pill-paper">PAPER</span>}
         </div>
@@ -144,6 +150,8 @@ export function AppShell({
               ))}
             </div>
           </div>
+
+          <span className="topbar-divider" aria-hidden="true" />
 
           <button
             type="button"
@@ -202,20 +210,28 @@ export function AppShell({
 
       <div className="workspace">
         <nav className="sidebar" aria-label="Dashboard views">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`nav-item ${view === item.id ? "active" : ""}`}
-              aria-current={view === item.id ? "page" : undefined}
-              onClick={() => setView(item.id)}
-            >
-              <span className="nav-item-left">
-                <span className="nav-key">{item.shortcut}</span>
-                <span>{item.label}</span>
-              </span>
-            </button>
+          {NAV_GROUPS.map((group) => (
+            <div key={group} className="nav-section">
+              <div className="nav-section-label">{group}</div>
+              {NAV_ITEMS.filter((item) => item.group === group).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`nav-item ${view === item.id ? "active" : ""}`}
+                  aria-current={view === item.id ? "page" : undefined}
+                  onClick={() => setView(item.id)}
+                >
+                  <span className="nav-item-left">
+                    <span className="nav-key">{item.shortcut}</span>
+                    <span>{item.label}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
           ))}
+          <div className="sidebar-footer">
+            Paper research only. No real order placement endpoints exist in this app.
+          </div>
         </nav>
 
         <main id="main-content" className="main-content" tabIndex={-1}>
@@ -226,7 +242,7 @@ export function AppShell({
       <footer className="app-footer">
         <span>{FOOTER_DISCLAIMER_TEXT}</span>
         <span className="tabular">
-          Read-only research interface · GET endpoints only · Shortcuts: 1–0 views, C compare
+          Read-only research interface · GET endpoints only · Shortcuts: L live, 1–0 views, C compare
         </span>
       </footer>
     </div>

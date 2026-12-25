@@ -72,7 +72,7 @@ export function EChartFrame({
     if (!chart) {
       return;
     }
-    const url = chart.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#151b23" });
+    const url = chart.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#17191d" });
     const link = document.createElement("a");
     link.href = url;
     link.download = `${csvFilename.replace(/\.csv$/i, "")}.png`;

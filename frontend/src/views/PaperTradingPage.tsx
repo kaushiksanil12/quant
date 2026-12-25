@@ -249,7 +249,7 @@ export function PaperTradingPage({ activeRun, runs }: PaperTradingPageProps) {
               {
                 id: "bt_cum",
                 label: `Backtest (${status.compare_run_id ?? "none"})`,
-                color: "#c4a0f5",
+                color: "#a894e6",
                 lineWidth: 2,
                 lineStyle: "dashed",
                 data: cmpSeries

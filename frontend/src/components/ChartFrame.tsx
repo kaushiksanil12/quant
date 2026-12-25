@@ -255,12 +255,12 @@ export function ChartFrame({
       return;
     }
 
-    const bgPanel = readCssVar("--bg-panel", "#151b23");
-    const textMuted = readCssVar("--text-muted", "#7f91a8");
-    const borderHair = readCssVar("--border-hairline", "#263140");
-    const borderStrong = readCssVar("--border-strong", "#344358");
-    const gainColor = readCssVar("--gain", "#2cb5b0");
-    const lossColor = readCssVar("--loss", "#e08d38");
+    const bgPanel = readCssVar("--bg-panel", "#17191d");
+    const textMuted = readCssVar("--text-muted", "#8a919b");
+    const borderHair = readCssVar("--border-hairline", "#262a32");
+    const borderStrong = readCssVar("--border-strong", "#373c46");
+    const gainColor = readCssVar("--gain", "#35b887");
+    const lossColor = readCssVar("--loss", "#e0636a");
 
     const chart = createChart(host, {
       width: Math.max(host.clientWidth, 300),
@@ -268,7 +268,7 @@ export function ChartFrame({
       layout: {
         background: { type: ColorType.Solid, color: bgPanel },
         textColor: textMuted,
-        fontFamily: "IBM Plex Mono, ui-monospace, Consolas, monospace",
+        fontFamily: "JetBrains Mono, ui-monospace, Consolas, monospace",
         fontSize: 10,
       },
       grid: {

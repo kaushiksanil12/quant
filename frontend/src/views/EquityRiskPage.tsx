@@ -33,19 +33,19 @@ export interface EquityRiskPageProps {
 
 const PALETTE_COLORS = {
   default: {
-    net: "#5b9cf5",
-    gross: "#36b37e",
-    loss: "#e05d67",
-    compare: "#b491f8",
-    amber: "#f0b35e",
-    gain: "#36b37e",
+    net: "#d4a24c",
+    gross: "#35b887",
+    loss: "#e0636a",
+    compare: "#6ca6e8",
+    amber: "#a894e6",
+    gain: "#35b887",
   },
   colorblind: {
-    net: "#5b9cf5",
+    net: "#d4a24c",
     gross: "#2cb5b0",
-    loss: "#e08d38",
-    compare: "#c4a0f5",
-    amber: "#f6c97f",
+    loss: "#e3913b",
+    compare: "#6ca6e8",
+    amber: "#a894e6",
     gain: "#2cb5b0",
   },
 } as const;
@@ -300,15 +300,15 @@ export function EquityRiskPage({ activeRun, runs }: EquityRiskPageProps) {
       xAxis: {
         type: "category",
         data: histBins.map((b) => b.label),
-        axisLabel: { color: "#7f91a8", fontSize: 10, rotate: 30 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: "#8f96a0", fontSize: 10, rotate: 30 },
+        axisLine: { lineStyle: { color: "#363b45" } },
       },
       yAxis: {
         type: "value",
         name: "Days",
-        nameTextStyle: { color: "#7f91a8", fontSize: 10 },
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        splitLine: { lineStyle: { color: "#263140" } },
+        nameTextStyle: { color: "#8f96a0", fontSize: 10 },
+        axisLabel: { color: "#8f96a0", fontSize: 10 },
+        splitLine: { lineStyle: { color: "#242830" } },
       },
       series: [
         {
@@ -335,14 +335,14 @@ export function EquityRiskPage({ activeRun, runs }: EquityRiskPageProps) {
       grid: { left: 155, right: 24, top: 18, bottom: 32 },
       xAxis: {
         type: "value",
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        splitLine: { lineStyle: { color: "#263140" } },
+        axisLabel: { color: "#8f96a0", fontSize: 10 },
+        splitLine: { lineStyle: { color: "#242830" } },
       },
       yAxis: {
         type: "category",
         data: labels,
-        axisLabel: { color: "#b4c1d1", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: "#c2c7cf", fontSize: 11 },
+        axisLine: { lineStyle: { color: "#363b45" } },
       },
       series: [
         {
@@ -585,7 +585,7 @@ export function EquityRiskPage({ activeRun, runs }: EquityRiskPageProps) {
                   formatValue: (v) => formatSharpe(v),
                 },
               ]}
-              horizontalLines={[{ value: 0, color: "#7f91a8", label: "0" }]}
+              horizontalLines={[{ value: 0, color: "#8f96a0", label: "0" }]}
               periodSegments={periodSegments}
               palette={palette}
               syncDate={syncDate}

@@ -83,7 +83,7 @@ export function VolatilityPage({ activeRun }: VolatilityPageProps) {
       out.push({
         id: "atm_iv",
         label: "ATM IV (%)",
-        color: "#5b9cf5",
+        color: "#6ca6e8",
         lineWidth: 2,
         data: atm,
         formatValue: (v) => formatPct(v),
@@ -93,7 +93,7 @@ export function VolatilityPage({ activeRun }: VolatilityPageProps) {
       out.push({
         id: "rv_21d",
         label: "Trailing RV 21d (%)",
-        color: "#e08d38",
+        color: "#e3913b",
         lineWidth: 1,
         data: rv21,
         formatValue: (v) => formatPct(v),
@@ -102,7 +102,7 @@ export function VolatilityPage({ activeRun }: VolatilityPageProps) {
       out.push({
         id: "y_true",
         label: "Realized horizon RV (%)",
-        color: "#e08d38",
+        color: "#e3913b",
         lineWidth: 1,
         data: realized,
         formatValue: (v) => formatPct(v),
@@ -131,7 +131,7 @@ export function VolatilityPage({ activeRun }: VolatilityPageProps) {
       {
         id: "iv_rv_spread",
         label: "IV − RV spread (vol pts)",
-        color: "#5b9cf5",
+        color: "#6ca6e8",
         lineWidth: 2,
         data: spreadPts,
         formatValue: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} pts`,
@@ -156,7 +156,7 @@ export function VolatilityPage({ activeRun }: VolatilityPageProps) {
       {
         id: "fc_minus_realized",
         label: "Forecast − Realized (pts)",
-        color: "#e08d38",
+        color: "#e3913b",
         lineWidth: 1,
         data: errorPts.map((p) => ({ time: p.time, value: p.forecastMinusRealized * 100 })),
         formatValue: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} pts`,
@@ -164,7 +164,7 @@ export function VolatilityPage({ activeRun }: VolatilityPageProps) {
       {
         id: "rolling_rmse",
         label: "Rolling RMSE 21d (pts)",
-        color: "#5b9cf5",
+        color: "#6ca6e8",
         lineWidth: 2,
         data: rmsePts,
         formatValue: (v) => `${v.toFixed(2)} pts`,
@@ -172,7 +172,7 @@ export function VolatilityPage({ activeRun }: VolatilityPageProps) {
       {
         id: "rolling_qlike",
         label: "Rolling QLIKE ×100",
-        color: "#c4a0f5",
+        color: "#a894e6",
         lineWidth: 1,
         lineStyle: "dashed",
         data: qlikePts,
@@ -267,7 +267,7 @@ export function VolatilityPage({ activeRun }: VolatilityPageProps) {
               label: `Threshold +${spreadThresholdPct.toFixed(1)}`,
               dashed: true,
             },
-            { value: 0, color: "#7f91a8", label: "Zero", dashed: true },
+            { value: 0, color: "#8f96a0", label: "Zero", dashed: true },
           ]}
           customShadeBands={foldBands}
           palette={palette}
@@ -284,7 +284,7 @@ export function VolatilityPage({ activeRun }: VolatilityPageProps) {
           subtitle="Anchored at outcome_known_date (t + horizon) with 21d rolling RMSE & QLIKE"
           height={200}
           series={errorSeries}
-          horizontalLines={[{ value: 0, color: "#7f91a8", label: "0 error", dashed: true }]}
+          horizontalLines={[{ value: 0, color: "#8f96a0", label: "0 error", dashed: true }]}
           palette={palette}
           csvFilename={`${activeRun.id}_forecast_errors.csv`}
           csvRows={errorPts.map((p) => ({

@@ -15,9 +15,9 @@ export interface MarketStructurePageProps {
 
 const REGIME_COLORS: Record<string, string> = {
   LONG_BUILDUP: "#2cb5b0",
-  SHORT_BUILDUP: "#e08d38",
-  SHORT_COVERING: "#5b9cf5",
-  LONG_UNWINDING: "#c4a0f5",
+  SHORT_BUILDUP: "#e3913b",
+  SHORT_COVERING: "#6ca6e8",
+  LONG_UNWINDING: "#a894e6",
 };
 
 export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
@@ -126,26 +126,26 @@ export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
     () => ({
       backgroundColor: "transparent",
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
-      legend: { top: 2, textStyle: { color: "#b4c1d1", fontSize: 10 } },
+      legend: { top: 2, textStyle: { color: "#c2c7cf", fontSize: 10 } },
       grid: { left: 48, right: 16, top: 34, bottom: 28 },
       xAxis: {
         type: "category",
         data: fwdYears,
-        axisLabel: { color: "#b4c1d1", fontSize: 10 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: "#c2c7cf", fontSize: 10 },
+        axisLine: { lineStyle: { color: "#363b45" } },
       },
       yAxis: {
         type: "value",
         name: "Days",
-        nameTextStyle: { color: "#7f91a8", fontSize: 10 },
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        splitLine: { lineStyle: { color: "#263140" } },
+        nameTextStyle: { color: "#8f96a0", fontSize: 10 },
+        axisLabel: { color: "#8f96a0", fontSize: 10 },
+        splitLine: { lineStyle: { color: "#242830" } },
       },
       series: fwdSources.map((src, i) => ({
         name: src,
         type: "bar",
         stack: "fwd",
-        itemStyle: { color: ["#5b9cf5", "#2cb5b0", "#e08d38", "#c4a0f5"][i % 4] },
+        itemStyle: { color: ["#6ca6e8", "#2cb5b0", "#e3913b", "#a894e6"][i % 4] },
         data: fwdYears.map((yr) => seriesData.fwdByYear.get(yr)?.[src] ?? 0),
       })),
     }),
@@ -163,13 +163,13 @@ export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
           return `${item.name ?? ""}: ${item.seriesName ?? ""}`;
         },
       },
-      legend: { top: 0, textStyle: { color: "#b4c1d1", fontSize: 10 } },
+      legend: { top: 0, textStyle: { color: "#c2c7cf", fontSize: 10 } },
       grid: { left: 48, right: 16, top: 28, bottom: 24 },
       xAxis: {
         type: "category",
         data: seriesData.regimes.map((r) => r.date),
-        axisLabel: { color: "#7f91a8", fontSize: 9 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: "#8f96a0", fontSize: 9 },
+        axisLine: { lineStyle: { color: "#363b45" } },
       },
       yAxis: { type: "value", max: 1, show: false },
       series: names.map((nm) => ({
@@ -177,7 +177,7 @@ export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
         type: "bar",
         stack: "reg",
         barCategoryGap: "0%",
-        itemStyle: { color: REGIME_COLORS[nm] ?? "#7f91a8" },
+        itemStyle: { color: REGIME_COLORS[nm] ?? "#8f96a0" },
         data: seriesData.regimes.map((r) => (r.regime === nm ? 1 : 0)),
       })),
     };
@@ -240,7 +240,7 @@ export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
               {
                 id: "atm_iv",
                 label: "ATM IV %",
-                color: "#5b9cf5",
+                color: "#6ca6e8",
                 lineWidth: 2,
                 data: seriesData.atmIv,
                 formatValue: (v) => formatPct(v, { decimals: 2 }),
@@ -257,7 +257,7 @@ export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
               {
                 id: "india_vix",
                 label: "India VIX",
-                color: "#e08d38",
+                color: "#e3913b",
                 lineWidth: 1,
                 lineStyle: "dotted",
                 data: seriesData.vixPts,
@@ -280,13 +280,13 @@ export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
                 {
                   id: "vix_diff",
                   label: "IV − VIX",
-                  color: "#c4a0f5",
+                  color: "#a894e6",
                   lineWidth: 1,
                   data: vixCheck.diffSeries,
                   formatValue: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} pts`,
                 },
               ]}
-              horizontalLines={[{ value: 0, color: "#7f91a8", label: "0" }]}
+              horizontalLines={[{ value: 0, color: "#8f96a0", label: "0" }]}
               palette={palette}
               syncDate={syncDate}
               onSyncDateChange={setSyncDate}
@@ -301,7 +301,7 @@ export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
                 {
                   id: "skew_25d",
                   label: "25d Skew (%)",
-                  color: "#5b9cf5",
+                  color: "#6ca6e8",
                   lineWidth: 2,
                   data: seriesData.skew,
                   formatValue: (v) => formatPct(v, { decimals: 2 }),
@@ -309,7 +309,7 @@ export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
                 {
                   id: "term_slope",
                   label: "Term Slope (%)",
-                  color: "#f0b35e",
+                  color: "#d4a24c",
                   lineWidth: 1,
                   lineStyle: "dashed",
                   data: seriesData.termSlope,
@@ -338,7 +338,7 @@ export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
                   formatValue: (v) => formatPct(v, { decimals: 3, signed: true }),
                 },
               ]}
-              horizontalLines={[{ value: 0, color: "#7f91a8", label: "0" }]}
+              horizontalLines={[{ value: 0, color: "#8f96a0", label: "0" }]}
               palette={palette}
               syncDate={syncDate}
               onSyncDateChange={setSyncDate}
@@ -352,13 +352,13 @@ export function MarketStructurePage({ activeRun }: MarketStructurePageProps) {
                 {
                   id: "pcr_oi",
                   label: "PCR (OI)",
-                  color: "#e08d38",
+                  color: "#e3913b",
                   lineWidth: 2,
                   data: seriesData.pcrOi,
                   formatValue: (v) => v.toFixed(3),
                 },
               ]}
-              horizontalLines={[{ value: 1, color: "#7f91a8", label: "1.0" }]}
+              horizontalLines={[{ value: 1, color: "#8f96a0", label: "1.0" }]}
               palette={palette}
               syncDate={syncDate}
               onSyncDateChange={setSyncDate}

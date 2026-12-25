@@ -66,27 +66,27 @@ export function RobustnessPage({ activeRun }: RobustnessPageProps) {
     () => ({
       backgroundColor: "transparent",
       tooltip: { trigger: "axis" },
-      legend: { top: 2, textStyle: { color: "#b4c1d1", fontSize: 10 } },
+      legend: { top: 2, textStyle: { color: "#c2c7cf", fontSize: 10 } },
       grid: { left: 68, right: 56, top: 34, bottom: 28 },
       xAxis: {
         type: "category",
         data: costRows.map((r) => `${toNum(r.cost_multiplier) ?? 0}x`),
-        axisLabel: { color: "#b4c1d1", fontSize: 10 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: "#c2c7cf", fontSize: 10 },
+        axisLine: { lineStyle: { color: "#363b45" } },
       },
       yAxis: [
         {
           type: "value",
           name: "Net PnL (₹)",
-          nameTextStyle: { color: "#7f91a8", fontSize: 10 },
-          axisLabel: { color: "#7f91a8", fontSize: 10 },
-          splitLine: { lineStyle: { color: "#263140" } },
+          nameTextStyle: { color: "#8f96a0", fontSize: 10 },
+          axisLabel: { color: "#8f96a0", fontSize: 10 },
+          splitLine: { lineStyle: { color: "#242830" } },
         },
         {
           type: "value",
           name: "Sharpe",
-          nameTextStyle: { color: "#7f91a8", fontSize: 10 },
-          axisLabel: { color: "#7f91a8", fontSize: 10 },
+          nameTextStyle: { color: "#8f96a0", fontSize: 10 },
+          axisLabel: { color: "#8f96a0", fontSize: 10 },
           splitLine: { show: false },
         },
       ],
@@ -95,7 +95,7 @@ export function RobustnessPage({ activeRun }: RobustnessPageProps) {
           name: "Net PnL",
           type: "line",
           yAxisIndex: 0,
-          itemStyle: { color: "#5b9cf5" },
+          itemStyle: { color: "#6ca6e8" },
           lineStyle: { width: 2 },
           data: costRows.map((r) => Number((toNum(r.net_total_pnl_inr) ?? 0).toFixed(0))),
         },
@@ -120,15 +120,15 @@ export function RobustnessPage({ activeRun }: RobustnessPageProps) {
       xAxis: {
         type: "value",
         name: "Loss % of Capital",
-        nameTextStyle: { color: "#7f91a8", fontSize: 10 },
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        splitLine: { lineStyle: { color: "#263140" } },
+        nameTextStyle: { color: "#8f96a0", fontSize: 10 },
+        axisLabel: { color: "#8f96a0", fontSize: 10 },
+        splitLine: { lineStyle: { color: "#242830" } },
       },
       yAxis: {
         type: "category",
         data: stressRows.map((r) => String(r.scenario_name ?? "")),
-        axisLabel: { color: "#b4c1d1", fontSize: 10 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: "#c2c7cf", fontSize: 10 },
+        axisLine: { lineStyle: { color: "#363b45" } },
       },
       series: [
         {
@@ -137,7 +137,7 @@ export function RobustnessPage({ activeRun }: RobustnessPageProps) {
           data: stressRows.map((r) => ({
             value: Math.abs(toNum(r.loss_pct_of_capital) ?? 0),
             itemStyle: {
-              color: r.post_shock_margin_approved === false ? "#e05d67" : "#e08d38",
+              color: r.post_shock_margin_approved === false ? "#e0636a" : "#e3913b",
             },
           })),
         },
@@ -424,19 +424,19 @@ export function RobustnessPage({ activeRun }: RobustnessPageProps) {
                   xAxis: {
                     type: "category",
                     data: bins.map((x) => x.label),
-                    axisLabel: { color: "#7f91a8", fontSize: 9, rotate: 25 },
-                    axisLine: { lineStyle: { color: "#344358" } },
+                    axisLabel: { color: "#8f96a0", fontSize: 9, rotate: 25 },
+                    axisLine: { lineStyle: { color: "#363b45" } },
                   },
                   yAxis: {
                     type: "value",
-                    axisLabel: { color: "#7f91a8", fontSize: 10 },
-                    splitLine: { lineStyle: { color: "#263140" } },
+                    axisLabel: { color: "#8f96a0", fontSize: 10 },
+                    splitLine: { lineStyle: { color: "#242830" } },
                   },
                   series: [
                     {
                       name: "Bootstrap count",
                       type: "bar",
-                      itemStyle: { color: "#5b9cf5" },
+                      itemStyle: { color: "#6ca6e8" },
                       data: bins.map((x) => x.count),
                     },
                   ],

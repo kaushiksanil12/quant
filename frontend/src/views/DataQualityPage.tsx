@@ -12,6 +12,7 @@ import { ErrorPanel } from "../components/ErrorPanel";
 import { LiveHealthPanel } from "../components/LiveHealthPanel";
 import { MetricCard } from "../components/MetricCard";
 import { useDashboardStore } from "../store/useDashboardStore";
+import { CHART_TOKENS, getSemanticSeriesColors } from "../utils/chartTheme";
 import { resolveDateFilterForPreset } from "../utils/dateRange";
 import { formatCount, formatPct } from "../utils/format";
 import { bucketQualityCalendar, computeSkippedDayBuckets, toNum } from "../utils/passEAnalytics";
@@ -79,6 +80,8 @@ export function DataQualityPage({ activeRun }: DataQualityPageProps) {
     };
   }, [calendar]);
 
+  const semanticColors = getSemanticSeriesColors(palette);
+
   const calendarOption = useMemo(
     () => ({
       backgroundColor: "transparent",
@@ -94,8 +97,8 @@ export function DataQualityPage({ activeRun }: DataQualityPageProps) {
       xAxis: {
         type: "category",
         data: calendar.map((c) => c.date),
-        axisLabel: { color: "#7f91a8", fontSize: 9 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: CHART_TOKENS.axisLabel, fontSize: 9 },
+        axisLine: { lineStyle: { color: CHART_TOKENS.axisLine } },
       },
       yAxis: { type: "value", max: 1, show: false },
       series: [
@@ -106,39 +109,39 @@ export function DataQualityPage({ activeRun }: DataQualityPageProps) {
           data: calendar.map((c) => ({
             value: 1,
             name: c.date,
-            itemStyle: { color: c.status === "OK" ? "#2cb5b0" : "#e05d67" },
+            itemStyle: { color: c.status === "OK" ? semanticColors.gain : semanticColors.loss },
           })),
         },
       ],
     }),
-    [calendar],
+    [calendar, semanticColors.gain, semanticColors.loss],
   );
 
   const skippedOption = useMemo(
     () => ({
       backgroundColor: "transparent",
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
-      legend: { top: 2, textStyle: { color: "#b4c1d1", fontSize: 10 } },
+      legend: { top: 2, textStyle: { color: CHART_TOKENS.axisLabelBright, fontSize: 10 } },
       grid: { left: 48, right: 16, top: 34, bottom: 32 },
       xAxis: {
         type: "category",
         data: skipStats.buckets.map((b) => b.period),
-        axisLabel: { color: "#7f91a8", fontSize: 9, rotate: 25 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: CHART_TOKENS.axisLabel, fontSize: 9, rotate: 25 },
+        axisLine: { lineStyle: { color: CHART_TOKENS.axisLine } },
       },
       yAxis: {
         type: "value",
         name: "Days",
-        nameTextStyle: { color: "#7f91a8", fontSize: 10 },
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        splitLine: { lineStyle: { color: "#263140" } },
+        nameTextStyle: { color: CHART_TOKENS.axisLabel, fontSize: 10 },
+        axisLabel: { color: CHART_TOKENS.axisLabel, fontSize: 10 },
+        splitLine: { lineStyle: { color: CHART_TOKENS.splitLine } },
       },
       series: skipStats.reasons.map((rsn, idx) => ({
         name: rsn,
         type: "bar",
         stack: "skip",
         itemStyle: {
-          color: ["#5b9cf5", "#e08d38", "#c4a0f5", "#2cb5b0", "#e05d67", "#94a3b8"][idx % 6],
+          color: ["#d4a24c", "#6ca6e8", "#a894e6", "#35b887", "#e0636a", "#7e8691"][idx % 6],
         },
         data: skipStats.buckets.map((b) => b.counts[rsn] ?? 0),
       })),
@@ -246,7 +249,7 @@ export function DataQualityPage({ activeRun }: DataQualityPageProps) {
         <div className="chart-stack">
           <EChartFrame
             title="Daily Quality Status Strip (OK / DEGRADED)"
-            subtitle="Teal = quality_gate_passed=true · Red = DEGRADED."
+            subtitle="Green = quality_gate_passed=true · Coral = DEGRADED (colorblind-safe swaps to teal/amber)."
             height={120}
             option={calendarOption}
             isEmpty={calendar.length === 0}
@@ -269,13 +272,13 @@ export function DataQualityPage({ activeRun }: DataQualityPageProps) {
               {
                 id: "iv_fail_rate",
                 label: "IV Fail Rate %",
-                color: "#e08d38",
+                color: semanticColors.accent,
                 lineWidth: 2,
                 data: calendar.map((c) => ({ time: c.date, value: c.ivFailureRate * 100 })),
                 formatValue: (v) => formatPct(v, { decimals: 2 }),
               },
             ]}
-            horizontalLines={[{ value: 25, color: "#e05d67", label: "25% gate" }]}
+            horizontalLines={[{ value: 25, color: semanticColors.loss, label: "25% gate" }]}
             palette={palette}
             csvFilename={`${activeRun.id}_iv_failure_rate.csv`}
             csvRows={calendar.map((c) => ({

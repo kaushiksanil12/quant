@@ -15,24 +15,24 @@ export interface AttributionPageProps {
 
 const PALETTE_STACK = {
   default: {
-    theta: "#36b37e",
-    vega: "#5b9cf5",
-    optDg: "#b491f8",
-    hedge: "#f0b35e",
+    theta: "#35b887",
+    vega: "#6ca6e8",
+    optDg: "#a894e6",
+    hedge: "#d4a24c",
     residual: "#94a3b8",
-    charges: "#e05d67",
+    charges: "#e0636a",
     slippage: "#b93f4a",
-    net: "#e4eaf2",
+    net: "#eef0f2",
   },
   colorblind: {
     theta: "#2cb5b0",
-    vega: "#5b9cf5",
-    optDg: "#c4a0f5",
-    hedge: "#f6c97f",
+    vega: "#6ca6e8",
+    optDg: "#a894e6",
+    hedge: "#f0c26b",
     residual: "#94a3b8",
-    charges: "#e08d38",
+    charges: "#e3913b",
     slippage: "#b5691d",
-    net: "#e4eaf2",
+    net: "#eef0f2",
   },
 } as const;
 
@@ -78,19 +78,19 @@ export function AttributionPage({ activeRun }: AttributionPageProps) {
       tooltip: { trigger: "axis" },
       legend: {
         top: 2,
-        textStyle: { color: "#b4c1d1", fontSize: 10 },
+        textStyle: { color: "#c2c7cf", fontSize: 10 },
       },
       grid: { left: 68, right: 20, top: 36, bottom: 32 },
       xAxis: {
         type: "category",
         data: series.map((s) => s.trade_date),
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: "#8f96a0", fontSize: 10 },
+        axisLine: { lineStyle: { color: "#363b45" } },
       },
       yAxis: {
         type: "value",
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        splitLine: { lineStyle: { color: "#263140" } },
+        axisLabel: { color: "#8f96a0", fontSize: 10 },
+        splitLine: { lineStyle: { color: "#242830" } },
       },
       // Stack option_delta_gamma (= hedged_dg - hedge) separately from hedge to avoid double-counting.
       series: [
@@ -183,18 +183,18 @@ export function AttributionPage({ activeRun }: AttributionPageProps) {
     () => ({
       backgroundColor: "transparent",
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
-      legend: { top: 2, textStyle: { color: "#b4c1d1", fontSize: 10 } },
+      legend: { top: 2, textStyle: { color: "#c2c7cf", fontSize: 10 } },
       grid: { left: 68, right: 20, top: 36, bottom: 32 },
       xAxis: {
         type: "category",
         data: yearly.map((y) => String(y.year)),
-        axisLabel: { color: "#b4c1d1", fontSize: 10 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: "#c2c7cf", fontSize: 10 },
+        axisLine: { lineStyle: { color: "#363b45" } },
       },
       yAxis: {
         type: "value",
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        splitLine: { lineStyle: { color: "#263140" } },
+        axisLabel: { color: "#8f96a0", fontSize: 10 },
+        splitLine: { lineStyle: { color: "#242830" } },
       },
       series: [
         {
@@ -286,14 +286,14 @@ export function AttributionPage({ activeRun }: AttributionPageProps) {
       grid: { left: 95, right: 24, top: 16, bottom: 28 },
       xAxis: {
         type: "value",
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        splitLine: { lineStyle: { color: "#263140" } },
+        axisLabel: { color: "#8f96a0", fontSize: 10 },
+        splitLine: { lineStyle: { color: "#242830" } },
       },
       yAxis: {
         type: "category",
         data: costItems.map((c) => c.key),
-        axisLabel: { color: "#b4c1d1", fontSize: 11 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: "#c2c7cf", fontSize: 11 },
+        axisLine: { lineStyle: { color: "#363b45" } },
       },
       series: [
         {

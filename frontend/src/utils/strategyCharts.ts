@@ -56,15 +56,15 @@ export function getExitReasonColor(
   if (palette === "colorblind") {
     if (r.includes("PROFIT")) return "#2cb5b0";
     if (r.includes("STOP")) return "#d95f02";
-    if (r.includes("DTE")) return "#5b9cf5";
+    if (r.includes("DTE")) return "#6ca6e8";
     if (r.includes("EXPIRY")) return "#9e86f0";
     if (r.includes("SHORTFALL") || r.includes("MARGIN")) return "#e6ab02";
     return "#94a3b8";
   }
-  if (r.includes("PROFIT")) return "#36b37e";
-  if (r.includes("STOP")) return "#e05d67";
-  if (r.includes("DTE")) return "#5b9cf5";
-  if (r.includes("EXPIRY")) return "#b491f8";
+  if (r.includes("PROFIT")) return "#35b887";
+  if (r.includes("STOP")) return "#e0636a";
+  if (r.includes("DTE")) return "#6ca6e8";
+  if (r.includes("EXPIRY")) return "#a894e6";
   if (r.includes("SHORTFALL") || r.includes("MARGIN")) return "#f0b35e";
   return "#94a3b8";
 }
@@ -101,7 +101,7 @@ export function buildTradeMarkers(opts: {
   palette: PaletteMode;
 }): StrategyMarker[] {
   const { trades, fills = [], showHedges, palette } = opts;
-  const entryColor = palette === "colorblind" ? "#5b9cf5" : "#60a5fa";
+  const entryColor = palette === "colorblind" ? "#6ca6e8" : "#d4a24c";
   const hedgeColor = palette === "colorblind" ? "#cbd5e1" : "#a3b8cc";
 
   const fillsByPosAndDate = new Map<string, LegCostRow[]>();

@@ -22,8 +22,8 @@ export interface TradeInspectorPageProps {
 }
 
 const PALETTE_COLORS = {
-  default: { gain: "#36b37e", loss: "#e05d67", net: "#5b9cf5", amber: "#f0b35e" },
-  colorblind: { gain: "#2cb5b0", loss: "#e08d38", net: "#5b9cf5", amber: "#f6c97f" },
+  default: { gain: "#35b887", loss: "#e0636a", net: "#6ca6e8", amber: "#d4a24c" },
+  colorblind: { gain: "#2cb5b0", loss: "#e3913b", net: "#6ca6e8", amber: "#f0c26b" },
 } as const;
 
 function buildWaterfallOption(
@@ -74,13 +74,13 @@ function buildWaterfallOption(
     xAxis: {
       type: "category",
       data: labels,
-      axisLabel: { color: "#b4c1d1", fontSize: 10, rotate: 20 },
-      axisLine: { lineStyle: { color: "#344358" } },
+      axisLabel: { color: "#c2c7cf", fontSize: 10, rotate: 20 },
+      axisLine: { lineStyle: { color: "#363b45" } },
     },
     yAxis: {
       type: "value",
-      axisLabel: { color: "#7f91a8", fontSize: 10 },
-      splitLine: { lineStyle: { color: "#263140" } },
+      axisLabel: { color: "#8f96a0", fontSize: 10 },
+      splitLine: { lineStyle: { color: "#242830" } },
     },
     series: [
       {
@@ -171,7 +171,7 @@ export function TradeInspectorPage({ activeRun }: TradeInspectorPageProps) {
   );
 
   const targetLines = useMemo<HorizontalRefLine[]>(() => {
-    const out: HorizontalRefLine[] = [{ value: 0, color: "#7f91a8", label: "Break-even" }];
+    const out: HorizontalRefLine[] = [{ value: 0, color: "#8f96a0", label: "Break-even" }];
     if (targets.profitTargetPnlInr !== null) {
       out.push({
         value: targets.profitTargetPnlInr,
@@ -412,7 +412,7 @@ export function TradeInspectorPage({ activeRun }: TradeInspectorPageProps) {
                   formatValue: (v) => v.toFixed(0),
                 },
               ]}
-              horizontalLines={[{ value: 0, color: "#7f91a8", label: "0" }]}
+              horizontalLines={[{ value: 0, color: "#8f96a0", label: "0" }]}
               markers={hedgeMarkers}
               palette={palette}
               syncDate={syncDate}

@@ -4,6 +4,7 @@ import { formatIstClock } from "../components/LiveStatusStrip";
 import { useLiveStream } from "../components/LiveStreamContext";
 import { LiveVolatilityPanel } from "../components/LiveVolatilityPanel";
 import { useDashboardStore } from "../store/useDashboardStore";
+import { CHART_TOKENS, getSemanticSeriesColors } from "../utils/chartTheme";
 import { formatCount, formatPct } from "../utils/format";
 
 function num(val: unknown): number | null {
@@ -34,7 +35,7 @@ export function LiveMarketPage() {
   const [optFilter, setOptFilter] = useState<"ALL" | "CE" | "PE">("ALL");
 
   const bars = useMemo(() => market?.closed_spot_5m ?? [], [market?.closed_spot_5m]);
-  const lineColor = palette === "colorblind" ? "#2cb5b0" : "#5b9cf5";
+  const colors = getSemanticSeriesColors(palette);
 
   const spotChartOption = useMemo(
     () => ({
@@ -44,14 +45,14 @@ export function LiveMarketPage() {
       xAxis: {
         type: "category",
         data: bars.map((b) => b.bar_close_ist.slice(11, 16)),
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        axisLine: { lineStyle: { color: "#344358" } },
+        axisLabel: { color: CHART_TOKENS.axisLabel, fontSize: 10 },
+        axisLine: { lineStyle: { color: CHART_TOKENS.axisLine } },
       },
       yAxis: {
         type: "value",
         scale: true,
-        axisLabel: { color: "#7f91a8", fontSize: 10 },
-        splitLine: { lineStyle: { color: "#263140" } },
+        axisLabel: { color: CHART_TOKENS.axisLabel, fontSize: 10 },
+        splitLine: { lineStyle: { color: CHART_TOKENS.splitLine } },
       },
       series: [
         {
@@ -59,12 +60,25 @@ export function LiveMarketPage() {
           type: "line",
           smooth: false,
           showSymbol: false,
-          lineStyle: { color: lineColor, width: 2 },
+          lineStyle: { color: colors.accent, width: 2 },
+          areaStyle: {
+            color: {
+              type: "linear",
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                { offset: 0, color: "rgba(212, 162, 76, 0.16)" },
+                { offset: 1, color: "rgba(212, 162, 76, 0.0)" },
+              ],
+            },
+          },
           data: bars.map((b) => b.close),
         },
       ],
     }),
-    [bars, lineColor],
+    [bars, colors.accent],
   );
 
   const filteredOptions = useMemo(() => {

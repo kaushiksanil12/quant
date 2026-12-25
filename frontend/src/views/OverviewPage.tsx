@@ -51,14 +51,14 @@ function buildPeriodSegments(points: EquityPoint[]): PeriodSegment[] {
 
 const PALETTE_SERIES_COLORS = {
   default: {
-    accent: "#5b9cf5",
-    compare: "#b491f8",
-    loss: "#e05d67",
+    accent: "#d4a24c",
+    compare: "#6ca6e8",
+    loss: "#e0636a",
   },
   colorblind: {
-    accent: "#5b9cf5",
-    compare: "#c4a0f5",
-    loss: "#e08d38",
+    accent: "#d4a24c",
+    compare: "#a894e6",
+    loss: "#e3913b",
   },
 } as const;
 
@@ -206,11 +206,7 @@ export function OverviewPage({ activeRun, runs }: OverviewPageProps) {
       <div className="page-header">
         <div>
           <h1 className="page-title">{summary.name}</h1>
-          {summary.description && (
-            <div className="text-muted" style={{ fontSize: 12 }}>
-              {summary.description}
-            </div>
-          )}
+          {summary.description && <div className="page-subtitle">{summary.description}</div>}
         </div>
         <div className="page-meta">
           <span>
