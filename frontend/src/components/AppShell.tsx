@@ -4,6 +4,7 @@ import type { DashboardViewId } from "../store/urlState";
 import { useDashboardStore } from "../store/useDashboardStore";
 import { DATE_PRESETS } from "../utils/dateRange";
 import { HonestyBanners } from "./HonestyBanners";
+import { LiveStatusStrip } from "./LiveStatusStrip";
 
 export interface NavItemConfig {
   id: DashboardViewId;
@@ -190,6 +191,8 @@ export function AppShell({
           </button>
         </div>
       </header>
+
+      <LiveStatusStrip />
 
       <HonestyBanners
         banners={banners}

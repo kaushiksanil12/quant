@@ -1,17 +1,24 @@
 import { useState, type FormEvent } from "react";
-import { dashboardApi } from "../api/client";
-import { useAuthStatusQuery, useLiveCollectorStream } from "../api/hooks";
 import { formatCount, formatPct } from "../utils/format";
+import { formatIstClock } from "./LiveStatusStrip";
+import { useLiveStream } from "./LiveStreamContext";
 
 export function LiveHealthPanel() {
-  const authQ = useAuthStatusQuery();
+  const {
+    authLoading,
+    authError,
+    authEnabled,
+    authenticated,
+    streamState,
+    health,
+    market,
+    isStale,
+    login,
+    logout,
+  } = useLiveStream();
   const [tokenInput, setTokenInput] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  const authEnabled = authQ.data?.auth_enabled ?? false;
-  const authenticated = authQ.data?.authenticated ?? false;
-  const { streamState, health, market } = useLiveCollectorStream(authEnabled && authenticated);
 
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -21,9 +28,8 @@ export function LiveHealthPanel() {
     setSubmitting(true);
     setLoginError(null);
     try {
-      await dashboardApi.authLogin(tokenInput.trim());
+      await login(tokenInput.trim());
       setTokenInput("");
-      await authQ.refetch();
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : "Login failed.");
     } finally {
@@ -31,14 +37,14 @@ export function LiveHealthPanel() {
     }
   };
 
-  const handleLogout = async () => {
-    await dashboardApi.authLogout();
-    await authQ.refetch();
-  };
-
-  if (authQ.isLoading || authQ.isError) {
+  if (authLoading || authError) {
     return null;
   }
+
+  const gapsToday = health?.gaps_today ?? [];
+  const qrReasons = Array.isArray(health?.quality_report?.reasons)
+    ? (health.quality_report.reasons as unknown[]).map(String)
+    : [];
 
   return (
     <section
@@ -56,22 +62,23 @@ export function LiveHealthPanel() {
           marginBottom: "0.6rem",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
           <strong>Live Collector Health (EC2 Tailer)</strong>
           <span className="pill" data-testid="live-model-status-badge">
             {health?.model_status ?? "no_model"}
           </span>
           {authEnabled && authenticated && (
             <span
-              className={`pill ${streamState === "live" ? "pill-ok" : "pill-warn"}`}
+              className={`pill ${streamState === "live" && !isStale ? "pill-ok" : "pill-warn"}`}
               data-testid="live-stream-state-badge"
             >
               SSE: {streamState.toUpperCase()}
+              {isStale ? " · ▲ STALE" : ""}
             </span>
           )}
         </div>
         {authEnabled && authenticated && (
-          <button type="button" className="btn btn-sm" onClick={() => void handleLogout()}>
+          <button type="button" className="btn btn-sm" onClick={() => void logout()}>
             Lock Session
           </button>
         )}
@@ -103,68 +110,110 @@ export function LiveHealthPanel() {
           )}
         </form>
       ) : (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-            gap: "0.6rem",
-            fontSize: "0.85rem",
-          }}
-        >
-          <div>
-            <div style={{ opacity: 0.7 }}>Status</div>
-            <strong className="tabular">{health?.status ?? "connecting"}</strong>
+        <>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+              gap: "0.6rem",
+              fontSize: "0.85rem",
+            }}
+          >
+            <div>
+              <div style={{ opacity: 0.7 }}>Status</div>
+              <strong className="tabular">{isStale ? "▲ stale" : (health?.status ?? "connecting")}</strong>
+            </div>
+            <div>
+              <div style={{ opacity: 0.7 }}>Last Part Age</div>
+              <strong className="tabular">
+                {health?.last_part_age_seconds != null
+                  ? `${health.last_part_age_seconds.toFixed(1)}s`
+                  : "—"}
+              </strong>
+            </div>
+            <div>
+              <div style={{ opacity: 0.7 }}>Rows / Stale</div>
+              <strong className="tabular">
+                {formatCount(health?.rows_ingested ?? 0)} /{" "}
+                {formatPct((health?.stale_rate ?? 0) * 100, { decimals: 2 })}
+              </strong>
+            </div>
+            <div>
+              <div style={{ opacity: 0.7 }}>Gaps Today</div>
+              <strong className="tabular">
+                {health?.gaps_today_count ?? 0} ({(health?.gaps_today_seconds ?? 0).toFixed(1)}s)
+              </strong>
+            </div>
+            <div>
+              <div style={{ opacity: 0.7 }}>Disk / RAM Free</div>
+              <strong className="tabular">
+                {health?.disk_free_gb != null ? `${health.disk_free_gb.toFixed(2)} GB` : "—"} /{" "}
+                {health?.mem_available_mb != null
+                  ? `${health.mem_available_mb.toFixed(0)} MB`
+                  : "—"}
+              </strong>
+            </div>
+            <div>
+              <div style={{ opacity: 0.7 }}>Spot / Fut / VIX</div>
+              <strong className="tabular">
+                {market?.spot?.ltp != null ? market.spot.ltp.toFixed(1) : "—"} /{" "}
+                {market?.future?.ltp != null ? market.future.ltp.toFixed(1) : "—"} /{" "}
+                {market?.vix?.ltp != null ? market.vix.ltp.toFixed(2) : "—"}
+              </strong>
+            </div>
+            <div>
+              <div style={{ opacity: 0.7 }}>Closed 5m Bars</div>
+              <strong className="tabular">
+                {market?.bars_closed_count ?? 0}
+                {market?.last_bar_close_ist ? ` (${market.last_bar_close_ist.slice(11, 16)})` : ""}
+              </strong>
+            </div>
+            <div>
+              <div style={{ opacity: 0.7 }}>Quality Report</div>
+              <strong className="tabular">{health?.quality_report_status ?? "pending"}</strong>
+            </div>
           </div>
-          <div>
-            <div style={{ opacity: 0.7 }}>Last Part Age</div>
-            <strong className="tabular">
-              {health?.last_part_age_seconds != null
-                ? `${health.last_part_age_seconds.toFixed(1)}s`
-                : "—"}
-            </strong>
-          </div>
-          <div>
-            <div style={{ opacity: 0.7 }}>Rows / Stale</div>
-            <strong className="tabular">
-              {formatCount(health?.rows_ingested ?? 0)} /{" "}
-              {formatPct((health?.stale_rate ?? 0) * 100, { decimals: 2 })}
-            </strong>
-          </div>
-          <div>
-            <div style={{ opacity: 0.7 }}>Gaps Today</div>
-            <strong className="tabular">
-              {health?.gaps_today_count ?? 0} ({(health?.gaps_today_seconds ?? 0).toFixed(1)}s)
-            </strong>
-          </div>
-          <div>
-            <div style={{ opacity: 0.7 }}>Disk / RAM Free</div>
-            <strong className="tabular">
-              {health?.disk_free_gb != null ? `${health.disk_free_gb.toFixed(2)} GB` : "—"} /{" "}
-              {health?.mem_available_mb != null
-                ? `${health.mem_available_mb.toFixed(0)} MB`
-                : "—"}
-            </strong>
-          </div>
-          <div>
-            <div style={{ opacity: 0.7 }}>Spot / Fut / VIX</div>
-            <strong className="tabular">
-              {market?.spot?.ltp != null ? market.spot.ltp.toFixed(1) : "—"} /{" "}
-              {market?.future?.ltp != null ? market.future.ltp.toFixed(1) : "—"} /{" "}
-              {market?.vix?.ltp != null ? market.vix.ltp.toFixed(2) : "—"}
-            </strong>
-          </div>
-          <div>
-            <div style={{ opacity: 0.7 }}>Closed 5m Bars</div>
-            <strong className="tabular">
-              {market?.bars_closed_count ?? 0}
-              {market?.last_bar_close_ist ? ` (${market.last_bar_close_ist.slice(11, 16)})` : ""}
-            </strong>
-          </div>
-          <div>
-            <div style={{ opacity: 0.7 }}>Quality Report</div>
-            <strong className="tabular">{health?.quality_report_status ?? "pending"}</strong>
-          </div>
-        </div>
+
+          {qrReasons.length > 0 && (
+            <div
+              data-testid="live-quality-reasons"
+              style={{ marginTop: "0.7rem", fontSize: "0.82rem" }}
+            >
+              <strong>Quality Check Reasons:</strong> {qrReasons.join(" · ")}
+            </div>
+          )}
+
+          {gapsToday.length > 0 && (
+            <div style={{ marginTop: "0.75rem" }} data-testid="live-gaps-today">
+              <div style={{ fontSize: "0.82rem", marginBottom: "0.35rem" }}>
+                <strong>Today&apos;s In-Market Gaps</strong> (showing last {gapsToday.length} of{" "}
+                {health?.gaps_today_count ?? gapsToday.length})
+              </div>
+              <div className="data-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Start (IST)</th>
+                      <th>End (IST)</th>
+                      <th>Duration</th>
+                      <th>Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {gapsToday.map((g, i) => (
+                      <tr key={`${g.gap_start_ist}-${i}`}>
+                        <td className="tabular">{formatIstClock(g.gap_start_ist)}</td>
+                        <td className="tabular">{formatIstClock(g.gap_end_ist)}</td>
+                        <td className="tabular">{(g.duration_ms / 1000).toFixed(1)}s</td>
+                        <td>{g.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

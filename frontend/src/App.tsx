@@ -3,10 +3,15 @@ import { useRunSummaryQuery, useRunsQuery } from "./api/hooks";
 import { AppShell } from "./components/AppShell";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ErrorPanel } from "./components/ErrorPanel";
+import { LiveStreamProvider } from "./components/LiveStreamContext";
 import { PageSkeleton } from "./components/Skeleton";
 import { useDashboardStore } from "./store/useDashboardStore";
 import { OverviewPage } from "./views/OverviewPage";
 import { PlaceholderPage } from "./views/PlaceholderPage";
+
+const LiveMarketPage = lazy(() =>
+  import("./views/LiveMarketPage").then((m) => ({ default: m.LiveMarketPage })),
+);
 
 const StrategyPage = lazy(() =>
   import("./views/StrategyPage").then((m) => ({ default: m.StrategyPage })),
@@ -70,62 +75,74 @@ export function App() {
     summaryQ.data?.is_placeholder_costs ?? activeRun?.is_placeholder_costs ?? false;
 
   return (
-    <AppShell
-      runs={runs}
-      activeRun={activeRun}
-      banners={banners}
-      isSynthetic={isSynthetic}
-      isPlaceholderCosts={isPlaceholderCosts}
-    >
-      {runsQ.isLoading && <PageSkeleton label="Connecting to read-only dashboard API…" />}
+    <LiveStreamProvider>
+      <AppShell
+        runs={runs}
+        activeRun={activeRun}
+        banners={banners}
+        isSynthetic={isSynthetic}
+        isPlaceholderCosts={isPlaceholderCosts}
+      >
+        {view === "live" ? (
+          <ErrorBoundary key="live" scope="page" title="live">
+            <Suspense fallback={<PageSkeleton label="Loading live market view…" />}>
+              <LiveMarketPage />
+            </Suspense>
+          </ErrorBoundary>
+        ) : (
+          <>
+            {runsQ.isLoading && <PageSkeleton label="Connecting to read-only dashboard API…" />}
 
-      {runsQ.isError && (
-        <ErrorPanel
-          title="Could not load configured runs"
-          error={runsQ.error}
-          onRetry={() => void runsQ.refetch()}
-        />
-      )}
-
-      {!runsQ.isLoading && !runsQ.isError && !activeRun && (
-        <div className="empty-state">
-          <h3>No runs configured</h3>
-          <p style={{ margin: 0 }}>
-            Add a run entry in <code>configs/dashboard/runs.yaml</code> and restart the API.
-          </p>
-        </div>
-      )}
-
-      {activeRun && (
-        <ErrorBoundary key={`${view}:${activeRun.id}`} scope="page" title={view}>
-          <Suspense fallback={<PageSkeleton label={`Loading ${view} view…`} />}>
-            {view === "overview" ? (
-              <OverviewPage activeRun={activeRun} runs={runs} />
-            ) : view === "strategy" ? (
-              <StrategyPage activeRun={activeRun} />
-            ) : view === "volatility" ? (
-              <VolatilityPage activeRun={activeRun} />
-            ) : view === "equity" ? (
-              <EquityRiskPage activeRun={activeRun} runs={runs} />
-            ) : view === "trades" ? (
-              <TradeInspectorPage activeRun={activeRun} />
-            ) : view === "attribution" ? (
-              <AttributionPage activeRun={activeRun} />
-            ) : view === "structure" ? (
-              <MarketStructurePage activeRun={activeRun} />
-            ) : view === "robustness" ? (
-              <RobustnessPage activeRun={activeRun} />
-            ) : view === "quality" ? (
-              <DataQualityPage activeRun={activeRun} />
-            ) : view === "paper" ? (
-              <PaperTradingPage activeRun={activeRun} runs={runs} />
-            ) : (
-              <PlaceholderPage viewId={view} />
+            {runsQ.isError && (
+              <ErrorPanel
+                title="Could not load configured runs"
+                error={runsQ.error}
+                onRetry={() => void runsQ.refetch()}
+              />
             )}
-          </Suspense>
-        </ErrorBoundary>
-      )}
-    </AppShell>
+
+            {!runsQ.isLoading && !runsQ.isError && !activeRun && (
+              <div className="empty-state">
+                <h3>No runs configured</h3>
+                <p style={{ margin: 0 }}>
+                  Add a run entry in <code>configs/dashboard/runs.yaml</code> and restart the API.
+                </p>
+              </div>
+            )}
+
+            {activeRun && (
+              <ErrorBoundary key={`${view}:${activeRun.id}`} scope="page" title={view}>
+                <Suspense fallback={<PageSkeleton label={`Loading ${view} view…`} />}>
+                  {view === "overview" ? (
+                    <OverviewPage activeRun={activeRun} runs={runs} />
+                  ) : view === "strategy" ? (
+                    <StrategyPage activeRun={activeRun} />
+                  ) : view === "volatility" ? (
+                    <VolatilityPage activeRun={activeRun} />
+                  ) : view === "equity" ? (
+                    <EquityRiskPage activeRun={activeRun} runs={runs} />
+                  ) : view === "trades" ? (
+                    <TradeInspectorPage activeRun={activeRun} />
+                  ) : view === "attribution" ? (
+                    <AttributionPage activeRun={activeRun} />
+                  ) : view === "structure" ? (
+                    <MarketStructurePage activeRun={activeRun} />
+                  ) : view === "robustness" ? (
+                    <RobustnessPage activeRun={activeRun} />
+                  ) : view === "quality" ? (
+                    <DataQualityPage activeRun={activeRun} />
+                  ) : view === "paper" ? (
+                    <PaperTradingPage activeRun={activeRun} runs={runs} />
+                  ) : (
+                    <PlaceholderPage viewId={view} />
+                  )}
+                </Suspense>
+              </ErrorBoundary>
+            )}
+          </>
+        )}
+      </AppShell>
+    </LiveStreamProvider>
   );
 }
 

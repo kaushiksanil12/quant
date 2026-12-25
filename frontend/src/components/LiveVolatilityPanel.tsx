@@ -1,13 +1,11 @@
-import { useAuthStatusQuery, useLiveCollectorStream } from "../api/hooks";
 import { formatPct, formatRatio } from "../utils/format";
+import { useLiveStream } from "./LiveStreamContext";
 
 export function LiveVolatilityPanel() {
-  const authQ = useAuthStatusQuery();
-  const authEnabled = authQ.data?.auth_enabled ?? false;
-  const authenticated = authQ.data?.authenticated ?? false;
-  const { streamState, volatility } = useLiveCollectorStream(authEnabled && authenticated);
+  const { authLoading, authError, authEnabled, authenticated, streamState, volatility } =
+    useLiveStream();
 
-  if (authQ.isLoading || authQ.isError || !authEnabled || !authenticated) {
+  if (authLoading || authError || !authEnabled || !authenticated) {
     return null;
   }
 

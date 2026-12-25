@@ -632,6 +632,13 @@ export interface ClosedSpotBar {
   emitted_at_ist: string | null;
 }
 
+export interface GapEvent {
+  gap_start_ist: string;
+  gap_end_ist: string;
+  duration_ms: number;
+  reason: string;
+}
+
 export interface LiveHealthResponse {
   status: "healthy" | "degraded" | "stale" | "no_data";
   updated_at_ist: string | null;
@@ -646,8 +653,14 @@ export interface LiveHealthResponse {
   new_rows_last_poll: number;
   stale_rows: number;
   stale_rate: number;
+  market_is_open: boolean;
+  market_session_label: string;
+  market_is_expiry_day: boolean;
+  market_open_ist: string | null;
+  market_close_ist: string | null;
   gaps_today_count: number;
   gaps_today_seconds: number;
+  gaps_today: GapEvent[];
   quality_report_status: string | null;
   quality_report: Record<string, unknown> | null;
   compacted_fallback_used: boolean;
@@ -678,6 +691,8 @@ export interface LiveMarketResponse {
   basis_pts: number | null;
   bars_closed_count: number;
   last_bar_close_ist: string | null;
+  closed_bars_session_label: "CURRENT_SESSION" | "PREVIOUS_SESSION" | "NONE";
+  closed_bars_trade_date: string | null;
   closed_spot_5m: ClosedSpotBar[];
   options_snapshot: Record<string, string | number | null>[];
   model_status: "no_model" | "shadow" | "active";
