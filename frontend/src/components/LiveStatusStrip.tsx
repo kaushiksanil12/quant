@@ -36,14 +36,14 @@ export function LiveStatusStrip() {
 
   const collectorPillClass =
     authenticated && health?.status === "healthy" && !isStale
-      ? "pill pill-ok"
+      ? "pill pill-ok live-status-btn"
       : isStale || health?.status === "degraded"
-        ? "pill pill-warn"
-        : "pill";
+        ? "pill pill-warn live-status-btn"
+        : "pill live-status-btn";
 
   const marketLabel = (() => {
     if (!authenticated || !health) {
-      return "MKT —";
+      return "Market —";
     }
     const lbl = health.market_session_label || (health.market_is_open ? "OPEN" : "CLOSED");
     return health.market_is_open ? `● ${lbl}` : `○ ${lbl}`;
@@ -63,24 +63,16 @@ export function LiveStatusStrip() {
       ? "LOCKED"
       : streamState.toUpperCase();
 
+  const showLiveDot = authEnabled && authenticated && streamState === "live" && !isStale;
+
   return (
     <div
+      className="live-status-strip"
       data-testid="live-status-strip"
       role="status"
       aria-label="Live collector status strip"
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: "0.45rem 0.9rem",
-        padding: "0.35rem 0.9rem",
-        fontSize: "0.78rem",
-        borderBottom: "1px solid var(--border, #263140)",
-        background: "var(--surface-alt, #111824)",
-      }}
     >
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.55rem" }}>
+      <div className="live-status-group">
         <span className="pill pill-paper" data-testid="status-strip-paper-mode">
           PAPER MODE
         </span>
@@ -89,26 +81,26 @@ export function LiveStatusStrip() {
           className={collectorPillClass}
           data-testid="status-strip-collector"
           onClick={() => setView("live")}
-          style={{ cursor: "pointer", border: "none" }}
           title="Open Live market view (L)"
         >
           Collector: {collectorLabel}
         </button>
-        <span className="tabular" data-testid="status-strip-age">
-          Age: <strong>{ageText}</strong>
+        <span className="live-status-item tabular" data-testid="status-strip-age">
+          Age <strong>{ageText}</strong>
         </span>
-        <span className="tabular" data-testid="status-strip-market">
+        <span className="live-status-item tabular" data-testid="status-strip-market">
           {marketLabel}
         </span>
-        <span className="tabular" data-testid="status-strip-stale-rate">
-          Stale: <strong>{staleRateText}</strong>
+        <span className="live-status-item tabular" data-testid="status-strip-stale-rate">
+          Stale <strong>{staleRateText}</strong>
         </span>
-        <span className="tabular" data-testid="status-strip-sse">
-          SSE: <strong>{sseLabel}</strong>
+        <span className="live-status-item tabular" data-testid="status-strip-sse">
+          {showLiveDot && <span className="live-dot pulse" aria-hidden="true" />}
+          SSE <strong>{sseLabel}</strong>
         </span>
       </div>
 
-      <span className="tabular text-muted" data-testid="status-strip-data-ts">
+      <span className="live-status-item tabular text-muted" data-testid="status-strip-data-ts">
         Data: {authenticated ? formatIstClock(health?.updated_at_ist) : "—"}
       </span>
     </div>

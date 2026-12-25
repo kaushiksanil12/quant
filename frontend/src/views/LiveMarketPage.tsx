@@ -3,6 +3,7 @@ import { EChartFrame } from "../components/EChartFrame";
 import { formatIstClock } from "../components/LiveStatusStrip";
 import { useLiveStream } from "../components/LiveStreamContext";
 import { LiveVolatilityPanel } from "../components/LiveVolatilityPanel";
+import { useDashboardStore } from "../store/useDashboardStore";
 import { formatCount, formatPct } from "../utils/format";
 
 function num(val: unknown): number | null {
@@ -10,6 +11,7 @@ function num(val: unknown): number | null {
 }
 
 export function LiveMarketPage() {
+  const palette = useDashboardStore((s) => s.palette);
   const {
     authLoading,
     authError,
@@ -32,6 +34,7 @@ export function LiveMarketPage() {
   const [optFilter, setOptFilter] = useState<"ALL" | "CE" | "PE">("ALL");
 
   const bars = useMemo(() => market?.closed_spot_5m ?? [], [market?.closed_spot_5m]);
+  const lineColor = palette === "colorblind" ? "#2cb5b0" : "#5b9cf5";
 
   const spotChartOption = useMemo(
     () => ({
@@ -56,12 +59,12 @@ export function LiveMarketPage() {
           type: "line",
           smooth: false,
           showSymbol: false,
-          lineStyle: { color: "#2cb5b0", width: 2 },
+          lineStyle: { color: lineColor, width: 2 },
           data: bars.map((b) => b.close),
         },
       ],
     }),
-    [bars],
+    [bars, lineColor],
   );
 
   const filteredOptions = useMemo(() => {
@@ -112,7 +115,9 @@ export function LiveMarketPage() {
     return (
       <div className="empty-state" data-testid="live-auth-error">
         <h3>Live API unreachable</h3>
-        <p style={{ margin: 0 }}>Could not reach <code>/auth/status</code>. Verify the API server is running.</p>
+        <p style={{ margin: 0 }}>
+          Could not reach <code>/auth/status</code>. Verify the API server is running.
+        </p>
       </div>
     );
   }
@@ -131,33 +136,26 @@ export function LiveMarketPage() {
 
   if (!authenticated) {
     return (
-      <div className="card" data-testid="live-login-card" style={{ padding: "1.2rem", maxWidth: 460 }}>
-        <h2 style={{ marginTop: 0 }}>Unlock Live Market Stream (Read-Only)</h2>
-        <p className="text-muted" style={{ fontSize: "0.85rem" }}>
-          Uses an <code>HttpOnly</code> session cookie for private SSE streaming. Paper mode only —
-          zero order placement capability.
+      <div className="live-auth-card" data-testid="live-login-card">
+        <h2>Unlock live market stream</h2>
+        <p className="text-muted" style={{ fontSize: 12, marginTop: 0, marginBottom: 12 }}>
+          Authenticates with an <code>HttpOnly</code> session cookie for private SSE streaming.
+          Read-only paper mode with no order placement capability.
         </p>
-        <form
-          onSubmit={(e) => void handleLogin(e)}
-          style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}
-        >
+        <form className="live-auth-form" onSubmit={(e) => void handleLogin(e)}>
           <input
             type="password"
+            className="input-field"
             placeholder="Dashboard access token"
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
             aria-label="Dashboard access token"
-            style={{ flex: 1, minWidth: 220, padding: "0.35rem 0.6rem" }}
           />
           <button type="submit" className="btn" disabled={submitting}>
-            {submitting ? "Unlocking…" : "Unlock"}
+            {submitting ? "Unlocking…" : "Unlock stream"}
           </button>
         </form>
-        {loginError && (
-          <p style={{ color: "var(--loss, #d9534f)", fontSize: "0.85rem", marginBottom: 0 }}>
-            {loginError}
-          </p>
-        )}
+        {loginError && <p className="live-auth-error">{loginError}</p>}
       </div>
     );
   }
@@ -169,8 +167,8 @@ export function LiveMarketPage() {
   return (
     <div data-testid="live-market-page">
       <div className="page-header">
-        <h1 className="page-title">Live Market (Read-Only · Paper Mode)</h1>
-        <div className="page-meta" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+        <h1 className="page-title">Live Market</h1>
+        <div className="page-meta">
           <span className="pill tabular">
             Data TS: {formatIstClock(market?.updated_at_ist ?? health?.updated_at_ist)}
           </span>
@@ -178,24 +176,32 @@ export function LiveMarketPage() {
             Refresh
           </button>
           <button type="button" className="btn btn-sm" onClick={() => void logout()}>
-            Lock Session
+            Lock session
           </button>
         </div>
       </div>
 
       {restError && (
-        <div className="banner banner-warn" role="alert" data-testid="live-rest-error">
+        <div className="live-banner live-banner-error" role="alert" data-testid="live-rest-error">
           <strong>▲ API ERROR:</strong> {restError}
         </div>
       )}
       {disconnected && (
-        <div className="banner banner-warn" role="status" data-testid="live-disconnected-banner">
-          <strong>▲ DISCONNECTED ({streamState.toUpperCase()}):</strong> Live stream retrying with
-          backoff. Displayed values are the last received snapshot — not guaranteed live.
+        <div
+          className="live-banner live-banner-warn"
+          role="status"
+          data-testid="live-disconnected-banner"
+        >
+          <strong>▲ DISCONNECTED ({streamState.toUpperCase()}):</strong> Reconnecting with backoff.
+          Values below reflect the last received snapshot.
         </div>
       )}
       {isStale && (
-        <div className="banner banner-warn" role="status" data-testid="live-stale-banner">
+        <div
+          className="live-banner live-banner-warn"
+          role="status"
+          data-testid="live-stale-banner"
+        >
           <strong>▲ STALE DATA:</strong> Last collector part is{" "}
           {health?.last_part_age_seconds != null
             ? `${health.last_part_age_seconds.toFixed(1)}s old`
@@ -204,7 +210,7 @@ export function LiveMarketPage() {
         </div>
       )}
       {marketClosed && (
-        <div className="banner" role="status" data-testid="live-market-closed-banner">
+        <div className="live-banner" role="status" data-testid="live-market-closed-banner">
           <strong>○ MARKET CLOSED ({health?.market_session_label}):</strong> Showing last recorded
           snapshot only.
         </div>
@@ -214,40 +220,57 @@ export function LiveMarketPage() {
         <div className="empty-state">Loading live market snapshot…</div>
       ) : (
         <>
-          <div className="metric-grid" style={{ marginBottom: "1rem" }}>
-            <div className="card" style={{ padding: "0.75rem 0.9rem" }}>
-              <div style={{ opacity: 0.7, fontSize: "0.78rem" }}>NIFTY 50 Spot</div>
-              <strong className="tabular" style={{ fontSize: "1.25rem" }}>
+          <div className="metric-grid">
+            <div className="metric-card">
+              <span className="metric-label">NIFTY 50 spot</span>
+              <strong className="metric-value">
                 {market?.spot?.ltp != null ? market.spot.ltp.toFixed(2) : "—"}
               </strong>
+              <span className="metric-sub">
+                <span>Cash index</span>
+                <span>{formatIstClock(market?.spot?.received_at_ist)}</span>
+              </span>
             </div>
-            <div className="card" style={{ padding: "0.75rem 0.9rem" }}>
-              <div style={{ opacity: 0.7, fontSize: "0.78rem" }}>India VIX</div>
-              <strong className="tabular" style={{ fontSize: "1.25rem" }}>
+            <div className="metric-card">
+              <span className="metric-label">India VIX</span>
+              <strong className="metric-value">
                 {market?.vix?.ltp != null ? market.vix.ltp.toFixed(2) : "—"}
               </strong>
+              <span className="metric-sub">
+                <span>Implied vol index</span>
+                <span>{formatIstClock(market?.vix?.received_at_ist)}</span>
+              </span>
             </div>
-            <div className="card" style={{ padding: "0.75rem 0.9rem" }}>
-              <div style={{ opacity: 0.7, fontSize: "0.78rem" }}>Near Future / Basis</div>
-              <strong className="tabular" style={{ fontSize: "1.1rem" }}>
+            <div className="metric-card">
+              <span className="metric-label">Near future</span>
+              <strong className="metric-value">
                 {market?.future?.ltp != null ? market.future.ltp.toFixed(2) : "—"}
-                {market?.basis_pts != null ? ` (${market.basis_pts >= 0 ? "+" : ""}${market.basis_pts.toFixed(1)})` : ""}
               </strong>
+              <span className="metric-sub">
+                <span>{market?.future?.trading_symbol ?? "Basis"}</span>
+                <span>
+                  {market?.basis_pts != null
+                    ? `${market.basis_pts >= 0 ? "+" : ""}${market.basis_pts.toFixed(1)} pts`
+                    : "—"}
+                </span>
+              </span>
             </div>
-            <div className="card" style={{ padding: "0.75rem 0.9rem" }}>
-              <div style={{ opacity: 0.7, fontSize: "0.78rem" }}>Closed 5m Bars</div>
-              <strong className="tabular" style={{ fontSize: "1.1rem" }}>
+            <div className="metric-card">
+              <span className="metric-label">Closed 5m bars</span>
+              <strong className="metric-value">
                 {formatCount(market?.bars_closed_count ?? 0)} / 78
               </strong>
-              <div className="text-muted" style={{ fontSize: "0.72rem" }}>
-                {isPrevSession
-                  ? `PREVIOUS SESSION (${market?.closed_bars_trade_date ?? "—"})`
-                  : market?.closed_bars_trade_date ?? "—"}
-              </div>
+              <span className="metric-sub">
+                <span>
+                  {isPrevSession
+                    ? `PREVIOUS SESSION (${market?.closed_bars_trade_date ?? "—"})`
+                    : (market?.closed_bars_trade_date ?? "—")}
+                </span>
+              </span>
             </div>
           </div>
 
-          <div style={{ marginBottom: "1rem" }}>
+          <div className="live-chart-wrap">
             <EChartFrame
               title={
                 isPrevSession
@@ -275,16 +298,17 @@ export function LiveMarketPage() {
 
           <section className="panel" aria-label="Selected option contracts">
             <div className="panel-header">
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <div className="live-options-actions">
                 <h2 className="panel-title">Selected Option Contracts</h2>
                 <span className="pill tabular">{filteredOptions.length}</span>
               </div>
-              <div style={{ display: "flex", gap: "0.35rem" }}>
+              <div className="preset-strip" role="group" aria-label="Filter option type">
                 {(["ALL", "CE", "PE"] as const).map((t) => (
                   <button
                     key={t}
                     type="button"
                     className={`preset-btn ${optFilter === t ? "active" : ""}`}
+                    aria-pressed={optFilter === t}
                     onClick={() => setOptFilter(t)}
                   >
                     {t}
@@ -295,7 +319,7 @@ export function LiveMarketPage() {
 
             {filteredOptions.length === 0 ? (
               <div className="empty-state" style={{ margin: 12 }}>
-                No option quotes in latest live snapshot yet.
+                No option quotes in the latest live snapshot yet.
               </div>
             ) : (
               <div className="data-table-wrap">
@@ -304,14 +328,14 @@ export function LiveMarketPage() {
                     <tr>
                       <th>Contract</th>
                       <th>Type</th>
-                      <th>Strike</th>
+                      <th className="num">Strike</th>
                       <th>Expiry</th>
-                      <th>Bid</th>
-                      <th>Ask</th>
-                      <th>Spread</th>
-                      <th>IV</th>
-                      <th>Delta</th>
-                      <th>Theta</th>
+                      <th className="num">Bid</th>
+                      <th className="num">Ask</th>
+                      <th className="num">Spread</th>
+                      <th className="num">IV</th>
+                      <th className="num">Delta</th>
+                      <th className="num">Theta</th>
                       <th>Updated (IST)</th>
                     </tr>
                   </thead>
@@ -319,31 +343,45 @@ export function LiveMarketPage() {
                     {filteredOptions.map((o, idx) => {
                       const bid = num(o.bid);
                       const ask = num(o.ask);
-                      const spreadPts = num(o.spread_pts) ?? (bid != null && ask != null ? ask - bid : null);
+                      const spreadPts =
+                        num(o.spread_pts) ?? (bid != null && ask != null ? ask - bid : null);
                       const spreadBps = num(o.full_spread_bps);
                       const iv = num(o.iv);
                       const delta = num(o.delta);
                       const theta = num(o.theta_per_day);
+                      const optType = String(o.option_type ?? "—").toUpperCase();
                       const sym = String(o.trading_symbol ?? `opt-${idx}`);
                       return (
                         <tr key={sym}>
                           <td className="tabular">{sym}</td>
-                          <td>{String(o.option_type ?? "—")}</td>
-                          <td className="tabular">{num(o.strike_price)?.toFixed(0) ?? "—"}</td>
+                          <td
+                            className={
+                              optType === "CE"
+                                ? "table-opt-ce"
+                                : optType === "PE"
+                                  ? "table-opt-pe"
+                                  : ""
+                            }
+                          >
+                            {optType}
+                          </td>
+                          <td className="num">{num(o.strike_price)?.toFixed(0) ?? "—"}</td>
                           <td className="tabular">{String(o.expiry_date ?? "—")}</td>
-                          <td className="tabular">{bid != null ? bid.toFixed(2) : "—"}</td>
-                          <td className="tabular">{ask != null ? ask.toFixed(2) : "—"}</td>
-                          <td className="tabular">
+                          <td className="num">{bid != null ? bid.toFixed(2) : "—"}</td>
+                          <td className="num">{ask != null ? ask.toFixed(2) : "—"}</td>
+                          <td className="num">
                             {spreadPts != null ? spreadPts.toFixed(2) : "—"}
                             {spreadBps != null ? ` (${spreadBps.toFixed(1)} bps)` : ""}
                           </td>
-                          <td className="tabular">
+                          <td className="num">
                             {iv != null ? formatPct(iv * 100, { decimals: 2 }) : "—"}
                           </td>
-                          <td className="tabular">{delta != null ? delta.toFixed(3) : "—"}</td>
-                          <td className="tabular">{theta != null ? theta.toFixed(2) : "—"}</td>
+                          <td className="num">{delta != null ? delta.toFixed(3) : "—"}</td>
+                          <td className="num">{theta != null ? theta.toFixed(2) : "—"}</td>
                           <td className="tabular text-muted">
-                            {formatIstClock(typeof o.received_at_ist === "string" ? o.received_at_ist : null)}
+                            {formatIstClock(
+                              typeof o.received_at_ist === "string" ? o.received_at_ist : null,
+                            )}
                           </td>
                         </tr>
                       );

@@ -7,7 +7,6 @@ import { LiveStreamProvider } from "./components/LiveStreamContext";
 import { PageSkeleton } from "./components/Skeleton";
 import { useDashboardStore } from "./store/useDashboardStore";
 import { OverviewPage } from "./views/OverviewPage";
-import { PlaceholderPage } from "./views/PlaceholderPage";
 
 const LiveMarketPage = lazy(() =>
   import("./views/LiveMarketPage").then((m) => ({ default: m.LiveMarketPage })),
@@ -134,7 +133,7 @@ export function App() {
                   ) : view === "paper" ? (
                     <PaperTradingPage activeRun={activeRun} runs={runs} />
                   ) : (
-                    <PlaceholderPage viewId={view} />
+                    <OverviewPage activeRun={activeRun} runs={runs} />
                   )}
                 </Suspense>
               </ErrorBoundary>

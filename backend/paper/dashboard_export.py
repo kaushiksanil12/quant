@@ -1,4 +1,4 @@
-"""Export paper_runner daily EOD state & fills into dashboard_api-compatible Parquet tables."""
+"""Export backend.paper daily EOD state & fills into backend.api-compatible Parquet tables."""
 
 from __future__ import annotations
 
@@ -355,7 +355,7 @@ def build_paper_trade_log_frame(trades_df: pl.DataFrame) -> pl.DataFrame:
 
 
 def build_paper_equity_curve_frame(snapshots_df: pl.DataFrame) -> pl.DataFrame:
-    """Convert daily EOD snapshots into ``dashboard_api`` ``EQUITY_CURVE_SCHEMA`` rows."""
+    """Convert daily EOD snapshots into ``backend.api`` ``EQUITY_CURVE_SCHEMA`` rows."""
     if snapshots_df.is_empty():
         return pl.DataFrame(schema=DASHBOARD_EQUITY_SCHEMA)
 

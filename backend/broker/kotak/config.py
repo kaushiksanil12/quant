@@ -1,4 +1,4 @@
-"""Configuration schemas, .env loading, and interactive TOTP prompt for adapters_kotak."""
+"""Configuration schemas, .env loading, and interactive TOTP prompt for backend.broker.kotak."""
 
 from __future__ import annotations
 
@@ -84,7 +84,7 @@ class KotakPaperBrokerConfig(BaseModel):
     def _enforce_long_only_invariant(self) -> KotakPaperBrokerConfig:
         if not self.allow_long_calls_and_puts_only:
             raise ValueError(
-                "adapters_kotak strictly requires allow_long_calls_and_puts_only=True."
+                "backend.broker.kotak strictly requires allow_long_calls_and_puts_only=True."
             )
         return self
 

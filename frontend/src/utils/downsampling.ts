@@ -1,5 +1,5 @@
 /**
- * Pure min/max-preserving bucket downsampler (mirrors `dashboard_api/downsampling.py`).
+ * Pure min/max-preserving bucket downsampler (mirrors `backend/api/downsampling.py`).
  * Guarantees the first point, last point, global minimum, and global maximum are preserved
  * while keeping total output length <= `maxPoints` (when `maxPoints >= 4`).
  */

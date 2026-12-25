@@ -2,7 +2,7 @@
 
 Generated fixtures demonstrate UI/API mechanics only and are NOT evidence of edge.
 Because ``*.parquet`` is git-ignored in this repository, regenerate locally anytime via:
-    uv run --no-sync python -m dashboard_api.fixtures
+    uv run --no-sync python -m backend.api.fixtures
 """
 
 from __future__ import annotations

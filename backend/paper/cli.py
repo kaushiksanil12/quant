@@ -544,7 +544,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--export-dashboard",
         action="store_true",
-        help="Export dashboard_api-compatible Parquet tables from saved paper state/fills.",
+        help="Export backend.api-compatible Parquet tables from saved paper state/fills.",
     )
     parser.add_argument(
         "--spread-date",

@@ -550,10 +550,10 @@ export function OverviewPage({ activeRun, runs }: OverviewPageProps) {
                     <td>
                       <button
                         type="button"
-                        className="btn"
+                        className="btn btn-sm"
                         onClick={() => openTradePlaceholder(t.position_id)}
                       >
-                        Inspect (Pass D)
+                        Inspect trade
                       </button>
                     </td>
                   </tr>

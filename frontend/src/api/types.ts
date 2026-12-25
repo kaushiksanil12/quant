@@ -1,4 +1,4 @@
-// Aligned strictly with dashboard_api/schemas.py (Pass A Pydantic v2 models).
+// Aligned strictly with backend/api/schemas.py (Pydantic v2 models).
 
 export type RunKind = "backtest" | "paper";
 export type BannerSeverity = "warning" | "caution" | "info";

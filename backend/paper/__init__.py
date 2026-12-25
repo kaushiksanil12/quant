@@ -1,4 +1,4 @@
-"""Composition root wiring ``adapters_kotak`` + pricing + costs + ``spreads`` for paper trading."""
+"""Composition root wiring ``backend.broker.kotak`` + pricing + costs + ``spreads``."""
 
 from backend.paper.cli import (
     MarketInfoSnapshot,

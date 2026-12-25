@@ -13,23 +13,10 @@ export function LiveVolatilityPanel() {
   const modelStatus = vol?.model_status ?? "no_model";
 
   return (
-    <section
-      className="card"
-      data-testid="live-volatility-panel"
-      style={{ marginBottom: "1rem", padding: "0.9rem 1rem" }}
-    >
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: "0.5rem",
-          marginBottom: "0.6rem",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-          <strong>Live Volatility &amp; Regime (Causal 5m)</strong>
+    <section className="live-panel-card" data-testid="live-volatility-panel">
+      <div className="live-panel-head">
+        <div className="live-panel-badges">
+          <strong className="panel-title">Live Volatility &amp; Regime (Causal 5m)</strong>
           <span className="pill" data-testid="live-vol-model-badge">
             {modelStatus}
           </span>
@@ -40,59 +27,52 @@ export function LiveVolatilityPanel() {
             SSE: {streamState.toUpperCase()}
           </span>
         </div>
-        <span className="text-muted" style={{ fontSize: "0.75rem" }}>
+        <span className="text-muted tabular" style={{ fontSize: 11 }}>
           HMM: {vol?.hmm_status ?? "disabled_pending_positive_oos_ev"}
         </span>
       </div>
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(155px, 1fr))",
-          gap: "0.6rem",
-          fontSize: "0.85rem",
-        }}
-      >
-        <div>
-          <div style={{ opacity: 0.7 }}>Intraday RV Pace (ann.)</div>
-          <strong className="tabular">
+      <div className="live-kv-grid">
+        <div className="live-kv-cell">
+          <span className="live-kv-label">Intraday RV pace (ann.)</span>
+          <strong className="live-kv-value tabular">
             {vol?.realized_vol_intraday_pace_ann != null
               ? formatPct(vol.realized_vol_intraday_pace_ann * 100, { decimals: 2 })
               : (vol?.realized_vol_reason ?? "—")}
           </strong>
         </div>
-        <div>
-          <div style={{ opacity: 0.7 }}>ATM IV (CE / PE / Mid)</div>
-          <strong className="tabular">
+        <div className="live-kv-cell">
+          <span className="live-kv-label">ATM IV (mid)</span>
+          <strong className="live-kv-value tabular">
             {vol?.atm_iv_mid != null
               ? formatPct(vol.atm_iv_mid * 100, { decimals: 2 })
               : (vol?.atm_iv_reason ?? "—")}
           </strong>
         </div>
-        <div>
-          <div style={{ opacity: 0.7 }}>India VIX / Basis</div>
-          <strong className="tabular">
+        <div className="live-kv-cell">
+          <span className="live-kv-label">India VIX / Basis</span>
+          <strong className="live-kv-value tabular">
             {vol?.india_vix_level != null ? vol.india_vix_level.toFixed(2) : "—"} /{" "}
             {vol?.basis_pts != null ? vol.basis_pts.toFixed(1) : "—"}
           </strong>
         </div>
-        <div>
-          <div style={{ opacity: 0.7 }}>Term Slope (Next − Near)</div>
-          <strong className="tabular">
+        <div className="live-kv-cell">
+          <span className="live-kv-label">Term slope (next − near)</span>
+          <strong className="live-kv-value tabular">
             {vol?.iv_term_slope != null
               ? `${(vol.iv_term_slope * 100).toFixed(2)} pts`
               : "—"}
           </strong>
         </div>
-        <div>
-          <div style={{ opacity: 0.7 }}>RV / ATM IV Ratio</div>
-          <strong className="tabular">
+        <div className="live-kv-cell">
+          <span className="live-kv-label">RV / ATM IV ratio</span>
+          <strong className="live-kv-value tabular">
             {vol?.rv_to_atm_iv_ratio != null ? formatRatio(vol.rv_to_atm_iv_ratio) : "—"}
           </strong>
         </div>
-        <div>
-          <div style={{ opacity: 0.7 }}>HAR-RV-h1 Gate</div>
-          <strong className="tabular">
+        <div className="live-kv-cell">
+          <span className="live-kv-label">HAR-RV-h1 gate</span>
+          <strong className="live-kv-value tabular">
             {modelStatus === "no_model"
               ? "no model"
               : vol?.cheapness_allow_entry === true

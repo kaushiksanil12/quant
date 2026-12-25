@@ -1,4 +1,4 @@
-"""Expected Parquet schema specifications and Pydantic v2 response models for dashboard_api."""
+"""Expected Parquet schema specifications and Pydantic v2 response models for backend.api."""
 
 from __future__ import annotations
 

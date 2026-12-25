@@ -10,7 +10,6 @@ export interface NavItemConfig {
   id: DashboardViewId;
   label: string;
   shortcut: string;
-  passTag?: "C" | "D" | "E";
 }
 
 const NAV_ITEMS: readonly NavItemConfig[] = [
@@ -215,7 +214,6 @@ export function AppShell({
                 <span className="nav-key">{item.shortcut}</span>
                 <span>{item.label}</span>
               </span>
-              {item.passTag && <span className="nav-pass-tag">Pass {item.passTag}</span>}
             </button>
           ))}
         </nav>
