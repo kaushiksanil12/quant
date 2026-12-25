@@ -71,18 +71,38 @@ export function LiveVolatilityPanel() {
           </strong>
         </div>
         <div className="live-kv-cell">
-          <span className="live-kv-label">HAR-RV-h1 gate</span>
+          <span className="live-kv-label">
+            {vol?.har_rv_display_only || modelStatus === "display_only"
+              ? "HAR-RV-h1 forecast (display only)"
+              : "HAR-RV-h1 gate"}
+          </span>
           <strong className="live-kv-value tabular">
             {modelStatus === "no_model"
               ? "no model"
-              : vol?.cheapness_allow_entry === true
-                ? `PASS (${formatRatio(vol.cheapness_ratio ?? 0)})`
-                : vol?.cheapness_allow_entry === false
-                  ? `BLOCK (${formatRatio(vol.cheapness_ratio ?? 0)})`
-                  : (vol?.cheapness_reason ?? "—")}
+              : vol?.har_rv_display_only || modelStatus === "display_only"
+                ? vol?.har_rv_h1_forecast_ann != null
+                  ? formatPct(vol.har_rv_h1_forecast_ann * 100, { decimals: 2 })
+                  : (vol?.cheapness_reason ?? "—")
+                : vol?.cheapness_allow_entry === true
+                  ? `PASS (${formatRatio(vol.cheapness_ratio ?? 0)})`
+                  : vol?.cheapness_allow_entry === false
+                    ? `BLOCK (${formatRatio(vol.cheapness_ratio ?? 0)})`
+                    : (vol?.cheapness_reason ?? "—")}
           </strong>
         </div>
       </div>
+
+      {(vol?.har_rv_display_only || modelStatus === "display_only") && (
+        <div className="live-note-row tabular" data-testid="live-har-display-note">
+          <strong>Display only — no entry gating:</strong>{" "}
+          {vol?.har_rv_model_id ?? vol?.model_version ?? "har_rv_log_h1"}
+          {vol?.trained_cutoff ? ` · cutoff ${vol.trained_cutoff}` : ""}
+          {vol?.har_rv_qlike_var != null ? ` · QLIKE ${vol.har_rv_qlike_var.toFixed(5)}` : ""}
+          {vol?.cheapness_ratio != null
+            ? ` · forecast/ATM IV ${formatRatio(vol.cheapness_ratio)}`
+            : ""}
+        </div>
+      )}
     </section>
   );
 }

@@ -333,6 +333,18 @@ def build_dataset_for_day(
         "volume",
         "open_interest",
         "iv",
+        "delta",
+        "gamma",
+        "vega",
+        "theta_per_day",
+        "time_to_expiry_years",
+        "intrinsic_value",
+        "greeks_status",
+        "spot_at_tick",
+        "forward_price",
+        "moneyness_pts",
+        "spread_pts",
+        "full_spread_bps",
         "india_vix_at_tick",
         "basis_pts",
         "bid_p1",
@@ -549,6 +561,23 @@ def build_dataset_for_day(
                     "option_type": info["option_type"],
                     "lot_size": lot,
                     **feats,
+                    # Logged diagnostics ONLY (NOT used in baseline 8-feature model):
+                    # add to models only after post-cost OOS ablation/DSR improvement.
+                    "decision_bid": opt_latest.get("bid"),
+                    "decision_ask": opt_latest.get("ask"),
+                    "decision_spread_pts": opt_latest.get("spread_pts"),
+                    "decision_spread_bps": opt_latest.get("full_spread_bps"),
+                    "spot_at_tick": opt_latest.get("spot_at_tick"),
+                    "forward_price": opt_latest.get("forward_price"),
+                    "moneyness_pts": opt_latest.get("moneyness_pts"),
+                    "iv": opt_latest.get("iv"),
+                    "delta": opt_latest.get("delta"),
+                    "gamma": opt_latest.get("gamma"),
+                    "vega": opt_latest.get("vega"),
+                    "theta_per_day": opt_latest.get("theta_per_day"),
+                    "time_to_expiry_years": opt_latest.get("time_to_expiry_years"),
+                    "intrinsic_value": opt_latest.get("intrinsic_value"),
+                    "greeks_status": opt_latest.get("greeks_status"),
                     "entry_time_ist": entry_dt,
                     "exit_time_ist": exit_dt,
                     "entry_ns": label_res["entry_ns"],
@@ -653,6 +682,21 @@ def build_intraday_v2_dataset(
         "oi_change_5m_reason": pl.String(),
         "spread_bps": pl.Float64(),
         "spread_bps_reason": pl.String(),
+        "decision_bid": pl.Float64(),
+        "decision_ask": pl.Float64(),
+        "decision_spread_pts": pl.Float64(),
+        "decision_spread_bps": pl.Float64(),
+        "spot_at_tick": pl.Float64(),
+        "forward_price": pl.Float64(),
+        "moneyness_pts": pl.Float64(),
+        "iv": pl.Float64(),
+        "delta": pl.Float64(),
+        "gamma": pl.Float64(),
+        "vega": pl.Float64(),
+        "theta_per_day": pl.Float64(),
+        "time_to_expiry_years": pl.Float64(),
+        "intrinsic_value": pl.Float64(),
+        "greeks_status": pl.String(),
     }
     df = pl.DataFrame(
         all_rows, infer_schema_length=None, schema_overrides=schema_overrides
@@ -663,9 +707,31 @@ def build_intraday_v2_dataset(
     df.write_parquet(tmp_pq, compression="zstd")
     tmp_pq.replace(dataset_path)
 
+    logged_greeks_iv_cols = [
+        "iv",
+        "delta",
+        "gamma",
+        "vega",
+        "theta_per_day",
+        "time_to_expiry_years",
+        "intrinsic_value",
+        "greeks_status",
+        "decision_bid",
+        "decision_ask",
+        "decision_spread_pts",
+        "decision_spread_bps",
+        "spot_at_tick",
+        "forward_price",
+        "moneyness_pts",
+    ]
     null_rates = {
         feat: round(float(df[feat].null_count()) / float(df.height), 4)
         for feat in (*BASELINE_FEATURE_NAMES, *CANDIDATE_FEATURE_NAMES)
+    }
+    greeks_iv_null_rates = {
+        col: round(float(df[col].null_count()) / float(df.height), 4)
+        for col in logged_greeks_iv_cols
+        if col in df.columns
     }
     by_opt_type: dict[str, dict[str, Any]] = {}
     for ot in ("CE", "PE"):
@@ -692,6 +758,12 @@ def build_intraday_v2_dataset(
         "feature_version": FEATURE_VERSION,
         "features": list(BASELINE_FEATURE_NAMES),
         "candidate_features": list(CANDIDATE_FEATURE_NAMES),
+        "logged_greeks_iv_columns": logged_greeks_iv_cols,
+        "logged_greeks_iv_null_rates": greeks_iv_null_rates,
+        "greeks_iv_policy": (
+            "Logged as diagnostic columns only; NOT used by baseline model. "
+            "Add only if post-cost OOS ablation/DSR improves."
+        ),
         "rows": int(df.height),
         "unique_dates": int(df["trade_date"].n_unique()),
         "effective_sample_size": round(n_eff, 2),

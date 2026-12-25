@@ -669,7 +669,7 @@ export interface LiveHealthResponse {
   bars_emitted_last_poll: number;
   disk_free_gb: number | null;
   mem_available_mb: number | null;
-  model_status: "no_model" | "shadow" | "active";
+  model_status: "no_model" | "shadow" | "display_only" | "active";
   last_error: string | null;
 }
 
@@ -695,7 +695,7 @@ export interface LiveMarketResponse {
   closed_bars_trade_date: string | null;
   closed_spot_5m: ClosedSpotBar[];
   options_snapshot: Record<string, string | number | null>[];
-  model_status: "no_model" | "shadow" | "active";
+  model_status: "no_model" | "shadow" | "display_only" | "active";
 }
 
 export interface LiveVolatilityResponse {
@@ -723,9 +723,12 @@ export interface LiveVolatilityResponse {
   vol_regime_source: string | null;
   vol_regime_thresholds: Record<string, number>;
   hmm_status: string;
-  model_status: "no_model" | "shadow" | "active";
+  model_status: "no_model" | "shadow" | "display_only" | "active";
   model_version: string | null;
   trained_cutoff: string | null;
+  har_rv_display_only?: boolean;
+  har_rv_model_id?: string | null;
+  har_rv_qlike_var?: number | null;
   har_rv_h1_forecast_ann: number | null;
   har_rv_h1_forecast_source: string | null;
   cheapness_allow_entry: boolean | null;
@@ -745,7 +748,7 @@ export interface LiveRegimeResponse {
   iv_term_slope: number | null;
   rv_to_atm_iv_ratio: number | null;
   hmm_status: string;
-  model_status: "no_model" | "shadow" | "active";
+  model_status: "no_model" | "shadow" | "display_only" | "active";
 }
 
 export const SYNTHETIC_BANNER_TEXT = "SYNTHETIC DATA - NOT EVIDENCE OF EDGE";

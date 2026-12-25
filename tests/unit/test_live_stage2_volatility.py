@@ -266,3 +266,79 @@ def test_tailer_writes_live_volatility_and_api_auth_sse(tmp_path: Path) -> None:
     sse = client.get("/live/stream?interval_seconds=1&max_events=1")
     assert sse.status_code == 200
     assert "event: volatility" in sse.text
+
+
+def test_stage1_log_har_rv_bundle_is_display_only_no_gating(tmp_path: Path) -> None:
+    import math
+
+    bundle_dir = tmp_path / "har_rv_5m_log_h1__1.0.0__abc123"
+    bundle_dir.mkdir(parents=True)
+    recent_rv = [0.00006 + 0.000005 * (i % 5) for i in range(22)]
+    intercept = -2.55
+    coefs = [0.30, 0.23, 0.22]
+    resid_var = 0.48
+    (bundle_dir / "model.json").write_text(
+        json.dumps(
+            {
+                "model_id": "har_rv_5m_log_h1__1.0.0__abc123",
+                "model_name": "har_rv_5m_log_h1",
+                "last_feature_date": "2026-12-22",
+                "n_final_train_obs": 1205,
+                "log_space_intercept": intercept,
+                "log_space_coefficients": coefs,
+                "residual_variance_log_space": resid_var,
+                "recent_daily_total_rv": recent_rv,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (bundle_dir / "metrics.json").write_text(
+        json.dumps({"models": {"har_rv_log_jensen": {"qlike_var": 0.331667}}}),
+        encoding="utf-8",
+    )
+
+    art, reason = load_har_rv_h1_artifact(bundle_dir / "model.json")
+    assert art is not None and reason == "ok"
+    assert art.display_only is True
+    assert art.mode == "display_only"
+    assert art.is_log_space is True
+    assert art.qlike_var == 0.331667
+
+    rv_d = recent_rv[-1]
+    rv_w = sum(recent_rv[-5:]) / 5.0
+    rv_m = sum(recent_rv) / 22.0
+    pred_log = (
+        intercept
+        + coefs[0] * math.log(rv_d)
+        + coefs[1] * math.log(rv_w)
+        + coefs[2] * math.log(rv_m)
+    )
+    expected_ann = round(math.sqrt(math.exp(pred_log + 0.5 * resid_var) * 252.0), 6)
+
+    snap = build_live_volatility_snapshot(
+        updated_at_ist="2026-12-24T10:00:05",
+        trade_date="2026-12-24",
+        closed_spot_bars=[{"close": 25500.0}, {"close": 25510.0}],
+        options_snapshot=[
+            {
+                "expiry_date": "2026-12-29",
+                "strike_price": 25500.0,
+                "option_type": "CE",
+                "iv": 0.14,
+            }
+        ],
+        spot_ltp=25510.0,
+        india_vix_level=13.5,
+        artifact=art,
+        artifact_reason=reason,
+    )
+    assert snap["model_status"] == "display_only"
+    assert snap["har_rv_display_only"] is True
+    assert snap["har_rv_model_id"] == "har_rv_5m_log_h1__1.0.0__abc123"
+    assert snap["har_rv_qlike_var"] == 0.331667
+    assert snap["har_rv_h1_forecast_ann"] == expected_ann
+    assert snap["har_rv_h1_forecast_source"] == "stage1_log_space_jensen"
+    # Display only: MUST NEVER gate entries
+    assert snap["cheapness_allow_entry"] is None
+    assert snap["cheapness_reason"] == "display_only"
+

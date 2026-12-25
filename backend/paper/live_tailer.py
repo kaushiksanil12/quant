@@ -29,6 +29,7 @@ import polars as pl
 
 from ml.data_processing.live_volatility import (
     build_live_volatility_snapshot,
+    discover_latest_stage1_har_rv_model,
     load_har_rv_h1_artifact,
 )
 from ml.data_processing.market_calendar import (
@@ -101,6 +102,7 @@ class LiveTailerConfig:
             raw_collector = str(Path.cwd() / "ml" / "collector" / "data")
         if not raw_state:
             raw_state = str(Path.cwd() / "var" / "live_state")
+        har_path = Path(raw_har_model) if raw_har_model else discover_latest_stage1_har_rv_model()
         return cls(
             collector_data_dir=Path(raw_collector),
             live_state_dir=Path(raw_state),
@@ -110,7 +112,7 @@ class LiveTailerConfig:
             bar_close_grace_seconds=float(
                 os.environ.get("LIVE_BAR_CLOSE_GRACE_SECONDS", DEFAULT_BAR_CLOSE_GRACE_SECONDS)
             ),
-            har_rv_h1_model_path=Path(raw_har_model) if raw_har_model else None,
+            har_rv_h1_model_path=har_path,
         )
 
     def day_dir(self, trade_date: date) -> Path:

@@ -477,7 +477,7 @@ class LiveHealthResponse(_StrictModel):
     bars_emitted_last_poll: int = 0
     disk_free_gb: float | None = None
     mem_available_mb: float | None = None
-    model_status: Literal["no_model", "shadow", "active"] = "no_model"
+    model_status: Literal["no_model", "shadow", "display_only", "active"] = "no_model"
     last_error: str | None = None
 
 
@@ -497,7 +497,7 @@ class LiveMarketResponse(_StrictModel):
     closed_bars_trade_date: str | None = None
     closed_spot_5m: list[ClosedSpotBar] = Field(default_factory=list)
     options_snapshot: list[dict[str, Any]] = Field(default_factory=list)
-    model_status: Literal["no_model", "shadow", "active"] = "no_model"
+    model_status: Literal["no_model", "shadow", "display_only", "active"] = "no_model"
 
 
 class LiveVolatilityResponse(_StrictModel):
@@ -527,9 +527,12 @@ class LiveVolatilityResponse(_StrictModel):
     vol_regime_source: str | None = None
     vol_regime_thresholds: dict[str, float] = Field(default_factory=dict)
     hmm_status: str = "disabled_pending_positive_oos_ev"
-    model_status: Literal["no_model", "shadow", "active"] = "no_model"
+    model_status: Literal["no_model", "shadow", "display_only", "active"] = "no_model"
     model_version: str | None = None
     trained_cutoff: str | None = None
+    har_rv_display_only: bool = False
+    har_rv_model_id: str | None = None
+    har_rv_qlike_var: float | None = None
     har_rv_h1_forecast_ann: float | None = None
     har_rv_h1_forecast_source: str | None = None
     cheapness_allow_entry: bool | None = None
@@ -551,7 +554,7 @@ class LiveRegimeResponse(_StrictModel):
     iv_term_slope: float | None = None
     rv_to_atm_iv_ratio: float | None = None
     hmm_status: str = "disabled_pending_positive_oos_ev"
-    model_status: Literal["no_model", "shadow", "active"] = "no_model"
+    model_status: Literal["no_model", "shadow", "display_only", "active"] = "no_model"
 
 
 class ErrorDetailResponse(_StrictModel):

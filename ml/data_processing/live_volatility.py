@@ -1,17 +1,19 @@
 """Pure causal intraday volatility, term-structure, and regime snapshot builder (Stage 2).
 
 Shared by offline evaluation and the low-memory EC2 live tailer. Zero I/O side effects
-beyond read-only loading of an optional ``har_rv_h1`` artifact JSON.
+beyond read-only loading of an optional ``har_rv_h1`` or Stage 1 log-space HAR-RV bundle.
+Stage 1 log-space HAR-RV bundles are strictly **display only** and never gate entries.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
-from math import isfinite, log, sqrt
+from math import exp, isfinite, log, sqrt
 from pathlib import Path
 from typing import Any, Literal
 
@@ -21,12 +23,12 @@ LOW_VOL_THRESHOLD: float = 0.12
 HIGH_VOL_THRESHOLD: float = 0.20
 
 VolRegimeLabel = Literal["LOW_VOL", "NORMAL_VOL", "HIGH_VOL", "UNKNOWN"]
-ModelStatusLabel = Literal["no_model", "shadow", "active"]
+ModelStatusLabel = Literal["no_model", "shadow", "display_only", "active"]
 
 
 @dataclass(frozen=True, slots=True)
 class HarRvH1Artifact:
-    """Validated read-only ``har_rv_h1`` model artifact (mode defaults to ``shadow``)."""
+    """Validated read-only ``har_rv_h1`` or Stage 1 log-space HAR-RV model artifact."""
 
     model_version: str
     trained_cutoff: str | None
@@ -37,11 +39,127 @@ class HarRvH1Artifact:
     n_obs: int
     recent_daily_rv: tuple[float, ...] = ()
     latest_rv_h1_forecast_ann: float | None = None
-    mode: Literal["shadow", "active"] = "shadow"
+    mode: Literal["shadow", "display_only", "active"] = "shadow"
+    is_log_space: bool = False
+    residual_variance_log_space: float = 0.0
+    display_only: bool = False
+    model_id: str | None = None
+    qlike_var: float | None = None
+
+
+def discover_latest_stage1_har_rv_model(data_root: Path | None = None) -> Path | None:
+    """Return latest Stage 1 HAR-RV ``model.json`` (prefers 5m, falls back to 1m), if present."""
+    root = (
+        data_root
+        if data_root is not None
+        else Path(os.environ.get("QUAT_DATA_ROOT", r"C:\quat_data"))
+    )
+    models_root = root / "gold" / "models"
+    for family in ("har_rv_5m_log_h1", "har_rv_1m_log_h1"):
+        fam_dir = models_root / family
+        if not fam_dir.is_dir():
+            continue
+        candidates = sorted(
+            (
+                p / "model.json"
+                for p in fam_dir.iterdir()
+                if p.is_dir() and (p / "model.json").is_file()
+            ),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if candidates:
+            return candidates[0]
+    return None
+
+
+def _load_stage1_log_har_artifact(
+    path: Path,
+    raw_bytes: bytes,
+    data: dict[str, Any],
+) -> tuple[HarRvH1Artifact | None, str]:
+    """Load a Stage 1 ``har_rv_*_log_h1`` ``model.json`` strictly as display-only."""
+    try:
+        intercept = float(data["log_space_intercept"])
+        coefs = data["log_space_coefficients"]
+        if not isinstance(coefs, list) or len(coefs) != 3:
+            return None, "invalid_log_space_coefficients"
+        beta_d, beta_w, beta_m = (float(coefs[0]), float(coefs[1]), float(coefs[2]))
+        resid_var = float(data.get("residual_variance_log_space", 0.0))
+        n_obs = int(data.get("n_final_train_obs", 0))
+    except (KeyError, TypeError, ValueError):
+        return None, "invalid_stage1_model_params"
+
+    if not all(isfinite(v) for v in (intercept, beta_d, beta_w, beta_m, resid_var)) or n_obs < 24:
+        return None, "invalid_stage1_model_params"
+
+    recent_rv: tuple[float, ...] = ()
+    recent_raw = data.get("recent_daily_total_rv")
+    if isinstance(recent_raw, list) and len(recent_raw) >= 22:
+        try:
+            vals = tuple(float(x) for x in recent_raw[-22:])
+            if all(isfinite(x) and x > 0.0 for x in vals):
+                recent_rv = vals
+        except (TypeError, ValueError):
+            recent_rv = ()
+
+    latest_fc: float | None = None
+    raw_fc = data.get("latest_forecast_ann_vol")
+    if isinstance(raw_fc, (int, float)) and not isinstance(raw_fc, bool):
+        f_fc = float(raw_fc)
+        if isfinite(f_fc) and f_fc >= 0.0:
+            latest_fc = f_fc
+
+    qlike_var: float | None = None
+    metrics_path = path.parent / "metrics.json"
+    if metrics_path.is_file():
+        try:
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+            q_raw = metrics.get("models", {}).get("har_rv_log_jensen", {}).get("qlike_var")
+            if (
+                isinstance(q_raw, (int, float))
+                and not isinstance(q_raw, bool)
+                and isfinite(float(q_raw))
+            ):
+                qlike_var = round(float(q_raw), 6)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+            qlike_var = None
+
+    model_id_raw = data.get("model_id")
+    model_id = str(model_id_raw) if model_id_raw else None
+    digest = hashlib.sha256(raw_bytes).hexdigest()[:10]
+    cutoff_raw = data.get("last_feature_date")
+    trained_cutoff = str(cutoff_raw) if cutoff_raw is not None else None
+    model_name = str(data.get("model_name") or "har_rv_log_h1")
+
+    return (
+        HarRvH1Artifact(
+            model_version=model_id or f"{model_name}_{digest}",
+            trained_cutoff=trained_cutoff,
+            intercept=intercept,
+            beta_daily=beta_d,
+            beta_weekly=beta_w,
+            beta_monthly=beta_m,
+            n_obs=n_obs,
+            recent_daily_rv=recent_rv,
+            latest_rv_h1_forecast_ann=latest_fc,
+            mode="display_only",
+            is_log_space=True,
+            residual_variance_log_space=resid_var,
+            display_only=True,
+            model_id=model_id,
+            qlike_var=qlike_var,
+        ),
+        "ok",
+    )
 
 
 def load_har_rv_h1_artifact(path: Path | None) -> tuple[HarRvH1Artifact | None, str]:
-    """Load and validate a ``har_rv_h1`` artifact JSON; fail closed to ``(None, reason)``."""
+    """Load and validate a HAR-RV artifact JSON; fail closed to ``(None, reason)``.
+
+    Supports both Stage 1 log-space bundles (``model.json``, forced ``display_only``)
+    and legacy ``har_rv_h1`` JSON files (``shadow`` by default).
+    """
     if path is None:
         return None, "no_model"
     if not path.exists() or not path.is_file():
@@ -52,7 +170,17 @@ def load_har_rv_h1_artifact(path: Path | None) -> tuple[HarRvH1Artifact | None, 
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None, "artifact_unreadable"
 
-    if not isinstance(data, dict) or data.get("model") != "har_rv_h1":
+    if not isinstance(data, dict):
+        return None, "invalid_model_type"
+
+    if (
+        isinstance(data.get("model_name"), str)
+        and str(data["model_name"]).startswith("har_rv_")
+        and "log_space_intercept" in data
+    ):
+        return _load_stage1_log_har_artifact(path, raw_bytes, data)
+
+    if data.get("model") != "har_rv_h1":
         return None, "invalid_model_type"
 
     params = data.get("final_params")
@@ -116,6 +244,24 @@ def _predict_from_artifact(
     *,
     trading_days: float = TRADING_DAYS_PER_YEAR,
 ) -> tuple[float | None, str]:
+    if artifact.is_log_space:
+        if len(artifact.recent_daily_rv) >= 22:
+            arr = artifact.recent_daily_rv[-22:]
+            rv_d = arr[-1]
+            rv_w = sum(arr[-5:]) / 5.0
+            rv_m = sum(arr) / float(len(arr))
+            if rv_d > 0.0 and rv_w > 0.0 and rv_m > 0.0:
+                pred_log = (
+                    artifact.intercept
+                    + artifact.beta_daily * log(rv_d)
+                    + artifact.beta_weekly * log(rv_w)
+                    + artifact.beta_monthly * log(rv_m)
+                )
+                pred_var = exp(pred_log + 0.5 * artifact.residual_variance_log_space)
+                return round(sqrt(max(pred_var, 0.0) * trading_days), 6), "stage1_log_space_jensen"
+        if artifact.latest_rv_h1_forecast_ann is not None:
+            return round(artifact.latest_rv_h1_forecast_ann, 6), "from_artifact_latest_forecast"
+        return None, "missing_recent_daily_rv"
     if len(artifact.recent_daily_rv) >= 22:
         arr = artifact.recent_daily_rv[-22:]
         rv_d = arr[-1]
@@ -289,12 +435,15 @@ def build_live_volatility_snapshot(
         india_vix_level=india_vix_level,
     )
 
-    # Optional har_rv_h1 cheapness gate — strictly fail closed to "no_model" when absent.
+    # Optional HAR-RV forecast — Stage 1 log-space bundles are strictly display-only (no gating).
     model_status: ModelStatusLabel = "no_model"
     model_version: str | None = None
     trained_cutoff: str | None = None
     har_fc_ann: float | None = None
     har_fc_source: str | None = None
+    har_display_only = False
+    har_model_id: str | None = None
+    har_qlike_var: float | None = None
     cheapness_allow: bool | None = None
     cheapness_ratio: float | None = None
     cheapness_reason = artifact_reason
@@ -303,8 +452,20 @@ def build_live_volatility_snapshot(
         model_status = artifact.mode
         model_version = artifact.model_version
         trained_cutoff = artifact.trained_cutoff
+        har_display_only = artifact.display_only
+        har_model_id = artifact.model_id
+        har_qlike_var = artifact.qlike_var
         har_fc_ann, har_fc_source = _predict_from_artifact(artifact)
-        if har_fc_ann is not None and atm_iv_mid is not None and atm_iv_mid > 0.0:
+        if artifact.display_only:
+            # Display only: never gate/allow/block trade entries.
+            cheapness_allow = None
+            cheapness_ratio = (
+                round(har_fc_ann / atm_iv_mid, 6)
+                if har_fc_ann is not None and atm_iv_mid is not None and atm_iv_mid > 0.0
+                else None
+            )
+            cheapness_reason = "display_only" if har_fc_ann is not None else har_fc_source
+        elif har_fc_ann is not None and atm_iv_mid is not None and atm_iv_mid > 0.0:
             cheapness_ratio = round(har_fc_ann / atm_iv_mid, 6)
             cheapness_allow = cheapness_ratio > min_iv_cheapness_ratio
             cheapness_reason = "vol_cheap_pass" if cheapness_allow else "iv_expensive_block"
@@ -344,6 +505,9 @@ def build_live_volatility_snapshot(
         "model_status": model_status,
         "model_version": model_version,
         "trained_cutoff": trained_cutoff,
+        "har_rv_display_only": har_display_only,
+        "har_rv_model_id": har_model_id,
+        "har_rv_qlike_var": har_qlike_var,
         "har_rv_h1_forecast_ann": har_fc_ann,
         "har_rv_h1_forecast_source": har_fc_source,
         "cheapness_allow_entry": cheapness_allow,
