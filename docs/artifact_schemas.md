@@ -1,8 +1,8 @@
 # Dashboard Artifact Schemas
 
-All 15 Parquet table contracts validated at query time by [`dashboard_api/schemas.py`](../dashboard_api/schemas.py) and [`dashboard_api/db.py`](../dashboard_api/db.py). Missing required columns raise `ParquetSchemaMismatchError` (HTTP `500`, `error: "schema_mismatch"`) with expected vs actual column lists rather than silently defaulting or coercing.
+All 15 Parquet table contracts validated at query time by [`backend/api/schemas.py`](../backend/api/schemas.py) and [`backend/api/db.py`](../backend/api/db.py). Missing required columns raise `ParquetSchemaMismatchError` (HTTP `500`, `error: "schema_mismatch"`) with expected vs actual column lists rather than silently defaulting or coercing.
 
-> Generated/verified against `TableSchemaSpec` definitions in `dashboard_api/schemas.py` and parameterized contract tests in `tests/unit/test_dashboard_pass_f.py`.
+> Generated/verified against `TableSchemaSpec` definitions in `backend/api/schemas.py` and parameterized contract tests in `tests/unit/test_dashboard_pass_f.py`.
 
 | Table / File | Required Columns | Optional Columns | Used By Views |
 |---|---|---|---|
@@ -23,7 +23,7 @@ All 15 Parquet table contracts validated at query time by [`dashboard_api/schema
 | `trades.parquet` (paper runs) | `fill_id` (str), `trade_date` (date), `side` (str), `trading_symbol` (str), `lots` (i32), `lot_size` (i32), `fill_price` (f64), `quote_bid` (f64), `quote_ask` (f64), `total_charges_inr` (f64) | `executed_at_ist`, `exchange_segment`, `instrument_token`, `expiry_date`, `strike_price`, `option_type`, `quantity_units`, `spot_at_fill`, `gross_turnover_inr`, `brokerage_inr`, `stt_inr`, `exchange_txn_inr`, `sebi_turnover_inr`, `stamp_duty_inr`, `gst_inr`, `cash_after_inr`, `realized_gross_pnl_inr`, `implied_vol`, `delta`, `gamma`, `theta_per_day`, `vega_per_pct` | Paper Trading |
 
 ### Alias Resolution
-`dashboard_api/schemas.py` resolves friendly aliases via `FEATURE_COLUMN_ALIASES`:
+`backend/api/schemas.py` resolves friendly aliases via `FEATURE_COLUMN_ALIASES`:
 - `skew` → `cm_30d_skew_25d` | `target_skew_25d` | `skew`
 - `basis` → `near_fut_basis_pct` | `basis`
 - `pcr` / `PCR` → `pcr_oi` | `near_expiry_pcr_oi` | `pcr`

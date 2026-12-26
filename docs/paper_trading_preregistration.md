@@ -22,10 +22,10 @@
 ---
 
 ## 3. Data Collection Prerequisites (Start Immediately)
-Before paper PnL is eligible for validation, log **live L1 broker bid/ask snapshots** 3x/day (`09:30, 12:30, 15:15 IST`) via [`scripts/log_live_spreads.py`](../scripts/log_live_spreads.py):
+Before paper PnL is eligible for validation, log **live L1 broker bid/ask snapshots** 3x/day (`09:30, 12:30, 15:15 IST`) via [`scripts/log_spreads.py`](../scripts/log_spreads.py):
 - Front weekly & near-monthly NIFTY ATM CE/PE (`±2.5%` strikes).
 - Near-month NIFTY futures (`FUTIDX`).
-- Replace placeholder spreads in [`costs.yaml`](../backtest/configs/costs.yaml) once `>= 15` trading days and `>= 30` snapshots per bucket are calibrated (`p75_spread_bps`).
+- Replace placeholder spreads in [`configs/domain/costs.yaml`](../configs/domain/costs.yaml) once `>= 15` trading days and `>= 30` snapshots per bucket are calibrated (`p75_spread_bps`). *(Intraday option research uses the separate verified [`configs/domain/costs_intraday_v2.yaml`](../configs/domain/costs_intraday_v2.yaml).)*
 
 ---
 

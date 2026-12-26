@@ -4,13 +4,13 @@ This companion README explains the internal design of the **NSE Equity Derivativ
 
 > **Important Research Guardrails**
 > 1. **Synthetic Data Caveat**: Outputs from `SyntheticDataLoader` emit `SyntheticDataWarning` and demonstrate pipeline causality and accounting mechanics only — **never market edge**.
-> 2. **Placeholder Regulatory & Reference Rates**: Fee schedules in [`backtest/configs/costs.yaml`](backtest/configs/costs.yaml) (`is_placeholder: true`), rules in [`data_loading/configs/bhavcopy.yaml`](data_loading/configs/bhavcopy.yaml), and point-in-time CSV tables in [`data_loading/reference/`](data_loading/reference/) carry explicit `PLACEHOLDER` / `TODO` markers and must be verified against official NSE, SEBI, and RBI circulars before live capital allocation.
+> 2. **Placeholder Regulatory & Reference Rates**: Fee schedules in [`configs/domain/costs.yaml`](configs/domain/costs.yaml) (`is_placeholder: true`), rules in [`configs/domain/bhavcopy.yaml`](configs/domain/bhavcopy.yaml), and point-in-time CSV tables in [`configs/reference/`](configs/reference/) carry explicit `PLACEHOLDER` / `TODO` markers and must be verified against official NSE, SEBI, and RBI circulars before live capital allocation.
 
 ---
 
 ## 1. Microservice Architecture & Dependency Rules
 
-The codebase is organized as **four strictly isolated domain microservices** coordinated by thin composition pipelines (`pipelines/`) over a single shared wire-schema and port layer (`contracts/`). Sibling services **never import one another directly** — a rule enforced automatically by AST inspection in [`tests/unit/test_service_boundaries.py`](tests/unit/test_service_boundaries.py).
+The codebase is organized as **four strictly isolated domain microservices** coordinated by thin composition pipelines (`ml/evaluation/pipelines/`) over a single shared wire-schema and port layer (`core/contracts/`). Sibling services **never import one another directly** — a rule enforced automatically by AST inspection in [`tests/architecture/test_layer_dependencies.py`](tests/architecture/test_layer_dependencies.py).
 
 ```mermaid
 flowchart TB
@@ -22,26 +22,26 @@ flowchart TB
         CLI_CHK["scripts/check.py (ruff + mypy + pytest)"]
     end
 
-    subgraph Comp["Composition Root (pipelines/)"]
-        P_VAL["pipelines/real_data_validation.py"]
-        P_RV["pipelines/synthetic_rv_pipeline.py"]
-        P_BT["pipelines/backtest_runner.py"]
+    subgraph Comp["Composition Root (ml/evaluation/pipelines/)"]
+        P_VAL["ml/evaluation/pipelines/real_data_validation.py"]
+        P_RV["ml/evaluation/pipelines/synthetic_rv_pipeline.py"]
+        P_BT["ml/evaluation/pipelines/backtest_runner.py"]
     end
 
     subgraph Services["Isolated Domain Microservices (Zero Cross-Service Imports)"]
         direction LR
-        S1["data_loading/\nconfigs/bhavcopy.yaml + reference/*.csv\nservice.py + rust_bridge.py"]
-        S2["data_processing/\nconfigs/processing.yaml\nservice.py + rust_bridge.py"]
-        S3["models/\nconfigs/model.yaml + strategy.yaml\nservice.py + rust_bridge.py"]
-        S4["backtest/\nconfigs/costs.yaml\nservice.py + rust_bridge.py"]
+        S1["ml/data_processing/synthetic_loading/\nconfigs/bhavcopy.yaml + reference/*.csv\nservice.py + rust_bridge.py"]
+        S2["ml/data_processing/\nconfigs/processing.yaml\nservice.py + rust_bridge.py"]
+        S3["ml/training/\nconfigs/model.yaml + strategy.yaml\nservice.py + rust_bridge.py"]
+        S4["ml/evaluation/backtest/\nconfigs/costs.yaml\nservice.py + rust_bridge.py"]
     end
 
-    subgraph Shared["Shared Wire Contracts & Ports (contracts/)"]
-        C_MD["contracts/market_data.py\nDERIVATIVE_TICK_ARROW_SCHEMA\nMarketDataLoader"]
-        C_PR["contracts/processing.py\nPricingKernelPort\nDataQualityChecker"]
-        C_MO["contracts/models.py\nTRADING_SIGNAL_ARROW_SCHEMA\nVolatilityForecasterPort"]
-        C_EX["contracts/execution.py\nORDER_LEG_INTENT_ARROW_SCHEMA\nOrderRouter + CostConfig"]
-        C_RS["contracts/rust_abi.py\nresolve_rust_backend\nverify_array_kernel_parity"]
+    subgraph Shared["Shared Wire Contracts & Ports (core/contracts/)"]
+        C_MD["core/contracts/market_data.py\nDERIVATIVE_TICK_ARROW_SCHEMA\nMarketDataLoader"]
+        C_PR["core/contracts/processing.py\nPricingKernelPort\nDataQualityChecker"]
+        C_MO["core/contracts/models.py\nTRADING_SIGNAL_ARROW_SCHEMA\nVolatilityForecasterPort"]
+        C_EX["core/contracts/execution.py\nORDER_LEG_INTENT_ARROW_SCHEMA\nOrderRouter + CostConfig"]
+        C_RS["core/contracts/rust_abi.py\nresolve_rust_backend\nverify_array_kernel_parity"]
     end
 
     subgraph RustOpt["Optional Stage-2 Native Rust PyO3 Crates"]
@@ -81,12 +81,12 @@ flowchart TB
 
 | Package | Role & Responsibilities | Local Configs & Reference Files | Facade & Rust Bridge |
 | :--- | :--- | :--- | :--- |
-| [`contracts/`](contracts/) | Immutable Pydantic v2 models, 22-column derivative tick & signal/order Arrow schemas, `Protocol` ports (`MarketDataLoader`, `PricingKernelPort`, `DataQualityChecker`, `VolatilityForecasterPort`, `OrderRouter`), pure array helpers, and Rust ABI registry. Zero dependency on any domain package. | `contracts/config_base.py` (strict YAML loader & date window helper) | [`contracts/rust_abi.py`](contracts/rust_abi.py) |
-| [`data_loading/`](data_loading/) | Public NSE archive downloader (`nsearchives.nseindia.com` + `PR*.zip` fallback), dual-format `legacy`/`udiff` F&O bhavcopy parsers, spot & VIX CSV loaders, point-in-time CSV reference lookups, idempotent year-partitioned Parquet cache (`_parquet_cache`), DuckDB SQL view (`bhavcopy_eod`), and synthetic Heston/rough-like chain generator. | [`data_loading/configs/bhavcopy.yaml`](data_loading/configs/bhavcopy.yaml), [`data_loading/reference/*.csv`](data_loading/reference/) | [`DataLoadingService`](data_loading/service.py) -> `nse_rust_loading` |
-| [`data_processing/`](data_processing/) | Vectorized Black-76 pricing, Newton-Raphson + bisection IV solver, spot-BSM divergence flags, Greeks, 7-gate bhavcopy data-quality audit, liquidity/staleness filter, constant-maturity 30D total-variance interpolation, 25-delta skew, causal rolling IVR/IVP/RV, PCR & futures OI buildup, and year-partitioned feature Parquet/DuckDB writer. | [`data_processing/configs/processing.yaml`](data_processing/configs/processing.yaml) | [`DataProcessingService`](data_processing/service.py) -> `nse_rust_processing` |
-| [`models/`](models/) | Near-futures rollover-safe OHLC RV estimators (Close-to-Close, Parkinson, Garman-Klass), HAR-RV (Corsi daily/weekly/monthly lags + ridge OLS in level or log space), naive & causal EWMA baselines, purged + embargoed walk-forward splitter with target-leakage detector, RMSE / QLIKE / Mincer-Zarnowitz evaluation, and strategy/model config ownership. | [`models/configs/model.yaml`](models/configs/model.yaml), [`models/configs/strategy.yaml`](models/configs/strategy.yaml) | [`ForecastModelService`](models/service.py) -> `nse_rust_models` |
-| [`backtest/`](backtest/) | Event-driven strictly `T+1` simulator, multi-leg & futures hedge tracker (`Short Straddle` extensible to strangle/condor), whole-lot delta-hedging, holiday-aware cash expiry settlement & futures roll, SPAN + exposure margin engine & shortfall rules, effective-date versioned statutory cost & spread/size slippage engine, Greek PnL attribution, statistical stability & stress sweeps. | [`backtest/configs/costs.yaml`](backtest/configs/costs.yaml) | [`BacktestService`](backtest/service.py) -> `nse_rust_execution` |
-| [`pipelines/`](pipelines/) | Dependency-injection composition root assembling the isolated services for end-to-end backtests, real-data validation, and synthetic RV benchmarks. | Consumes configs via service facades | Orchestrates all backends |
+| [`core/contracts/`](core/contracts/) | Immutable Pydantic v2 models, 22-column derivative tick & signal/order Arrow schemas, `Protocol` ports (`MarketDataLoader`, `PricingKernelPort`, `DataQualityChecker`, `VolatilityForecasterPort`, `OrderRouter`), pure array helpers, and Rust ABI registry. Zero dependency on any domain package. | `core/contracts/config_base.py` (strict YAML loader & date window helper) | [`core/contracts/rust_abi.py`](core/contracts/rust_abi.py) |
+| [`ml/data_processing/synthetic_loading/`](ml/data_processing/synthetic_loading/) | Public NSE archive downloader (`nsearchives.nseindia.com` + `PR*.zip` fallback), dual-format `legacy`/`udiff` F&O bhavcopy parsers, spot & VIX CSV loaders, point-in-time CSV reference lookups, idempotent year-partitioned Parquet cache (`_parquet_cache`), DuckDB SQL view (`bhavcopy_eod`), and synthetic Heston/rough-like chain generator. | [`configs/domain/bhavcopy.yaml`](configs/domain/bhavcopy.yaml), [`configs/reference/*.csv`](configs/reference/) | [`DataLoadingService`](ml/data_processing/synthetic_loading/service.py) -> `nse_rust_loading` |
+| [`ml/data_processing/`](ml/data_processing/) | Vectorized Black-76 pricing, Newton-Raphson + bisection IV solver, spot-BSM divergence flags, Greeks, 7-gate bhavcopy data-quality audit, liquidity/staleness filter, constant-maturity 30D total-variance interpolation, 25-delta skew, causal rolling IVR/IVP/RV, PCR & futures OI buildup, and year-partitioned feature Parquet/DuckDB writer. | [`configs/domain/processing.yaml`](configs/domain/processing.yaml) | [`DataProcessingService`](ml/data_processing/service.py) -> `nse_rust_processing` |
+| [`ml/training/`](ml/training/) | Near-futures rollover-safe OHLC RV estimators (Close-to-Close, Parkinson, Garman-Klass), HAR-RV (Corsi daily/weekly/monthly lags + ridge OLS in level or log space), naive & causal EWMA baselines, purged + embargoed walk-forward splitter with target-leakage detector, RMSE / QLIKE / Mincer-Zarnowitz evaluation, and strategy/model config ownership. | [`configs/model/model.yaml`](configs/model/model.yaml), [`configs/model/strategy.yaml`](configs/model/strategy.yaml) | [`ForecastModelService`](ml/training/service.py) -> `nse_rust_models` |
+| [`ml/evaluation/backtest/`](ml/evaluation/backtest/) | Event-driven strictly `T+1` simulator, multi-leg & futures hedge tracker (`Short Straddle` extensible to strangle/condor), whole-lot delta-hedging, holiday-aware cash expiry settlement & futures roll, SPAN + exposure margin engine & shortfall rules, effective-date versioned statutory cost & spread/size slippage engine, Greek PnL attribution, statistical stability & stress sweeps. | [`configs/domain/costs.yaml`](configs/domain/costs.yaml) | [`BacktestService`](ml/evaluation/backtest/service.py) -> `nse_rust_execution` |
+| [`ml/evaluation/pipelines/`](ml/evaluation/pipelines/) | Dependency-injection composition root assembling the isolated services for end-to-end backtests, real-data validation, and synthetic RV benchmarks. | Consumes configs via service facades | Orchestrates all backends |
 
 ---
 
@@ -159,22 +159,22 @@ flowchart LR
 
 ### Wire Schema Summary
 
-1. **Contract 1 — [`DERIVATIVE_TICK_ARROW_SCHEMA`](contracts/market_data.py) (22 columns)**:
+1. **Contract 1 — [`DERIVATIVE_TICK_ARROW_SCHEMA`](core/contracts/market_data.py) (22 columns)**:
    - Identification & contract metadata: `trade_date`, `symbol`, `contract_symbol`, `instrument_type` (`OPTIDX`/`FUTIDX`), `expiry_date`, `expiry_type` (`WEEKLY`/`MONTHLY`), `dte` (`int32`), `strike_price` (`float64`, nullable for futures), `option_type` (`CE`/`PE`, nullable for futures).
    - Prices & liquidity: `open`, `high`, `low`, `close`, `settle_price`, `bid`, `ask`, `volume_contracts`, `open_interest_contracts`, `oi_change_contracts`, `lot_size` (`int32`, point-in-time), `turnover_inr`, `underlying_spot`.
-   - Validation gate: both Pydantic row-level `DerivativeTick` and vectorized NumPy/Arrow [`validate_tick_batch_arrays`](contracts/market_data.py) enforce `high >= max(open, close)`, `low <= min(open, close)`, `ask >= bid`, `lot_size > 0`, `dte >= 0`, and option-vs-futures nullability rules.
+   - Validation gate: both Pydantic row-level `DerivativeTick` and vectorized NumPy/Arrow [`validate_tick_batch_arrays`](core/contracts/market_data.py) enforce `high >= max(open, close)`, `low <= min(open, close)`, `ask >= bid`, `lot_size > 0`, `dte >= 0`, and option-vs-futures nullability rules.
 
-2. **Contract 2 — Enriched Chain, Daily Features & Quality Frames ([`data_processing/chain_features.py`](data_processing/chain_features.py))**:
+2. **Contract 2 — Enriched Chain, Daily Features & Quality Frames ([`ml/data_processing/chain_features.py`](ml/data_processing/chain_features.py))**:
    - **Enriched chain adds**: `forward_price`, `forward_source` (`FUTIDX` / `PCP_IMPLIED` / `CARRY_THEORETICAL`), `implied_vol`, `delta`, `gamma`, `theta_annual`, `theta_per_day`, `vega`, `vega_per_pct`, `spot_bs_diverges_flag`.
    - **Daily features include**: ATM strike/IV (`atm_iv`, `front_weekly_atm_iv`, `near_monthly_atm_iv`, `cm_30d_atm_iv`, `iv_term_slope`), 25-delta skew (`target_skew_25d`, `cm_30d_skew_25d`), causal trailing rank/percentile (`iv_rank`, `iv_percentile`, `cm_30d_iv_rank`, `cm_30d_iv_percentile`, `iv_rank_is_warm`), trailing RV (`rv_5d`, `rv_21d`, `rv_63d`), `iv_rv_spread`, `near_fut_basis_pts`, `fut_oi_buildup_regime`, CE/PE PCR (`OI` & `volume`), `rolling_21d_has_gap`.
    - **Quality diagnostics**: `iv_solver_failure_rate`, `dropped_liquidity_rows`, `retained_liquid_opt_rows`, `cm_30d_method`, `quality_status` (`OK` / `DEGRADED`).
 
-3. **Contract 3 — [`OOS_FORECAST_ARROW_SCHEMA`](models/evaluate.py) (3 columns)**:
+3. **Contract 3 — [`OOS_FORECAST_ARROW_SCHEMA`](ml/training/evaluate.py) (3 columns)**:
    - Strictly out-of-sample walk-forward predictions: `date` (`date32`), `rv_forecast` (`float64`), `fold_id` (`int32`).
 
-4. **Contract 4 — [`TRADING_SIGNAL_ARROW_SCHEMA`](contracts/models.py) & [`ORDER_LEG_INTENT_ARROW_SCHEMA`](contracts/execution.py)**:
+4. **Contract 4 — [`TRADING_SIGNAL_ARROW_SCHEMA`](core/contracts/models.py) & [`ORDER_LEG_INTENT_ARROW_SCHEMA`](core/contracts/execution.py)**:
    - `TradingSignal`: `signal_id`, `trade_date`, `action` (`ENTER_SHORT_STRADDLE`, `DELTA_HEDGE`, `EXIT_PROFIT_TARGET`, `EXIT_DTE`, `EXIT_STOP_LOSS`, `EXIT_MARGIN_SHORTFALL`, `EXPIRY_SETTLEMENT`, `HOLD`, `SKIP`), target expiry/strike, `iv_rank`, `atm_iv`, `forecast_rv`, `iv_rv_spread`, `net_delta_lots`, `reason`.
-   - `OrderIntent` / `OrderLegIntent`: multi-leg atomic bundle verified by [`check_margin_pure`](contracts/execution.py) and [`route_order_intent_pure`](contracts/execution.py) before execution on day `t+1`.
+   - `OrderIntent` / `OrderLegIntent`: multi-leg atomic bundle verified by [`check_margin_pure`](core/contracts/execution.py) and [`route_order_intent_pure`](core/contracts/execution.py) before execution on day `t+1`.
 
 ---
 
@@ -198,25 +198,25 @@ flowchart TD
 
     RAW_DISK --> SYNC["BhavcopyLoader.sync_cache()\nChronological 25-file Batches"]
     SYNC --> FMT["Auto-Detect Schema\nlegacy vs udiff (cutover 2024-07-08)"]
-    FMT --> QA7["Run 7-Gate Data Quality Audit\ndata_processing/quality.py"]
+    FMT --> QA7["Run 7-Gate Data Quality Audit\nml/data_processing/quality.py"]
     QA7 --> WRITE_PQ["Write Atomic Hive Parquet\ndata/raw/fo/_parquet_cache/year=YYYY/\n+ _quality/*.parquet"]
 
     WRITE_PQ --> DUCK["DuckDB Virtual View\nbhavcopy_eod"]
-    DUCK --> VAL["pipelines/real_data_validation.py\nATM IV vs India VIX + March 2020/2022 + Forward Mix"]
+    DUCK --> VAL["ml/evaluation/pipelines/real_data_validation.py\nATM IV vs India VIX + March 2020/2022 + Forward Mix"]
     VAL --> REP(["artifacts/real_data_validation.md"])
 ```
 
 **Key Mechanics Inside Ingestion & Quality Gating**:
-1. **Strict Format Auto-Detection ([`data_loading/bhavcopy/formats.py`](data_loading/bhavcopy/formats.py))**: Compares archive headers against required `legacy` columns (`INSTRUMENT`, `SYMBOL`, `EXPIRY_DT`, `STRIKE_PR`, `OPTION_TYP`, `OPEN`..`SETTLE_PR`, `CONTRACTS`, `VAL_INLAKH`, `OPEN_INT`, `CHG_IN_OI`, `TIMESTAMP`) and 34-column `udiff` headers (`TradDt`, `TckrSymb`, `FinInstrmTp`, `XpryDt`, `StrkPric`, `OptnTp`, ..., `NewBrdLotQty`). Unrecognized schemas fail loudly. Legacy `VAL_INLAKH` converts via `* 100,000`, `FUTIDX` strikes normalize to `None`, and UDiFF `IDF`/`IDO` normalize to `FUTIDX`/`OPTIDX`.
-2. **Point-in-Time Enrichments ([`data_loading/reference_tables.py`](data_loading/reference_tables.py))**: Spot closes join by `trade_date` where missing in legacy files; lot sizes, expiry classifications (`WEEKLY` vs final-in-month `MONTHLY`), risk-free rates, and holiday sets resolve strictly on `trade_date` (`resolve_lot_size_on_date`, `resolve_risk_free_rate_on_date`). Untraded zero-volume options with `open=high=low=0` and `close > 0` undergo logged OHLC carry (`open=high=low=close`) so open interest stays intact without silently distorting schema invariants.
-3. **7-Gate Quality Audit ([`data_processing/quality.py`](data_processing/quality.py))**: Checks expected trading days against holidays, duplicate `(trade_date, contract_symbol)` keys, zero/stale settles and zero-volume options, `negative/zero` prices and `OHLC` inequalities, `settle vs close` divergence, single-day OI jump outliers, per-day put-call parity violations, and active-option Black-76 IV solver failure rate (`max_iv_solver_failure_rate` threshold). Persists `daily_quality_report.parquet` and `quality_anomalies.parquet` under `_parquet_cache/_quality/`.
-4. **Resumable Cache & DuckDB Integration**: Manifest [`_cache_manifest.json`](data_loading/bhavcopy/loader.py) tracks `(file, size, mtime_ns, reference_price_mode, symbols)` chronologically so subsequent runs read cached `year=YYYY/data.parquet` directly and expose SQL analytics via `BhavcopyLoader.query_cache_duckdb(...)`.
+1. **Strict Format Auto-Detection ([`ml/data_processing/synthetic_loading/bhavcopy/formats.py`](ml/data_processing/synthetic_loading/bhavcopy/formats.py))**: Compares archive headers against required `legacy` columns (`INSTRUMENT`, `SYMBOL`, `EXPIRY_DT`, `STRIKE_PR`, `OPTION_TYP`, `OPEN`..`SETTLE_PR`, `CONTRACTS`, `VAL_INLAKH`, `OPEN_INT`, `CHG_IN_OI`, `TIMESTAMP`) and 34-column `udiff` headers (`TradDt`, `TckrSymb`, `FinInstrmTp`, `XpryDt`, `StrkPric`, `OptnTp`, ..., `NewBrdLotQty`). Unrecognized schemas fail loudly. Legacy `VAL_INLAKH` converts via `* 100,000`, `FUTIDX` strikes normalize to `None`, and UDiFF `IDF`/`IDO` normalize to `FUTIDX`/`OPTIDX`.
+2. **Point-in-Time Enrichments ([`ml/data_processing/synthetic_loading/reference_tables.py`](ml/data_processing/synthetic_loading/reference_tables.py))**: Spot closes join by `trade_date` where missing in legacy files; lot sizes, expiry classifications (`WEEKLY` vs final-in-month `MONTHLY`), risk-free rates, and holiday sets resolve strictly on `trade_date` (`resolve_lot_size_on_date`, `resolve_risk_free_rate_on_date`). Untraded zero-volume options with `open=high=low=0` and `close > 0` undergo logged OHLC carry (`open=high=low=close`) so open interest stays intact without silently distorting schema invariants.
+3. **7-Gate Quality Audit ([`ml/data_processing/quality.py`](ml/data_processing/quality.py))**: Checks expected trading days against holidays, duplicate `(trade_date, contract_symbol)` keys, zero/stale settles and zero-volume options, `negative/zero` prices and `OHLC` inequalities, `settle vs close` divergence, single-day OI jump outliers, per-day put-call parity violations, and active-option Black-76 IV solver failure rate (`max_iv_solver_failure_rate` threshold). Persists `daily_quality_report.parquet` and `quality_anomalies.parquet` under `_parquet_cache/_quality/`.
+4. **Resumable Cache & DuckDB Integration**: Manifest [`_cache_manifest.json`](ml/data_processing/synthetic_loading/bhavcopy/loader.py) tracks `(file, size, mtime_ns, reference_price_mode, symbols)` chronologically so subsequent runs read cached `year=YYYY/data.parquet` directly and expose SQL analytics via `BhavcopyLoader.query_cache_duckdb(...)`.
 
 ---
 
 ### Workflow B: Black-76 Option Pricing, Surface Interpolation & Feature Construction
 
-Because NSE index options settle against underlying index levels while futures reflect cost-of-carry and short-term dividend/funding expectations, [`data_processing/pricing.py`](data_processing/pricing.py) uses **Black-76 directly on each expiry's forward price `F`**:
+Because NSE index options settle against underlying index levels while futures reflect cost-of-carry and short-term dividend/funding expectations, [`ml/data_processing/pricing.py`](ml/data_processing/pricing.py) uses **Black-76 directly on each expiry's forward price `F`**:
 
 ```mermaid
 flowchart LR
@@ -244,9 +244,9 @@ flowchart LR
 
 ---
 
-### Workflow C: Purged & Embargoed Walk-Forward Volatility Forecasting (`models/`)
+### Workflow C: Purged & Embargoed Walk-Forward Volatility Forecasting (`ml/training/`)
 
-To prevent forward-horizon overlap from leaking future realized volatility into parameter estimation or feature scalers, [`models/walk_forward.py`](models/walk_forward.py) enforces strict purging and embargoing tied to holding horizon $h$ (`horizon_days = 21` in `model.yaml` and backtest integration):
+To prevent forward-horizon overlap from leaking future realized volatility into parameter estimation or feature scalers, [`ml/training/walk_forward.py`](ml/training/walk_forward.py) enforces strict purging and embargoing tied to holding horizon $h$ (`horizon_days = 21` in `model.yaml` and backtest integration):
 
 ```mermaid
 flowchart LR
@@ -262,21 +262,21 @@ flowchart LR
 ```
 
 **Model Architecture & Evaluation Loop**:
-1. **Realized Volatility Extraction ([`models/realized_vol.py`](models/realized_vol.py))**: Extracts near-futures OHLC bars (`dte > 0` priority, tracking `prev_close_same_contract` so contract rolls never produce spurious close-to-close overnight jumps) and computes annualized daily RV via Close-to-Close, Parkinson (`high`/`low`), or default Garman-Klass estimators.
-2. **Causal Features & Forward Labels ([`models/har_rv.py`](models/har_rv.py))**:
+1. **Realized Volatility Extraction ([`ml/training/realized_vol.py`](ml/training/realized_vol.py))**: Extracts near-futures OHLC bars (`dte > 0` priority, tracking `prev_close_same_contract` so contract rolls never produce spurious close-to-close overnight jumps) and computes annualized daily RV via Close-to-Close, Parkinson (`high`/`low`), or default Garman-Klass estimators.
+2. **Causal Features & Forward Labels ([`ml/training/har_rv.py`](ml/training/har_rv.py))**:
    - Features at index $t$: $\mathbf{x}_t = [\text{RV}_t^{(d)}, \overline{\text{RV}}_{t-L_w+1:t}^{(w)}, \overline{\text{RV}}_{t-L_m+1:t}^{(m)}]$ using strictly $\le t$ observations (`weekly_lag=5`, `monthly_lag=22` in `model.yaml`, `21` default in `HarRvConfig`).
    - Forward label at index $t$: $y_t = \frac{1}{h} \sum_{k=1}^{h} \text{RV}_{t+k}$ (`horizon_days = 21`).
    - Standardization (`scaler_mean`, `scaler_std`) and ridge OLS coefficients are fit **inside each training fold only**; predictions never see aggregate statistics.
-3. **Leakage & Model Verification ([`models/evaluate.py`](models/evaluate.py))**:
-   - [`verify_fold_no_leakage`](models/walk_forward.py) raises `DataLeakageError` if `max_train + h >= test_start` or any index sets intersect.
-   - [`detect_target_leakage_in_features`](models/walk_forward.py) flags abnormal feature-to-forward-target correlation (`|corr| >= 0.995` or significant lead alignment over contemporaneous correlation), verified by deliberate leak-injection tests.
+3. **Leakage & Model Verification ([`ml/training/evaluate.py`](ml/training/evaluate.py))**:
+   - [`verify_fold_no_leakage`](ml/training/walk_forward.py) raises `DataLeakageError` if `max_train + h >= test_start` or any index sets intersect.
+   - [`detect_target_leakage_in_features`](ml/training/walk_forward.py) flags abnormal feature-to-forward-target correlation (`|corr| >= 0.995` or significant lead alignment over contemporaneous correlation), verified by deliberate leak-injection tests.
    - Evaluates **HAR-RV** alongside **Naive Last-RV** and **Causal EWMA** baselines using **RMSE**, **QLIKE**, and **Mincer-Zarnowitz regression** ($y = \alpha + \beta \hat{y} + \varepsilon$ with joint Wald $F$-test for $(\alpha=0, \beta=1)$), writing `oos_rv_forecasts.parquet` (`date`, `rv_forecast`, `fold_id`).
 
 ---
 
-### Workflow D: Event-Driven EOD Backtest Engine (`backtest/engine.py`)
+### Workflow D: Event-Driven EOD Backtest Engine (`ml/evaluation/backtest/engine.py`)
 
-Every trading day $t$ in [`run_eod_backtest`](backtest/engine.py) executes an immutable **8-step causality sequence**. Signals generated at close of day $t$ **never execute on day $t$**; they become pending intents executed at day $t+1$ (validated via `validate_fill_causality_pure`, raising `ExecutionTimingError` on same-day or future-quoted fills).
+Every trading day $t$ in [`run_eod_backtest`](ml/evaluation/backtest/engine.py) executes an immutable **8-step causality sequence**. Signals generated at close of day $t$ **never execute on day $t$**; they become pending intents executed at day $t+1$ (validated via `validate_fill_causality_pure`, raising `ExecutionTimingError` on same-day or future-quoted fills).
 
 ```mermaid
 flowchart TD
@@ -334,14 +334,14 @@ stateDiagram-v2
 
 ## 4. Core Mathematical & Risk Subsystems
 
-### 4.1 Margin Model (`backtest/risk_costs/margin.py` & `contracts/execution.py`)
+### 4.1 Margin Model (`ml/evaluation/backtest/risk_costs/margin.py` & `core/contracts/execution.py`)
 Per-expiry portfolio margin is computed purely over arrays:
 - **Short Option SPAN Component**: For each short leg, unit SPAN equals $\max(\text{span\_pct} \cdot S - \text{OTM}, \; \text{min\_short\_pct} \cdot S)$, capped by protective wing width when paired with a same-expiry long wing (supporting vertical spreads and iron condors).
 - **Short Straddle CE+PE Offset**: Matched opposite CE/PE short notional per expiry receives configurable `straddle_hedge_offset_pct` (`0.35` in `strategy.yaml`) reduction on the combined matched SPAN.
 - **Exposure Margin**: Applied to unhedged option notional and futures hedge notional (`exposure_margin_pct = 0.03`).
 - **Pre-Trade & EOD Gate**: Rejects trades where `total_required / equity > max_margin_utilization_pct` (`0.85`) or `(equity - total_required) < margin_buffer_inr` (`50,000` INR). Active margin breaches invoke `MarginShortfallRule`.
 
-### 4.2 Versioned Cost & Slippage Engine (`backtest/risk_costs/costs.py` & `backtest/configs/costs.yaml`)
+### 4.2 Versioned Cost & Slippage Engine (`ml/evaluation/backtest/risk_costs/costs.py` & `configs/domain/costs.yaml`)
 Cost rates resolve strictly by `trade_date` against disjoint `effective_from`..`effective_to` versions (`v0-placeholder-pre-2020`, `v1-placeholder-regime-a`, `v2-placeholder-regime-b`):
 - **Spread & Size Slippage** (skipped on cash expiry settlements) scales with bid-ask spread $s$, order size $Q_{\text{lots}}$, reference liquidity $L_{\text{ref}}$, and tick size $\tau$:
 
@@ -350,22 +350,22 @@ $$\text{slippage\_per\_unit} = \max\!\left(\text{spread\_frac} \cdot s + \text{c
   Adversely shifts buy fills up and sell fills down, rounded outward by tick size.
 - **Statutory & Broker Charges**: Option SELL STT (`stt_sell_premium_rate` on market sell; `stt_exercise_intrinsic_rate` on ITM long option expiry exercise), Futures SELL STT, NSE exchange transaction charges, SEBI turnover fee, buyer-only Stamp Duty, configurable brokerage (`FLAT_PER_ORDER` / `PCT_OF_TURNOVER`), and GST over configured fee components.
 
-### 4.3 Daily Accounting Conservation & Greek Attribution (`backtest/analytics/attribution.py`)
+### 4.3 Daily Accounting Conservation & Greek Attribution (`ml/evaluation/backtest/analytics/attribution.py`)
 Every step preserves strict double-entry equity identity:
 $$\Delta \text{Equity}_t = \text{OptionGrossPnL}_t + \text{HedgeGrossPnL}_t - (\text{ExplicitCharges}_t + \text{Slippage}_t)$$
 
 Gross portfolio PnL splits into second-order Black-76 Taylor terms plus hedge PnL and higher-order residual:
 $$\text{GrossPnL}_t = \underbrace{\sum_i u_i \theta_i \Delta t}_{\text{Theta}} + \underbrace{\sum_i u_i \nu_i \Delta \sigma_i}_{\text{Vega}} + \underbrace{\left(\sum_i u_i \Delta_i \Delta F_i + \sum_i \tfrac{1}{2} u_i \Gamma_i (\Delta F_i)^2 + \text{HedgePnL}_t\right)}_{\text{Hedged Delta/Gamma}} + \text{Residual}_t$$
 
-### 4.4 Statistical Hardening & Stress Replay (`backtest/analytics/`)
-- [`backtest/analytics/statistics.py`](backtest/analytics/statistics.py): **Deflated Sharpe Ratio** (adjusting for multi-trial count and return skew/kurtosis), **stationary/circular block bootstrap** confidence intervals for Sharpe & max drawdown, **Monte Carlo** trade-return reshuffling, and a 3D parameter stability grid (`IVR threshold x IV-RV threshold x stop multiple`) flagging isolated single-cell peaks.
-- [`backtest/analytics/stress.py`](backtest/analytics/stress.py): Spot gap moves (`-10%`, `-5%`, `+5%`, `+10%`), implied-volatility spikes, spread widening liquidity dry-ups, and `1x`/`1.5x`/`2x` cost-and-slippage multiplier sweeps.
+### 4.4 Statistical Hardening & Stress Replay (`ml/evaluation/backtest/analytics/`)
+- [`ml/evaluation/backtest/analytics/statistics.py`](ml/evaluation/backtest/analytics/statistics.py): **Deflated Sharpe Ratio** (adjusting for multi-trial count and return skew/kurtosis), **stationary/circular block bootstrap** confidence intervals for Sharpe & max drawdown, **Monte Carlo** trade-return reshuffling, and a 3D parameter stability grid (`IVR threshold x IV-RV threshold x stop multiple`) flagging isolated single-cell peaks.
+- [`ml/evaluation/backtest/analytics/stress.py`](ml/evaluation/backtest/analytics/stress.py): Spot gap moves (`-10%`, `-5%`, `+5%`, `+10%`), implied-volatility spikes, spread widening liquidity dry-ups, and `1x`/`1.5x`/`2x` cost-and-slippage multiplier sweeps.
 
 ---
 
 ## 5. Rust (`PyO3`) Stage-2 Porting Boundary
 
-Each service declares a `rust_bridge.py` adapter and resolves its compiled backend via [`contracts/rust_abi.py`](contracts/rust_abi.py) using `mode="python" | "rust" | "auto"` or environment variables (`NSE_RUST_BACKEND` globally, or per-service `NSE_RUST_DATA_LOADING`, `NSE_RUST_DATA_PROCESSING`, `NSE_RUST_MODELS`, `NSE_RUST_BACKTEST`).
+Each service declares a `rust_bridge.py` adapter and resolves its compiled backend via [`core/contracts/rust_abi.py`](core/contracts/rust_abi.py) using `mode="python" | "rust" | "auto"` or environment variables (`NSE_RUST_BACKEND` globally, or per-service `NSE_RUST_DATA_LOADING`, `NSE_RUST_DATA_PROCESSING`, `NSE_RUST_MODELS`, `NSE_RUST_BACKTEST`).
 
 ```mermaid
 flowchart LR
@@ -393,12 +393,12 @@ See [`docs/rust_cpp_port.md`](docs/rust_cpp_port.md) for byte-level Arrow C Data
 
 | Config / Reference File | Purpose | Key Settings Controlled |
 | :--- | :--- | :--- |
-| [`data_loading/configs/bhavcopy.yaml`](data_loading/configs/bhavcopy.yaml) | Exchange schema & ingest QA | `symbols`, `reference_price_mode`, `udiff_cutover_date`, `old_format`/`new_format` headers, `proxy_quote` spread, `quality` gates |
-| [`data_loading/reference/*.csv`](data_loading/reference/) | Point-in-time exchange rules | `nifty_lot_sizes.csv`, `nifty_expiry_rules.csv`, `nse_trading_holidays.csv`, `risk_free_rates.csv` |
-| [`data_processing/configs/processing.yaml`](data_processing/configs/processing.yaml) | Pricing & surface pipeline | `constant_maturity_days` (`30.0`), `min_iv_rank_history_days` (`20`), `max_calendar_gap_days` (`5`), `liquidity_filter`, `pricing` solver tolerances |
-| [`models/configs/model.yaml`](models/configs/model.yaml) | RV forecasting & validation | `primary_model` (`har_rv`), `rv_estimator` (`garman_klass`), `horizon_days` (`21`), lags (`1`/`5`/`22`), `ewma_decay` (`0.94`), `walk_forward` (`252`/`63`/`21`) |
-| [`models/configs/strategy.yaml`](models/configs/strategy.yaml) | Strategy, margin & synthetic sim | `starting_capital_inr` (`2.5M`), SPAN/exposure % (`0.12`/`0.03`), entry IVR (`>70`), IV-RV (`>0.02`), DTE (`28..45`), exits (`50%`, `21 DTE`, `2x stop`), hedge band (`0.25` lots) |
-| [`backtest/configs/costs.yaml`](backtest/configs/costs.yaml) | Effective-date costs & slippage | Multi-regime schedules (`2015-01-01..`) for GST, STT, NSE txn fees, SEBI fee, stamp duty, brokerage, and spread/size slippage |
+| [`configs/domain/bhavcopy.yaml`](configs/domain/bhavcopy.yaml) | Exchange schema & ingest QA | `symbols`, `reference_price_mode`, `udiff_cutover_date`, `old_format`/`new_format` headers, `proxy_quote` spread, `quality` gates |
+| [`configs/reference/*.csv`](configs/reference/) | Point-in-time exchange rules | `nifty_lot_sizes.csv`, `nifty_expiry_rules.csv`, `nse_trading_holidays.csv`, `risk_free_rates.csv` |
+| [`configs/domain/processing.yaml`](configs/domain/processing.yaml) | Pricing & surface pipeline | `constant_maturity_days` (`30.0`), `min_iv_rank_history_days` (`20`), `max_calendar_gap_days` (`5`), `liquidity_filter`, `pricing` solver tolerances |
+| [`configs/model/model.yaml`](configs/model/model.yaml) | RV forecasting & validation | `primary_model` (`har_rv`), `rv_estimator` (`garman_klass`), `horizon_days` (`21`), lags (`1`/`5`/`22`), `ewma_decay` (`0.94`), `walk_forward` (`252`/`63`/`21`) |
+| [`configs/model/strategy.yaml`](configs/model/strategy.yaml) | Strategy, margin & synthetic sim | `starting_capital_inr` (`2.5M`), SPAN/exposure % (`0.12`/`0.03`), entry IVR (`>70`), IV-RV (`>0.02`), DTE (`28..45`), exits (`50%`, `21 DTE`, `2x stop`), hedge band (`0.25` lots) |
+| [`configs/domain/costs.yaml`](configs/domain/costs.yaml) | Effective-date costs & slippage | Multi-regime schedules (`2015-01-01..`) for GST, STT, NSE txn fees, SEBI fee, stamp duty, brokerage, and spread/size slippage |
 
 ### Common CLI Workflows
 

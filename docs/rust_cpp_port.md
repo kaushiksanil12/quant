@@ -8,15 +8,15 @@ Stage 1 implements every latency-critical mathematical, validation, risk, and ex
 
 1. **Zero Hidden State**: No module-level caches, RNG singletons, or implicit config globals in hot-path modules.
 2. **Flat Contiguous Memory (`C`-order)**: All array kernels accept 1D contiguous `float64` (`double`), `int64` (`int64_t`), `int32` (`int32_t`), or `uint8` (`bool`) buffers, and pre-allocate outputs once when sizes are known.
-3. **Zero-Copy Columnar Interchange**: Boundary serialization uses explicit PyArrow schemas ([`DERIVATIVE_TICK_ARROW_SCHEMA`](../contracts/market_data.py) and [`ORDER_LEG_INTENT_ARROW_SCHEMA`](../contracts/execution.py)) so Rust (`arrow-rs` / `arro3` / `pyo3-arrow`) and C++20 (`arrow::RecordBatch` / Arrow C Data Interface) can consume batches zero-copy.
-5. **Service-by-Service Runtime Swapping**: Each microservice loads its optional PyO3 module (`nse_rust_loading`, `nse_rust_processing`, `nse_rust_models`, `nse_rust_execution`) via [`contracts/rust_abi.py`](../contracts/rust_abi.py) and per-service `rust_bridge.py` dispatchers (`backend_mode="python" | "rust" | "auto"`).
+3. **Zero-Copy Columnar Interchange**: Boundary serialization uses explicit PyArrow schemas ([`DERIVATIVE_TICK_ARROW_SCHEMA`](../core/contracts/market_data.py) and [`ORDER_LEG_INTENT_ARROW_SCHEMA`](../core/contracts/execution.py)) so Rust (`arrow-rs` / `arro3` / `pyo3-arrow`) and C++20 (`arrow::RecordBatch` / Arrow C Data Interface) can consume batches zero-copy.
+5. **Service-by-Service Runtime Swapping**: Each microservice loads its optional PyO3 module (`nse_rust_loading`, `nse_rust_processing`, `nse_rust_models`, `nse_rust_execution`) via [`core/contracts/rust_abi.py`](../core/contracts/rust_abi.py) and per-service `rust_bridge.py` dispatchers (`backend_mode="python" | "rust" | "auto"`).
 4. **Python as Golden Reference**: During migration, every native module runs side-by-side against the Stage 1 Python function over deterministic random grids and Hypothesis boundary suites with explicit numerical tolerances before cutting over.
 
 ---
 
 ## 2. Hot-Path Function Specifications
 
-### 2.1 Tick Parsing & Vectorized Batch Validation (`contracts/market_data.py`)
+### 2.1 Tick Parsing & Vectorized Batch Validation (`core/contracts/market_data.py`)
 
 #### Current Python Signatures
 
@@ -43,7 +43,7 @@ def validate_tick_batch_arrays(
 #### Data Layout
 
 - Batch columnar interchange via `DERIVATIVE_TICK_ARROW_SCHEMA` (`22` fields):
-  - `trade_date: date32`, `symbol: utf8`, `contract_symbol: utf8`, `instrument_type: utf8`, `expiry_date: date32`, `expiry_type: utf8`, `dte: int32`, `strike_price: float64 (nullable)`, `option_type: utf8 (nullable)`, `open/high/low/close/settle_price/bid/ask: float64`, `volume_contracts/open_interest_contracts/oi_change_contracts: int64`, `lot_size: int32`, `turnover_inr: float64`, `underlying_spot: float64`.
+  - `trade_date: date32`, `symbol: utf8`, `contract_symbol: utf8`, `instrument_type: utf8`, `expiry_date: date32`, `expiry_type: utf8`, `dte: int32`, `strike_price: float64 (nullable)`, `option_type: utf8 (nullable)`, `open/high/low/close/settle_price/bid/ask: float64`, `volume_core/contracts/open_interest_core/contracts/oi_change_contracts: int64`, `lot_size: int32`, `turnover_inr: float64`, `underlying_spot: float64`.
 - Pure array check takes 12 aligned 1D arrays (`float64`, `int32`, `bool`) of equal length `n`.
 
 #### Proposed Rust (`PyO3` + `rust-numpy`) & C++20 Equivalents
@@ -90,7 +90,7 @@ BatchValidationResult validate_tick_batch_arrays_cpp(const TickBatchView& view) 
 
 ---
 
-### 2.2 Vectorized Black-76 Pricing & Greeks (`data_processing/pricing.py`)
+### 2.2 Vectorized Black-76 Pricing & Greeks (`ml/data_processing/pricing.py`)
 
 #### Current Python Signatures
 
@@ -186,7 +186,7 @@ void black76_greeks_cpp(
 
 ---
 
-### 2.3 Safeguarded Vectorized Implied Volatility Solver (`data_processing/pricing.py`)
+### 2.3 Safeguarded Vectorized Implied Volatility Solver (`ml/data_processing/pricing.py`)
 
 #### Current Python Signature
 
@@ -262,7 +262,7 @@ void implied_volatility_black76_cpp(
 
 ---
 
-### 2.4 Risk & Margin Checks (`contracts/execution.py`, `backtest/risk_costs/margin.py`)
+### 2.4 Risk & Margin Checks (`core/contracts/execution.py`, `backtest/risk_costs/margin.py`)
 
 #### Current Python Signatures
 
@@ -432,7 +432,7 @@ def compute_fill_costs_batch_pure(
 
 #### Data Layout
 
-- Batch kernel accepts 6 contiguous 1D arrays `(is_option_mask: bool, is_buy_mask: bool, quantity_lots: int32, lot_size: int32, reference_price: float64, bid_ask_spread: float64)` + immutable flat fee struct `CostScheduleParams` (all values resolved upstream from `backtest/configs/costs.yaml` by `trade_date`, zero YAML I/O inside the kernel).
+- Batch kernel accepts 6 contiguous 1D arrays `(is_option_mask: bool, is_buy_mask: bool, quantity_lots: int32, lot_size: int32, reference_price: float64, bid_ask_spread: float64)` + immutable flat fee struct `CostScheduleParams` (all values resolved upstream from `configs/domain/costs.yaml` by `trade_date`, zero YAML I/O inside the kernel).
 - Outputs 9 aligned 1D `float64` arrays `(effective_fill, slippage_inr, brokerage_inr, stt_inr, exchange_txn_inr, sebi_inr, stamp_inr, gst_inr, total_charges_inr)`.
 
 #### Proposed Rust (`PyO3`) & C++20 Equivalents
@@ -477,7 +477,7 @@ void compute_fill_costs_batch_cpp(
 
 ---
 
-### 2.6 Order Routing & Delta-Hedge Target Kernels (`contracts/execution.py`, `backtest/portfolio/hedging.py`)
+### 2.6 Order Routing & Delta-Hedge Target Kernels (`core/contracts/execution.py`, `backtest/portfolio/hedging.py`)
 
 #### Current Python Signatures
 
@@ -518,7 +518,7 @@ def compute_delta_hedge_target_pure(
 
 #### Data Layout
 
-- Wire contract serialized via [`ORDER_LEG_INTENT_ARROW_SCHEMA`](../contracts/execution.py) (`23` fields covering `intent_id`, `signal_id`, `trade_date`, `symbol`, `purpose`, `time_in_force`, `leg_id`, `contract_symbol`, `instrument_type`, `expiry_date`, `strike_price`, `option_type`, `side`, `quantity_lots`, `lot_size`, `quantity_units`, `order_type`, `limit_price`, `reference_mid_price`, `reference_spread`, `estimated_margin_inr`, `available_margin_inr`, `max_slippage_bps`).
+- Wire contract serialized via [`ORDER_LEG_INTENT_ARROW_SCHEMA`](../core/contracts/execution.py) (`23` fields covering `intent_id`, `signal_id`, `trade_date`, `symbol`, `purpose`, `time_in_force`, `leg_id`, `contract_symbol`, `instrument_type`, `expiry_date`, `strike_price`, `option_type`, `side`, `quantity_lots`, `lot_size`, `quantity_units`, `order_type`, `limit_price`, `reference_mid_price`, `reference_spread`, `estimated_margin_inr`, `available_margin_inr`, `max_slippage_bps`).
 - Delta-hedge kernel takes 2 contiguous `float64` arrays `(option_signed_units, option_deltas)` plus scalar `current_hedge_lots`, `hedge_lot_size`, `abs_band_lots`.
 
 #### Proposed Rust (`PyO3`) & C++20 Equivalents
