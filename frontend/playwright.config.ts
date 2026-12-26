@@ -22,7 +22,7 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
-      command: "npm.cmd run dev",
+      command: "npm run dev",
       url: "http://127.0.0.1:5173",
       reuseExistingServer: true,
       timeout: 30_000,

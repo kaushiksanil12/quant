@@ -92,7 +92,7 @@ def main() -> int:
             frames.append(df)
             print(
                 f"[chunk {chunk_num}] {start_date}..{end_date}: {df.height} rows "
-                f"({df['timestamp_ist'].min()} -> {df['timestamp_ist'].max()})"
+                f"({df['timestamp_ist'].min()!r} -> {df['timestamp_ist'].max()!r})"
             )
 
         end_date = start_date - timedelta(days=1)
@@ -103,7 +103,7 @@ def main() -> int:
 
     combined = (
         pl.concat(frames, how="vertical")
-        .cast(CANDLE_POLARS_SCHEMA)
+        .cast(pl.Schema(CANDLE_POLARS_SCHEMA))
         .unique(subset=["timestamp_ist"], keep="last")
         .sort("timestamp_ist")
     )
@@ -111,7 +111,7 @@ def main() -> int:
     n_days = combined["trade_date"].n_unique()
     print(
         f"SAVED {out_path}: {combined.height} rows across {n_days} trading days "
-        f"({combined['timestamp_ist'].min()} -> {combined['timestamp_ist'].max()})"
+        f"({combined['timestamp_ist'].min()!r} -> {combined['timestamp_ist'].max()!r})"
     )
     return 0
 

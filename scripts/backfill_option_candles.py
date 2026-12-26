@@ -233,7 +233,7 @@ def _read_existing_parquet(path: Path) -> pl.DataFrame | None:
     df = pl.read_parquet(path)
     if df.is_empty():
         return None
-    return df.cast(OPTION_CANDLE_SCHEMA)
+    return df.cast(pl.Schema(OPTION_CANDLE_SCHEMA))
 
 
 def _write_parquet_atomic(df: pl.DataFrame, out_path: Path) -> None:

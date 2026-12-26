@@ -380,4 +380,6 @@ def test_end_to_end_dataset_builder_ce_pe_and_dual_brokerage(tmp_path: Path) -> 
     pe_bp = df.filter(pl.col("option_type") == "PE")["book_pressure"][0]
     assert ce_bp != pe_bp
     # Check naive IST timestamps did not shift by +05:30!
-    assert df["entry_time_ist"].min().hour == 9
+    first_entry = df["entry_time_ist"].min()
+    assert isinstance(first_entry, datetime)
+    assert first_entry.hour == 9
