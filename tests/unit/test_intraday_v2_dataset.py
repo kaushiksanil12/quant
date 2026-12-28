@@ -223,7 +223,7 @@ def test_fixed_exit_labels_target_stop_timeout_and_latency() -> None:
             _ns(t0 + timedelta(seconds=60, milliseconds=300)),  # exit fill bid = 128.0
         ]
     )
-    res_t = _simulate_fixed_exit_label(
+    res_t, _ = _simulate_fixed_exit_label(
         opt_ts_ns=ts_target,
         opt_bid=np.array([99.0, 99.0, 131.0, 128.0]),
         opt_ask=np.array([50.0, 100.0, 132.0, 129.0]),
@@ -238,7 +238,7 @@ def test_fixed_exit_labels_target_stop_timeout_and_latency() -> None:
     assert res_t["exit_bid"] == 128.0  # latency-shifted fill!
 
     # STOP hit (-12% from entry ask 100.0 => bid <= 88.0)
-    res_s = _simulate_fixed_exit_label(
+    res_s, _ = _simulate_fixed_exit_label(
         opt_ts_ns=ts_target,
         opt_bid=np.array([99.0, 99.0, 87.5, 86.0]),
         opt_ask=np.array([50.0, 100.0, 89.0, 87.0]),
@@ -250,7 +250,7 @@ def test_fixed_exit_labels_target_stop_timeout_and_latency() -> None:
 
     # TIMEOUT after 30 minutes
     ts_to = np.array([_ns(t0 + timedelta(seconds=1)), _ns(t0 + timedelta(minutes=29))])
-    res_to = _simulate_fixed_exit_label(
+    res_to, _ = _simulate_fixed_exit_label(
         opt_ts_ns=ts_to,
         opt_bid=np.array([99.0, 105.0]),
         opt_ask=np.array([100.0, 106.0]),
@@ -383,3 +383,61 @@ def test_end_to_end_dataset_builder_ce_pe_and_dual_brokerage(tmp_path: Path) -> 
     first_entry = df["entry_time_ist"].min()
     assert isinstance(first_entry, datetime)
     assert first_entry.hour == 9
+
+
+def test_missing_exit_quote_fallback_prevents_lookahead_drop() -> None:
+    import numpy as np
+
+    from ml.data_processing.intraday_v2_dataset import (
+        DatasetBuilderConfig,
+        _simulate_fixed_exit_label,
+    )
+
+    base = datetime(2026, 12, 24, 10, 0, 0)
+    dec_ns = int(np.datetime64(base, "ns").astype("int64"))
+    cutoff_ns = int(np.datetime64(datetime(2026, 12, 24, 15, 10, 0), "ns").astype("int64"))
+    # Entry tick exists at +1s, then NO future ticks arrive before cutoff!
+    ts = np.array([int(np.datetime64(base + timedelta(seconds=1), "ns").astype("int64"))])
+    bid = np.array([100.0])
+    ask = np.array([100.5])
+
+    res_fb, reason_fb = _simulate_fixed_exit_label(
+        opt_ts_ns=ts,
+        opt_bid=bid,
+        opt_ask=ask,
+        decision_ns=dec_ns,
+        cutoff_ns=cutoff_ns,
+        cfg=DatasetBuilderConfig(missing_exit_policy="fallback_worst_case"),
+        is_expiry_day=False,
+    )
+    assert res_fb is not None and reason_fb is None
+    assert res_fb["exit_quote_source"] == "WORST_CASE_ZERO"
+    assert res_fb["exit_bid"] == 0.0
+
+    # On expiry day, fallback uses intrinsic value cleanly.
+    res_exp, _ = _simulate_fixed_exit_label(
+        opt_ts_ns=ts,
+        opt_bid=bid,
+        opt_ask=ask,
+        decision_ns=dec_ns,
+        cutoff_ns=cutoff_ns,
+        cfg=DatasetBuilderConfig(missing_exit_policy="fallback_worst_case"),
+        is_expiry_day=True,
+        option_type="CE",
+        strike_price=25500.0,
+        spot_at_cutoff=25580.0,
+    )
+    assert res_exp is not None
+    assert res_exp["exit_quote_source"] == "EXPIRY_INTRINSIC_FALLBACK"
+    assert res_exp["exit_bid"] == 80.0
+
+    # Legacy opt-in "drop" policy explicitly reports missing_exit_quote reason.
+    res_drop, reason_drop = _simulate_fixed_exit_label(
+        opt_ts_ns=ts,
+        opt_bid=bid,
+        opt_ask=ask,
+        decision_ns=dec_ns,
+        cutoff_ns=cutoff_ns,
+        cfg=DatasetBuilderConfig(missing_exit_policy="drop"),
+    )
+    assert res_drop is None and reason_drop == "missing_exit_quote_no_future_ticks"

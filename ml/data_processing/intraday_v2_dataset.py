@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from math import isfinite
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import polars as pl
@@ -85,6 +85,7 @@ class DatasetBuilderConfig:
     min_open_delay_minutes: int = 30
     max_entry_wait_sec: float = 30.0
     require_quality_pass: bool = False
+    missing_exit_policy: Literal["fallback_worst_case", "drop"] = "fallback_worst_case"
     costs_yaml_path: Path = DEFAULT_INTRADAY_COSTS_YAML
     holidays_csv_path: Path = DEFAULT_HOLIDAYS_CSV
 
@@ -234,25 +235,69 @@ def _simulate_fixed_exit_label(
     decision_ns: int,
     cutoff_ns: int,
     cfg: DatasetBuilderConfig,
-) -> dict[str, Any] | None:
-    """Simulate ask entry, fixed +30%/-12%/30m barrier scan on bid, latency-shifted bid exit."""
+    is_expiry_day: bool = False,
+    option_type: str = "CE",
+    strike_price: float = 0.0,
+    spot_at_cutoff: float | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Simulate ask entry, fixed +30%/-12%/30m barrier scan on bid, latency-shifted bid exit.
+
+    Implements Duarte et al. (2023/2026) anti-look-ahead protection: under default
+    ``missing_exit_policy="fallback_worst_case"``, valid entries are never silently dropped
+    because a *future* exit quote is missing or zero; instead, an explicit fallback is used
+    and tagged via ``exit_quote_source``.
+    """
     entry_target_ns = decision_ns + cfg.entry_latency_ms * 1_000_000
     max_entry_ns = entry_target_ns + int(cfg.max_entry_wait_sec * 1_000_000_000)
 
     e_pos = int(np.searchsorted(opt_ts_ns, entry_target_ns, side="left"))
     if e_pos >= opt_ts_ns.size or opt_ts_ns[e_pos] > max_entry_ns:
-        return None
+        return None, "missing_entry_quote"
     entry_ns = int(opt_ts_ns[e_pos])
     if entry_ns >= cutoff_ns:
-        return None
+        return None, "entry_at_or_after_cutoff"
     entry_ask = float(opt_ask[e_pos])
     if not isfinite(entry_ask) or entry_ask <= 0.0:
-        return None
+        return None, "invalid_entry_ask"
 
     timeout_ns = min(cutoff_ns, entry_ns + cfg.max_hold_minutes * 60 * 1_000_000_000)
     end_pos = int(np.searchsorted(opt_ts_ns, timeout_ns, side="right"))
+
+    def _fallback_exit(fallback_ns: int, exit_reason: str, label: int) -> dict[str, Any]:
+        if is_expiry_day and spot_at_cutoff is not None and isfinite(spot_at_cutoff):
+            intrinsic = (
+                max(0.0, spot_at_cutoff - strike_price)
+                if option_type.upper() == "CE"
+                else max(0.0, strike_price - spot_at_cutoff)
+            )
+            return {
+                "entry_ns": entry_ns,
+                "exit_ns": fallback_ns,
+                "trigger_ns": fallback_ns,
+                "entry_ask": entry_ask,
+                "exit_bid": intrinsic,
+                "exit_reason": exit_reason,
+                "exit_quote_source": "EXPIRY_INTRINSIC_FALLBACK",
+                "label": label,
+                "hold_sec": round((fallback_ns - entry_ns) / 1_000_000_000.0, 3),
+            }
+        # Strictly worst-case liquidation when no valid positive exit bid exists.
+        return {
+            "entry_ns": entry_ns,
+            "exit_ns": fallback_ns,
+            "trigger_ns": fallback_ns,
+            "entry_ask": entry_ask,
+            "exit_bid": 0.0,
+            "exit_reason": exit_reason,
+            "exit_quote_source": "WORST_CASE_ZERO",
+            "label": LABEL_STOP,
+            "hold_sec": round((fallback_ns - entry_ns) / 1_000_000_000.0, 3),
+        }
+
     if end_pos <= e_pos + 1:
-        return None
+        if cfg.missing_exit_policy == "drop":
+            return None, "missing_exit_quote_no_future_ticks"
+        return _fallback_exit(timeout_ns, "TIMEOUT_MISSING_QUOTE", LABEL_TIMEOUT), None
 
     scan_ts = opt_ts_ns[e_pos + 1 : end_pos]
     scan_bid = opt_bid[e_pos + 1 : end_pos]
@@ -275,13 +320,17 @@ def _simulate_fixed_exit_label(
 
     exit_target_ns = min(cutoff_ns, trigger_ns + cfg.exit_latency_ms * 1_000_000)
     x_pos = int(np.searchsorted(opt_ts_ns, exit_target_ns, side="left"))
+    exit_quote_source = "LIVE_BID"
     if x_pos >= opt_ts_ns.size or opt_ts_ns[x_pos] > cutoff_ns:
         # No quote arrived after trigger + latency before session cutoff; use last valid <= cutoff.
         x_pos = end_pos - 1
+        exit_quote_source = "LAST_VALID_BID_BEFORE_CUTOFF"
     exit_ns = int(opt_ts_ns[x_pos])
     exit_bid = float(opt_bid[x_pos])
     if not isfinite(exit_bid) or exit_bid <= 0.0:
-        return None
+        if cfg.missing_exit_policy == "drop":
+            return None, "missing_exit_quote_zero_bid"
+        return _fallback_exit(exit_ns, f"{exit_reason}_ZERO_BID", label), None
 
     return {
         "entry_ns": entry_ns,
@@ -290,9 +339,10 @@ def _simulate_fixed_exit_label(
         "entry_ask": entry_ask,
         "exit_bid": exit_bid,
         "exit_reason": exit_reason,
+        "exit_quote_source": exit_quote_source,
         "label": label,
         "hold_sec": round((exit_ns - entry_ns) / 1_000_000_000.0, 3),
-    }
+    }, None
 
 
 def build_dataset_for_day(
@@ -473,7 +523,11 @@ def build_dataset_for_day(
     rows: list[dict[str, Any]] = []
     skipped_no_quote = 0
     skipped_no_label = 0
+    dropped_missing_exit = 0
     cur_dt = grid_start
+    cutoff_spot_pos = int(np.searchsorted(spot_ts_ns, cutoff_ns, side="right")) - 1
+    spot_at_cutoff = float(spot_ltp[cutoff_spot_pos]) if cutoff_spot_pos >= 0 else None
+    is_expiry_day = td == nearest_exp
     while cur_dt < sess_exit_cutoff_dt:
         dec_ns = int(np.datetime64(cur_dt, "ns").astype("int64"))
         s_pos = int(np.searchsorted(spot_ts_ns, dec_ns, side="right")) - 1
@@ -500,16 +554,22 @@ def build_dataset_for_day(
             opt_latest = info["df"].slice(last_pos, 1).to_dicts()[0]
             opt_win = info["df"].slice(0, last_pos + 1)
 
-            label_res = _simulate_fixed_exit_label(
+            label_res, skip_reason = _simulate_fixed_exit_label(
                 opt_ts_ns=opt_ts,
                 opt_bid=info["bid"],
                 opt_ask=info["ask"],
                 decision_ns=dec_ns,
                 cutoff_ns=cutoff_ns,
                 cfg=cfg,
+                is_expiry_day=is_expiry_day,
+                option_type=info["option_type"],
+                strike_price=info["strike"],
+                spot_at_cutoff=spot_at_cutoff,
             )
             if label_res is None:
                 skipped_no_label += 1
+                if skip_reason and skip_reason.startswith("missing_exit_quote"):
+                    dropped_missing_exit += 1
                 continue
 
             feats = compute_intraday_v2_features_at(
@@ -588,6 +648,7 @@ def build_dataset_for_day(
                     "exit_bid": exit_bid,
                     "hold_sec": label_res["hold_sec"],
                     "exit_reason": label_res["exit_reason"],
+                    "exit_quote_source": label_res["exit_quote_source"],
                     "label": label_res["label"],
                     "gross_pnl_inr": gross_pnl,
                     "cost_schedule_version": schedule.version,
@@ -609,6 +670,7 @@ def build_dataset_for_day(
         "rows": len(rows),
         "skipped_no_quote": skipped_no_quote,
         "skipped_no_label": skipped_no_label,
+        "dropped_missing_exit_rows": dropped_missing_exit,
         "cost_schedule_version": schedule.version,
     }
     return rows, day_info
@@ -696,6 +758,7 @@ def build_intraday_v2_dataset(
         "theta_per_day": pl.Float64(),
         "time_to_expiry_years": pl.Float64(),
         "intrinsic_value": pl.Float64(),
+        "exit_quote_source": pl.String(),
         "greeks_status": pl.String(),
     }
     df = pl.DataFrame(
@@ -754,8 +817,21 @@ def build_intraday_v2_dataset(
             "mean_costs_stress_inr": round(float(np.mean(sub["costs_stress_inr"].to_numpy())), 2),
         }
 
+    exit_quote_source_counts = {
+        str(r["exit_quote_source"]): int(r["len"])
+        for r in df.group_by("exit_quote_source").len().sort("exit_quote_source").to_dicts()
+    }
+    fallback_exit_rows = sum(
+        cnt for src, cnt in exit_quote_source_counts.items() if src != "LIVE_BID"
+    )
+    dropped_missing_exit_total = sum(int(d.get("dropped_missing_exit_rows", 0)) for d in per_day)
+
     manifest = {
         "feature_version": FEATURE_VERSION,
+        "missing_exit_policy": eff_cfg.missing_exit_policy,
+        "exit_quote_source_counts": exit_quote_source_counts,
+        "fallback_exit_rows": int(fallback_exit_rows),
+        "dropped_missing_exit_rows": int(dropped_missing_exit_total),
         "features": list(BASELINE_FEATURE_NAMES),
         "candidate_features": list(CANDIDATE_FEATURE_NAMES),
         "logged_greeks_iv_columns": logged_greeks_iv_cols,
