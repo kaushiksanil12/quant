@@ -227,3 +227,83 @@ def test_paper_engine_has_zero_order_placement_apis() -> None:
     ]
     assert not found, f"Forbidden broker order calls found: {found}"
     assert not any(tok in text for tok in forbidden)
+
+
+def test_feed_heartbeat_watchdog_and_timeout_exit(tmp_path: Path) -> None:
+    cfg = PaperEngineConfig(
+        state_dir=tmp_path,
+        confirmation_bars=1,
+        feed_silence_timeout_sec=15.0,
+        max_degraded_hold_sec=90.0,
+    )
+    eng = PaperOrderEngine(cfg)
+    assert eng.evaluate_entry(_cand(10, 0, bid=100.0, ask=100.3), datetime(2026, 12, 24, 10, 0))[
+        "action"
+    ] == "ENTER"
+    assert eng.on_quote_tick(_tick(10, 0, 5, bid=100.2, ask=100.5)) is None
+
+    # 10s silence: still healthy.
+    assert eng.check_feed_heartbeat(datetime(2026, 12, 24, 10, 0, 15)) is None
+    assert eng.state.feed_healthy is True
+
+    # 20s silence (>15s): auto-marks feed lost & position degraded, blocks new entries.
+    assert eng.check_feed_heartbeat(datetime(2026, 12, 24, 10, 0, 25)) is None
+    assert eng.state.feed_healthy is False
+    assert eng.state.open_position is not None
+    assert eng.state.open_position["degraded_feed"] is True
+
+    # Silence persists >= 90s -> forces safety exit at last valid bid (100.2) and halts.
+    closed = eng.check_feed_heartbeat(datetime(2026, 12, 24, 10, 2, 0))
+    assert closed is not None
+    assert closed["exit_reason"] == "DEGRADED_TIMEOUT_EXIT"
+    assert closed["exit_bid"] == 100.2
+    assert closed["exit_quote_source"] == "LAST_VALID_BID_ON_SHUTDOWN"
+    assert eng.state.safe_shutdown is True
+    assert not eng.has_open_position
+
+    # Subsequent entries stay blocked until explicit operator reset.
+    r_blk = eng.evaluate_entry(_cand(10, 5), datetime(2026, 12, 24, 10, 5))
+    assert r_blk["action"] == "SKIP" and r_blk["reason"] == "safe_shutdown_active"
+
+
+def test_shutdown_and_startup_crash_recovery(tmp_path: Path) -> None:
+    cfg = PaperEngineConfig(state_dir=tmp_path, confirmation_bars=1)
+    eng1 = PaperOrderEngine(cfg)
+    assert eng1.evaluate_entry(_cand(14, 0, bid=100.0, ask=100.2), datetime(2026, 12, 24, 14, 0))[
+        "action"
+    ] == "ENTER"
+    assert eng1.on_quote_tick(_tick(14, 1, 0, bid=101.5, ask=101.8)) is None
+
+    # Simulate backend restart during same session -> marks position degraded.
+    eng2 = PaperOrderEngine(cfg)
+    assert eng2.recover_on_startup(datetime(2026, 12, 24, 14, 2, 0)) is None
+    assert eng2.state.open_position is not None
+    assert eng2.state.open_position["degraded_feed"] is True
+    assert eng2.state.feed_healthy is False
+
+    # Explicit backend error / shutdown flattens at last valid bid (101.5) and halts.
+    closed = eng2.shutdown_and_flatten(
+        datetime(2026, 12, 24, 14, 2, 5),
+        reason="backend_fatal_error",
+        exit_reason="BACKEND_ERROR_EXIT",
+    )
+    assert closed is not None
+    assert closed["exit_reason"] == "BACKEND_ERROR_EXIT"
+    assert closed["exit_bid"] == 101.5
+    assert eng2.state.safe_shutdown is True
+
+    # Operator reset re-enables clean operation after fixing issue.
+    eng2.reset_safe_shutdown(datetime(2026, 12, 24, 14, 10, 0))
+    assert eng2.state.safe_shutdown is False
+
+    # Startup recovery past 15:10 IST flattens immediately.
+    eng2.mark_feed_recovered(datetime(2026, 12, 24, 14, 10, 0))
+    assert eng2.evaluate_entry(_cand(14, 12, bid=90.0, ask=90.3), datetime(2026, 12, 24, 14, 12))[
+        "action"
+    ] == "ENTER"
+    eng3 = PaperOrderEngine(cfg)
+    late_closed = eng3.recover_on_startup(datetime(2026, 12, 24, 15, 20, 0))
+    assert late_closed is not None
+    assert late_closed["exit_reason"] == "SAFETY_SHUTDOWN"
+    assert late_closed["exit_quote_source"] == "WORST_CASE_ZERO_ON_SHUTDOWN"
+

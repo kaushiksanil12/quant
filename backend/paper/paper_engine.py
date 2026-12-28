@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import signal
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta
@@ -42,6 +43,9 @@ ExitReason = Literal[
     "TIMEOUT",
     "SESSION_CUTOFF",
     "DEGRADED_FEED_RECOVERY",
+    "DEGRADED_TIMEOUT_EXIT",
+    "SAFETY_SHUTDOWN",
+    "BACKEND_ERROR_EXIT",
 ]
 
 
@@ -66,6 +70,9 @@ class PaperEngineConfig:
     # Persisted hard daily limits
     daily_max_trades: int = 5
     daily_max_loss_base_inr: float = 1500.0
+    # Feed watchdog & backend safety shutdown
+    feed_silence_timeout_sec: float = 15.0
+    max_degraded_hold_sec: float = 120.0
     # Cost schedule path (verified 0.03553% NSE txn + IPFT, dual Rs 0 / Rs 20)
     costs_yaml_path: Path = DEFAULT_INTRADAY_COSTS_YAML
 
@@ -139,6 +146,11 @@ class PaperEngineState:
     last_scan_time_ist: str | None = None
     closed_trades_count: int = 0
     feed_healthy: bool = True
+    last_tick_time_ist: str | None = None
+    last_valid_bid: float | None = None
+    last_valid_bid_symbol: str | None = None
+    safe_shutdown: bool = False
+    shutdown_reason: str | None = None
 
 
 def _parse_hhmm(hhmm: str) -> time:
@@ -207,6 +219,13 @@ class PaperOrderEngine:
             last_scan_time_ist=raw.get("last_scan_time_ist"),
             closed_trades_count=int(raw.get("closed_trades_count", 0)),
             feed_healthy=bool(raw.get("feed_healthy", True)),
+            last_tick_time_ist=raw.get("last_tick_time_ist"),
+            last_valid_bid=(
+                float(raw["last_valid_bid"]) if raw.get("last_valid_bid") is not None else None
+            ),
+            last_valid_bid_symbol=raw.get("last_valid_bid_symbol"),
+            safe_shutdown=bool(raw.get("safe_shutdown", False)),
+            shutdown_reason=raw.get("shutdown_reason"),
         )
 
     def _save_state(self) -> None:
@@ -270,12 +289,109 @@ class PaperOrderEngine:
     def has_open_position(self) -> bool:
         return self.state.open_position is not None
 
+    def check_feed_heartbeat(self, now_ist: datetime) -> dict[str, Any] | None:
+        """Auto-detect silent broker disconnects and force safety exit if silence persists."""
+        if self.state.safe_shutdown:
+            return None
+        if self.state.last_tick_time_ist is None:
+            return None
+        last_dt = datetime.fromisoformat(self.state.last_tick_time_ist)
+        silence_sec = max(0.0, (now_ist - last_dt).total_seconds())
+        if silence_sec >= self.config.feed_silence_timeout_sec and self.state.feed_healthy:
+            self.mark_feed_lost(now_ist, reason=f"tick_silence:{silence_sec:.1f}s")
+
+        pos = self.state.open_position
+        if pos is not None and pos.get("degraded_feed") and pos.get("degraded_since_ist"):
+            deg_dt = datetime.fromisoformat(str(pos["degraded_since_ist"]))
+            deg_sec = max(0.0, (now_ist - deg_dt).total_seconds())
+            if deg_sec >= self.config.max_degraded_hold_sec:
+                return self.shutdown_and_flatten(
+                    now_ist,
+                    reason=f"degraded_timeout:{deg_sec:.1f}s",
+                    exit_reason="DEGRADED_TIMEOUT_EXIT",
+                )
+        return None
+
+    def shutdown_and_flatten(
+        self,
+        now_ist: datetime,
+        *,
+        reason: str = "safety_shutdown",
+        exit_reason: ExitReason = "SAFETY_SHUTDOWN",
+    ) -> dict[str, Any] | None:
+        """Exit any open paper position using last valid bid (or 0.0) and halt entries."""
+        self.state.safe_shutdown = True
+        self.state.shutdown_reason = reason
+        self.state.feed_healthy = False
+        self._reset_confirmation()
+        _append_jsonl(
+            self._events_path,
+            {
+                "event": "SAFETY_SHUTDOWN",
+                "timestamp_ist": now_ist.isoformat(),
+                "reason": reason,
+                "had_open_position": self.state.open_position is not None,
+            },
+        )
+        pos = self.state.open_position
+        if pos is None:
+            self._save_state()
+            return None
+        if (
+            self.state.last_valid_bid is not None
+            and self.state.last_valid_bid > 0.0
+            and self.state.last_valid_bid_symbol == pos["trading_symbol"]
+        ):
+            exit_bid = float(self.state.last_valid_bid)
+            quote_src = "LAST_VALID_BID_ON_SHUTDOWN"
+        else:
+            exit_bid = 0.0
+            quote_src = "WORST_CASE_ZERO_ON_SHUTDOWN"
+        return self._close_position(
+            exit_time_ist=now_ist,
+            exit_bid=exit_bid,
+            exit_reason=exit_reason,
+            exit_quote_source=quote_src,
+        )
+
+    def recover_on_startup(self, now_ist: datetime) -> dict[str, Any] | None:
+        """Crash-recovery guard: never leave an orphaned open position unattended."""
+        pos = self.state.open_position
+        if pos is None:
+            return None
+        td = date.fromisoformat(pos["trade_date"])
+        sess_cutoff_dt = datetime.combine(td, _parse_hhmm(self.config.session_exit_cutoff_ist))
+        if now_ist.date() > td or now_ist >= sess_cutoff_dt:
+            return self.shutdown_and_flatten(
+                now_ist,
+                reason="startup_recovery_past_cutoff",
+                exit_reason="SAFETY_SHUTDOWN",
+            )
+        # Same-day restart before cutoff: mark degraded so first valid recovered bid exits.
+        self.mark_feed_lost(now_ist, reason="startup_recovery_after_restart")
+        return None
+
+    def reset_safe_shutdown(self, now_ist: datetime, reason: str = "operator_reset") -> None:
+        """Explicitly clear ``safe_shutdown`` after verifying feed and backend health."""
+        self.state.safe_shutdown = False
+        self.state.shutdown_reason = None
+        _append_jsonl(
+            self._events_path,
+            {
+                "event": "SAFE_SHUTDOWN_RESET",
+                "timestamp_ist": now_ist.isoformat(),
+                "reason": reason,
+            },
+        )
+        self._save_state()
+
     def _close_position(
         self,
         *,
         exit_time_ist: datetime,
         exit_bid: float,
         exit_reason: ExitReason,
+        exit_quote_source: str = "LIVE_BID",
     ) -> dict[str, Any]:
         assert self.state.open_position is not None
         pos = self.state.open_position
@@ -313,6 +429,7 @@ class PaperOrderEngine:
             "entry_ask": entry_ask,
             "exit_bid": exit_bid,
             "exit_reason": exit_reason,
+            "exit_quote_source": exit_quote_source,
             "degraded_feed": bool(pos.get("degraded_feed", False)),
             "degraded_since_ist": pos.get("degraded_since_ist"),
             "recovery_exit_delay_ms": recovery_delay_ms,
@@ -351,6 +468,14 @@ class PaperOrderEngine:
 
     def on_quote_tick(self, tick: OptionQuoteTick) -> dict[str, Any] | None:
         """Check fixed exits & degraded-feed recovery exit tick-by-tick for open position."""
+        if not tick.is_stale and isfinite(tick.bid) and tick.bid > 0.0:
+            self.state.last_tick_time_ist = tick.timestamp_ist.isoformat()
+            self.state.last_valid_bid = float(tick.bid)
+            self.state.last_valid_bid_symbol = tick.trading_symbol
+            # Persist latest valid bid while holding so a crash/restart recovers it.
+            if self.state.open_position is not None:
+                self._save_state()
+
         pos = self.state.open_position
         if pos is None:
             return None
@@ -365,6 +490,7 @@ class PaperOrderEngine:
                 exit_time_ist=tick.timestamp_ist,
                 exit_bid=tick.bid,
                 exit_reason="DEGRADED_FEED_RECOVERY",
+                exit_quote_source="RECOVERY_BID",
             )
 
         td = date.fromisoformat(pos["trade_date"])
@@ -405,6 +531,11 @@ class PaperOrderEngine:
     def evaluate_entry(self, candidate: EntryCandidate | None, now_ist: datetime) -> dict[str, Any]:
         """Evaluate a closed 1m/5m entry scan with single-position lock & noise gates."""
         self._roll_day_if_needed(now_ist.date())
+
+        if self.state.safe_shutdown:
+            self._reset_confirmation()
+            self._save_state()
+            return {"action": "SKIP", "reason": "safe_shutdown_active", "position": None}
 
         if self.state.open_position is not None:
             self._reset_confirmation()
@@ -512,6 +643,9 @@ class PaperOrderEngine:
         )
         self.state.open_position = asdict(pos)
         self.state.daily_trade_count += 1
+        self.state.last_valid_bid = None
+        self.state.last_valid_bid_symbol = None
+        self.state.last_tick_time_ist = candidate.timestamp_ist.isoformat()
         self._reset_confirmation()
         self._save_state()
         _append_jsonl(
@@ -562,3 +696,25 @@ def simulate_sequential_paper_trades(
             closed.append(res)
         tick_idx += 1
     return closed
+
+
+def install_safety_shutdown_handlers(
+    engine: PaperOrderEngine,
+    *,
+    now_fn: Any = None,
+) -> None:
+    """Register SIGTERM/SIGINT handlers to flatten any open paper position & halt cleanly."""
+
+    def _handler(signum: int, _frame: Any) -> None:
+        ts = now_fn() if callable(now_fn) else datetime.now()
+        engine.shutdown_and_flatten(
+            ts,
+            reason=f"signal_{signum}",
+            exit_reason="SAFETY_SHUTDOWN",
+        )
+        raise SystemExit(0)
+
+    for sig_name in ("SIGTERM", "SIGINT"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            signal.signal(sig, _handler)
