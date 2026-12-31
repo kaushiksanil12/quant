@@ -191,8 +191,10 @@ class PaperOrderEngine:
         config: PaperEngineConfig,
         *,
         schedules: list[IntradayOptionCostSchedule] | None = None,
+        persist_on_tick: bool = True,
     ) -> None:
         self.config = config
+        self.persist_on_tick = persist_on_tick
         self._schedules = (
             schedules
             if schedules is not None
@@ -473,7 +475,11 @@ class PaperOrderEngine:
             self.state.last_valid_bid = float(tick.bid)
             self.state.last_valid_bid_symbol = tick.trading_symbol
             # Persist latest valid bid while holding so a crash/restart recovers it.
-            if self.state.open_position is not None:
+            if (
+                self.persist_on_tick
+                and self.state.open_position is not None
+                and tick.trading_symbol == self.state.open_position["trading_symbol"]
+            ):
                 self._save_state()
 
         pos = self.state.open_position
@@ -673,7 +679,7 @@ def simulate_sequential_paper_trades(
     config: PaperEngineConfig,
 ) -> list[dict[str, Any]]:
     """Replay candidates + quote ticks through the exact live 1-position engine."""
-    engine = PaperOrderEngine(config)
+    engine = PaperOrderEngine(config, persist_on_tick=False)
     closed: list[dict[str, Any]] = []
     tick_idx = 0
     ticks_sorted = sorted(ticks, key=lambda t: t.timestamp_ist)
