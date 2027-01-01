@@ -59,7 +59,8 @@ class PaperEngineConfig:
     stop_pct: float = 0.12
     max_hold_minutes: int = 30
     session_exit_cutoff_ist: str = "15:10"
-    last_entry_cutoff_ist: str = "15:05"
+    first_entry_time_ist: str = "09:45"
+    last_entry_cutoff_ist: str = "14:40"
     # Entry cadence & anti-noise / anti-sweep gates
     scan_interval_sec: int = 60
     confirmation_bars: int = 2
@@ -571,6 +572,14 @@ class PaperOrderEngine:
                 return {"action": "SKIP", "reason": "cooldown_active", "position": None}
             self.state.cooldown_until_ist = None
 
+        first_entry_dt = datetime.combine(
+            now_ist.date(), _parse_hhmm(self.config.first_entry_time_ist)
+        )
+        if now_ist < first_entry_dt:
+            self._reset_confirmation()
+            self._save_state()
+            return {"action": "SKIP", "reason": "before_first_entry_time", "position": None}
+
         last_entry_dt = datetime.combine(
             now_ist.date(), _parse_hhmm(self.config.last_entry_cutoff_ist)
         )
@@ -672,6 +681,48 @@ class PaperOrderEngine:
         return {"action": "ENTER", "reason": "confirmed", "position": asdict(pos)}
 
 
+    def evaluate_scan(
+        self,
+        candidates: Sequence[EntryCandidate],
+        now_ist: datetime,
+    ) -> dict[str, Any]:
+        """Evaluate all candidates from ONE closed scan bar, picking the single best EV side.
+
+        Prevents simultaneous CE+PE positive-EV candidates from ping-ponging and resetting
+        ``confirmation_bars >= 2`` within the same bar.
+        """
+        best = _pick_best_candidate(candidates)
+        return self.evaluate_entry(best, now_ist)
+
+
+def _pick_best_candidate(candidates: Sequence[EntryCandidate]) -> EntryCandidate | None:
+    if not candidates:
+        return None
+    return max(
+        candidates,
+        key=lambda c: (
+            c.expected_ev_base_inr,
+            -(_spread_bps(c.bid, c.ask) or 1e9),
+            c.trading_symbol,
+        ),
+    )
+
+
+def select_best_candidate_per_scan(
+    candidates: Sequence[EntryCandidate],
+) -> list[EntryCandidate]:
+    """Return at most one highest-EV candidate per scan timestamp (sorted chronologically)."""
+    grouped: dict[datetime, list[EntryCandidate]] = {}
+    for cand in candidates:
+        grouped.setdefault(cand.timestamp_ist, []).append(cand)
+    out: list[EntryCandidate] = []
+    for ts in sorted(grouped):
+        best = _pick_best_candidate(grouped[ts])
+        if best is not None:
+            out.append(best)
+    return out
+
+
 def simulate_sequential_paper_trades(
     *,
     candidates: Sequence[EntryCandidate],
@@ -683,7 +734,7 @@ def simulate_sequential_paper_trades(
     closed: list[dict[str, Any]] = []
     tick_idx = 0
     ticks_sorted = sorted(ticks, key=lambda t: t.timestamp_ist)
-    cands_sorted = sorted(candidates, key=lambda c: c.timestamp_ist)
+    cands_sorted = select_best_candidate_per_scan(candidates)
 
     for cand in cands_sorted:
         while (

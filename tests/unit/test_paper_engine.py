@@ -11,6 +11,7 @@ from backend.paper.paper_engine import (
     OptionQuoteTick,
     PaperEngineConfig,
     PaperOrderEngine,
+    select_best_candidate_per_scan,
     simulate_sequential_paper_trades,
 )
 
@@ -306,4 +307,53 @@ def test_shutdown_and_startup_crash_recovery(tmp_path: Path) -> None:
     assert late_closed is not None
     assert late_closed["exit_reason"] == "SAFETY_SHUTDOWN"
     assert late_closed["exit_quote_source"] == "WORST_CASE_ZERO_ON_SHUTDOWN"
+
+
+def test_entry_window_blocks_pre_0945_and_post_1440(tmp_path: Path) -> None:
+    cfg = PaperEngineConfig(state_dir=tmp_path, confirmation_bars=1)
+    eng = PaperOrderEngine(cfg)
+
+    r_early = eng.evaluate_entry(_cand(9, 30), datetime(2026, 12, 24, 9, 30))
+    assert r_early["action"] == "SKIP"
+    assert r_early["reason"] == "before_first_entry_time"
+
+    r_late = eng.evaluate_entry(_cand(14, 40), datetime(2026, 12, 24, 14, 40))
+    assert r_late["action"] == "SKIP"
+    assert r_late["reason"] == "past_last_entry_cutoff"
+
+    r_ok = eng.evaluate_entry(_cand(9, 45), datetime(2026, 12, 24, 9, 45))
+    assert r_ok["action"] == "ENTER"
+
+
+def test_dual_ce_pe_same_bar_picks_best_ev_and_confirms(tmp_path: Path) -> None:
+    cfg = PaperEngineConfig(state_dir=tmp_path, confirmation_bars=2)
+    cands = [
+        _cand(10, 0, sym="NIFTY26DEC25500CE", opt_type="CE", ev=100.0),
+        _cand(10, 0, sym="NIFTY26DEC25500PE", opt_type="PE", ev=250.0),
+        _cand(10, 1, sym="NIFTY26DEC25500CE", opt_type="CE", ev=90.0),
+        _cand(10, 1, sym="NIFTY26DEC25500PE", opt_type="PE", ev=220.0),
+    ]
+    selected = select_best_candidate_per_scan(cands)
+    assert len(selected) == 2
+    assert all(c.option_type == "PE" for c in selected)
+
+    eng = PaperOrderEngine(cfg)
+    r1 = eng.evaluate_scan(cands[:2], datetime(2026, 12, 24, 10, 0))
+    assert r1["reason"] == "awaiting_confirmation:1/2"
+    r2 = eng.evaluate_scan(cands[2:], datetime(2026, 12, 24, 10, 1))
+    assert r2["action"] == "ENTER"
+    assert r2["position"]["option_type"] == "PE"
+
+    # Sequential replay handles raw interleaved CE+PE candidates without deadlocking.
+    replay_dir = tmp_path / "replay"
+    ticks = [_tick(10, 10, 0, sym="NIFTY26DEC25500PE", bid=135.0, ask=135.5)]
+    trades = simulate_sequential_paper_trades(
+        candidates=cands,
+        ticks=ticks,
+        config=PaperEngineConfig(state_dir=replay_dir, confirmation_bars=2),
+    )
+    assert len(trades) == 1
+    assert trades[0]["option_type"] == "PE"
+    assert trades[0]["exit_reason"] == "TARGET"
+
 
