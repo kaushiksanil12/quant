@@ -750,18 +750,17 @@ class LivePartsTailer:
             "last_error": state.last_error,
         }
 
+        shown_bars: list[dict[str, Any]] = []
+        bars_session_label = "NONE"
+        bars_trade_date: str | None = None
         if state.recent_closed_bars:
             shown_bars = state.recent_closed_bars[-MAX_CLOSED_BARS_HISTORY:]
             bars_session_label = "CURRENT_SESSION"
-            bars_trade_date: str | None = state.trade_date
+            bars_trade_date = state.trade_date
         elif state.previous_session_closed_bars:
             shown_bars = state.previous_session_closed_bars[-MAX_CLOSED_BARS_HISTORY:]
             bars_session_label = "PREVIOUS_SESSION"
             bars_trade_date = state.previous_session_trade_date
-        else:
-            shown_bars = []
-            bars_session_label = "NONE"
-            bars_trade_date = None
 
         market_payload: dict[str, Any] = {
             "updated_at_ist": updated_iso,
