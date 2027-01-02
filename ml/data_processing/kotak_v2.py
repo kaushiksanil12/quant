@@ -12,6 +12,7 @@ Strictly enforces ``schema_version == "v2"`` so legacy 35-column rows can never 
 
 from __future__ import annotations
 
+import json
 from collections import deque
 from dataclasses import dataclass
 from datetime import time
@@ -31,6 +32,7 @@ SPOT_SPIKE_FAST_JUMP_PCT: float = 0.005  # >0.5% within <2s
 SPOT_SPIKE_WINDOW_SEC: float = 30.0
 SPOT_SPIKE_FAST_SEC: float = 2.0
 SPOT_SPIKE_CONFIRM_TICKS: int = 3  # >=3 consecutive consistent ticks confirm true move
+MIN_FULL_CM_5M_BARS: int = 70  # Regular 09:15-15:30 CM session has 75 5m bars
 
 REQUIRED_KOTAK_V2_COLUMNS: frozenset[str] = frozenset(
     {
@@ -224,6 +226,9 @@ class CausalSpotSpikeGuard:
 
         if len(self._pending) >= self._confirm:
             accepted = [item[2] for item in self._pending]
+            # Flush pre-jump window so post-confirmation ticks anchor on the new regime
+            # instead of flapping against stale pre-jump median ticks.
+            self._window.clear()
             for pt, pp, _ in self._pending:
                 while self._window and (pt - self._window[0][0]) > self._win_sec:
                     self._window.popleft()
@@ -392,8 +397,14 @@ def build_option_5m_features(
     *,
     ofi_levels: int = 3,
     require_ok_greeks: bool = True,
+    continuous_cm_only: bool = False,
 ) -> pl.DataFrame:
-    """Build 5-min per-contract option features with L8 OFI, book pressure, spreads & Greeks."""
+    """Build 5-min per-contract option features with L8 OFI, book pressure, spreads & Greeks.
+
+    Retains CAS 2.0 continuous F&O hours ``[09:15, 15:45)`` IST by default (excluding stray
+    ``>= 15:45`` closing ticks). Pass ``continuous_cm_only=True`` to align strictly with the
+    ``< 15:30 IST`` Cash Market spot session.
+    """
     validate_kotak_v2_schema(source)
     needed = [
         "received_at_ist",
@@ -430,11 +441,14 @@ def build_option_5m_features(
         *[f"ask_p{i}" for i in range(1, 6)],
         *[f"ask_q{i}" for i in range(1, 6)],
     ]
+    close_t = time(15, 30, 0) if continuous_cm_only else time(15, 45, 0)
     filt = (
         (pl.col("instrument_kind") == "OPTION")
         & (~pl.col("is_stale"))
         & (pl.col("bid") > 0.0)
         & (pl.col("ask") >= pl.col("bid"))
+        & (pl.col("received_at_ist").dt.time() >= time(9, 15, 0))
+        & (pl.col("received_at_ist").dt.time() < close_t)
     )
     if require_ok_greeks:
         filt = filt & (pl.col("greeks_status") == "OK")
@@ -564,12 +578,19 @@ def build_daily_session_rv_and_atm_iv(
             ]
         )
 
+    opt_filtered = option_5m_df.filter(
+        (pl.col("moneyness_pts_close").abs() <= atm_max_distance_pts)
+        & pl.col("iv_close").is_not_null()
+    )
+    if "bar_start_ist" in spot_5m_df.columns and "bar_start_ist" in opt_filtered.columns:
+        max_spot_t = spot_5m_df["bar_start_ist"].dt.time().max()
+        if isinstance(max_spot_t, time) and max_spot_t < time(15, 30, 0):
+            opt_cm = opt_filtered.filter(pl.col("bar_start_ist").dt.time() < time(15, 30, 0))
+            if not opt_cm.is_empty():
+                opt_filtered = opt_cm
+
     atm = (
-        option_5m_df.filter(
-            (pl.col("moneyness_pts_close").abs() <= atm_max_distance_pts)
-            & pl.col("iv_close").is_not_null()
-        )
-        .group_by(["trade_date", "expiry_date"])
+        opt_filtered.group_by(["trade_date", "expiry_date"])
         .agg(pl.col("iv_close").median().round(6).alias("atm_iv_median"))
     )
     joined = rv_df.join(atm, on="trade_date", how="left").with_columns(
@@ -622,3 +643,59 @@ def process_kotak_v2_day(
         option_5m_rows=opt_5m.height,
         session_summary_rows=summary.height,
     )
+
+
+def load_clean_silver_daily_rv(
+    silver_root: Path,
+    *,
+    bronze_root: Path | None = None,
+    min_spot_bars: int = MIN_FULL_CM_5M_BARS,
+    require_quality_pass: bool = True,
+) -> pl.DataFrame:
+    """Load daily CM realized variance from Silver, excluding partial & QA-FAIL sessions.
+
+    Prevents truncated days (e.g. ``2026-12-23`` with 32 bars) from poisoning HAR-RV
+    with unscaled half-day variance. If ``require_quality_pass`` is True and
+    ``bronze_root`` is supplied, requires ``quality_report.json`` status ``== "PASS"``.
+    """
+    files = sorted(silver_root.glob("date=*/session_rv_atm_iv.parquet"))
+    empty = pl.DataFrame(
+        schema={
+            "trade_date": pl.Date(),
+            "spot_bars": pl.Int64(),
+            "realized_var_daily": pl.Float64(),
+            "realized_vol_ann": pl.Float64(),
+        }
+    )
+    if not files:
+        return empty
+
+    frames: list[pl.DataFrame] = []
+    for path in files:
+        day_name = path.parent.name
+        if require_quality_pass and bronze_root is not None:
+            qa_path = bronze_root / day_name / "quality_report.json"
+            if not qa_path.exists():
+                continue
+            try:
+                qa_status = str(json.loads(qa_path.read_text(encoding="utf-8")).get("status"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if qa_status != "PASS":
+                continue
+
+        df = pl.read_parquet(path).select(
+            ["trade_date", "spot_bars", "realized_var_daily", "realized_vol_ann"]
+        )
+        df = df.unique(subset=["trade_date"], keep="first").filter(
+            (pl.col("spot_bars") >= min_spot_bars)
+            & pl.col("realized_var_daily").is_finite()
+            & (pl.col("realized_var_daily") > 0.0)
+        )
+        if not df.is_empty():
+            frames.append(df)
+
+    if not frames:
+        return empty
+    return pl.concat(frames).sort("trade_date")
+

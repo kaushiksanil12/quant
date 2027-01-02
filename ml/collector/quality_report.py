@@ -136,13 +136,24 @@ def _detect_spot_price_spikes(lf: pl.LazyFrame, cols: set[str]) -> tuple[int, in
 
     ts_ns = cm_df["received_at_ist"].cast(pl.Datetime("ns")).to_numpy().astype("int64")
     prices = cm_df["ltp"].to_numpy().astype(float)
+    days = cm_df["received_at_ist"].dt.date().to_list()
     win: deque[tuple[float, float]] = deque()
     last_t: float | None = None
     last_p: float | None = None
     pending: list[tuple[float, float]] = []
+    cur_day = None
     spikes = 0
 
     for idx in range(cm_df.height):
+        d = days[idx]
+        if d != cur_day:
+            spikes += len(pending)
+            pending.clear()
+            win.clear()
+            last_t = None
+            last_p = None
+            cur_day = d
+
         t_s = float(ts_ns[idx]) / 1_000_000_000.0
         p = float(prices[idx])
         while win and (t_s - win[0][0]) > SPOT_SPIKE_WINDOW_SEC:
@@ -177,6 +188,7 @@ def _detect_spot_price_spikes(lf: pl.LazyFrame, cols: set[str]) -> tuple[int, in
             pending = [(t_s, p)]
 
         if len(pending) >= SPOT_SPIKE_CONFIRM_TICKS:
+            win.clear()
             for pt, pp in pending:
                 while win and (pt - win[0][0]) > SPOT_SPIKE_WINDOW_SEC:
                     win.popleft()

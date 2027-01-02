@@ -391,15 +391,24 @@ class LivePartsTailer:
 
     def load_state(self, trade_date: date) -> TailerState:
         td_str = trade_date.isoformat()
-        if not self.config.state_path.exists():
-            return TailerState(trade_date=td_str)
-        try:
-            raw = json.loads(self.config.state_path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                return TailerState.from_dict(raw, trade_date=td_str)
-        except (OSError, json.JSONDecodeError) as exc:
-            logger.warning("Could not parse tailer state (%s); starting fresh cursor.", exc)
-        return TailerState(trade_date=td_str)
+        state: TailerState | None = None
+        if self.config.state_path.exists():
+            try:
+                raw = json.loads(self.config.state_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    state = TailerState.from_dict(raw, trade_date=td_str)
+            except (OSError, json.JSONDecodeError) as exc:
+                logger.warning("Could not parse tailer state (%s); starting fresh cursor.", exc)
+        if state is None:
+            state = TailerState(trade_date=td_str)
+
+        # Cross-day / fresh-cursor hygiene: prune prior IST dates so overnight gaps never
+        # inherit yesterday's 15:29:59 median and guard memory stays bounded O(1).
+        for stale_key in [k for k in self._spot_guards if k != td_str]:
+            del self._spot_guards[stale_key]
+        if state.total_rows_ingested == 0 and not state.open_bars:
+            self._spot_guards.pop(td_str, None)
+        return state
 
     def _ingest_frame(
         self,

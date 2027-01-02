@@ -495,6 +495,30 @@ def test_quality_report_flags_spot_spikes_and_ignores_post_1530(tmp_path: Path) 
     assert rep_spike["post_1530_spot_rows"] == 4
     assert any(r == "PRICE_SPIKE:spot_unconfirmed_jumps=2" for r in rep_spike["reasons"])
 
+    # Dense 20-tick pre-jump buffer + confirmed +1.6% jump must reset window (0 false spikes).
+    pre_t0 = datetime(2026, 12, 31, 9, 59, 50)
+    post_t0 = datetime(2026, 12, 31, 10, 0, 1)
+    dense_jump_ticks = [
+        _mk_row(pre_t0 + timedelta(milliseconds=500 * i), "SPOT", 25000.0)
+        for i in range(20)
+    ] + [
+        _mk_row(post_t0 + timedelta(milliseconds=500 * i), "SPOT", 25400.0)
+        for i in range(8)
+    ]
+    day_dense = tmp_path / "dense_confirmed_jump"
+    day_dense.mkdir()
+    dense_rows = sorted(
+        [*base_rows, *dense_jump_ticks],
+        key=lambda r: r["received_at_ist"],
+    )
+    pl.DataFrame(dense_rows, schema=collect.TICK_SCHEMA).write_parquet(
+        day_dense / "ticks_v2.parquet"
+    )
+    rep_dense = quality_report.generate_quality_report(day_dense)
+    assert rep_dense["status"] == "PASS", rep_dense["reasons"]
+    assert rep_dense["spot_spike_count"] == 0
+
+
 
 
 def test_compact_day_merges_restarts_and_deletes_verified_parts(tmp_path: Path) -> None:

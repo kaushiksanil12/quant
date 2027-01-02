@@ -36,7 +36,7 @@ from ml.data_processing.intraday_v2_features import (
     FEATURE_VERSION,
     compute_intraday_v2_features_at,
 )
-from ml.data_processing.kotak_v2 import validate_kotak_v2_schema
+from ml.data_processing.kotak_v2 import quarantine_causal_spot_spikes, validate_kotak_v2_schema
 from ml.data_processing.market_calendar import (
     DEFAULT_HOLIDAYS_CSV,
     load_holidays,
@@ -440,9 +440,15 @@ def build_dataset_for_day(
     )
     schedule = resolve_intraday_cost_schedule(schedules, td)
 
+    cm_spot_close_dt = datetime.combine(td, time(15, 30, 0))
     spot_df = df.filter(
-        (pl.col("instrument_kind") == "SPOT") & (pl.col("ltp") > 0.0) & (~pl.col("is_stale"))
+        (pl.col("instrument_kind") == "SPOT")
+        & (pl.col("ltp") > 0.0)
+        & (~pl.col("is_stale"))
+        & (pl.col("received_at_ist") < cm_spot_close_dt)
     ).sort("received_at_ist")
+    if not spot_df.is_empty():
+        spot_df, _ = quarantine_causal_spot_spikes(spot_df)
     fut_df = df.filter(
         (pl.col("instrument_kind") == "FUTURE") & (pl.col("ltp") > 0.0) & (~pl.col("is_stale"))
     ).sort("received_at_ist")

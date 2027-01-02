@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 TRADING_DAYS_PER_YEAR: float = 252.0
-CAS2_BARS_PER_SESSION: float = 78.0  # 09:15-15:45 IST = 390 min / 5 min
+CAS2_BARS_PER_SESSION: float = 78.0  # 09:15-15:45 IST F&O session (390 min / 5 min)
+CM_SPOT_RETURNS_PER_SESSION: float = 74.0  # 09:15-15:30 IST CM spot = 75 bars = 74 returns
 LOW_VOL_THRESHOLD: float = 0.12
 HIGH_VOL_THRESHOLD: float = 0.20
 
@@ -386,8 +387,8 @@ def build_live_volatility_snapshot(
             r = log(curr_px / prev_px)
             rv_val += r * r
         rv_so_far = round(rv_val, 10)
-        # Scale intraday RV to full-session equivalent annualized volatility (clearly labeled).
-        full_session_rv = rv_val * (CAS2_BARS_PER_SESSION / float(n_returns))
+        # Scale intraday RV to full-session CM spot equivalent (75 bars = 74 close returns).
+        full_session_rv = rv_val * (CM_SPOT_RETURNS_PER_SESSION / float(n_returns))
         rv_pace_ann = round(sqrt(max(full_session_rv, 0.0) * TRADING_DAYS_PER_YEAR), 6)
     else:
         rv_reason = "insufficient_closed_bars"

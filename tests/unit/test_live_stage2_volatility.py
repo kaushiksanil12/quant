@@ -434,3 +434,36 @@ def test_tailer_clips_post_1530_spot_and_quarantines_unconfirmed_spikes(
             assert vol_spiky[key] == vol_clean[key], f"Mismatch on live_volatility field {key}"
 
 
+def test_tailer_resets_spot_spike_guard_across_ist_date_rollover_overnight_gap(
+    tmp_path: Path,
+) -> None:
+    """Overnight >1% gap on a persistent LivePartsTailer must accept 09:15 tick #1 immediately."""
+    cfg = LiveTailerConfig(
+        collector_data_dir=tmp_path / "collector",
+        live_state_dir=tmp_path / "state",
+        bar_close_grace_seconds=5.0,
+    )
+    day1 = date(2026, 12, 23)
+    day2 = date(2026, 12, 24)
+    _write_part(
+        cfg.day_dir(day1) / "parts",
+        "part-0001.parquet",
+        [_spot(datetime(2026, 12, 23, 15, 29, 59), 25000.0)],
+    )
+    tailer = LivePartsTailer(cfg)
+    _, m1 = tailer.poll_once(now_ist=datetime(2026, 12, 23, 15, 30, 5))
+    assert m1["spot"]["ltp"] == 25000.0
+    assert "2026-12-23" in tailer._spot_guards
+
+    # Roll over on the SAME tailer instance with a +2.0% single opening tick on day 2.
+    _write_part(
+        cfg.day_dir(day2) / "parts",
+        "part-0001.parquet",
+        [_spot(datetime(2026, 12, 24, 9, 15, 0), 25500.0)],
+    )
+    _, m2 = tailer.poll_once(now_ist=datetime(2026, 12, 24, 9, 15, 2))
+    assert m2["spot"]["ltp"] == 25500.0
+    assert list(tailer._spot_guards.keys()) == ["2026-12-24"]
+
+
+

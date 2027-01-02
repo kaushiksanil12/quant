@@ -273,3 +273,110 @@ def test_kotak_v2_clips_post_1530_spot_and_quarantines_unconfirmed_spikes(
     assert rv_clean.height == 1
     assert out.spot_5m_path.exists()
 
+
+def test_causal_guard_resets_median_window_after_confirmation_and_aligns_closing_windows(
+    tmp_path: Path,
+) -> None:
+    """Confirming >=3 jump ticks must flush stale pre-jump median ticks (zero #4 flapping)."""
+    from ml.data_processing.kotak_v2 import CausalSpotSpikeGuard
+
+    guard = CausalSpotSpikeGuard()
+    # Populate 20 dense ticks in the 30s window before the jump (like real L8 tick rate).
+    for i in range(20):
+        accepted = guard.step(float(i) * 0.5, 25000.0, 25000.0)
+        assert accepted == [25000.0]
+
+    # +1.6% regime jump confirmed by 3 consecutive consistent ticks -> flushes stale baseline.
+    assert guard.step(10.0, 25400.0, 25400.0) == []
+    assert guard.step(10.5, 25401.0, 25401.0) == []
+    assert guard.step(11.0, 25402.0, 25402.0) == [25400.0, 25401.0, 25402.0]
+
+    # Tick #4-#6 at the new level must NOT flap back into pending against pre-jump 25000 ticks.
+    assert guard.step(11.5, 25403.0, 25403.0) == [25403.0]
+    assert guard.step(12.0, 25404.0, 25404.0) == [25404.0]
+    assert guard.step(12.5, 25405.0, 25405.0) == [25405.0]
+    assert guard.quarantined_count == 0
+
+    # Option bars clip stray >=15:45:00 ticks; summary ATM IV aligns strictly with <15:30 spot.
+    rows = [
+        _base_row(datetime(2026, 12, 31, 9, 15, 0), "SPOT", "Nifty 50", ltp=25500.0),
+        _base_row(datetime(2026, 12, 31, 9, 20, 0), "SPOT", "Nifty 50", ltp=25510.0),
+        _base_row(datetime(2026, 12, 31, 9, 15, 1), "OPTION", "NIFTY27JAN25500CE", iv=0.11),
+        _base_row(datetime(2026, 12, 31, 15, 35, 0), "OPTION", "NIFTY27JAN25500CE", iv=0.33),
+        _base_row(datetime(2026, 12, 31, 15, 45, 1), "OPTION", "NIFTY27JAN25500CE", iv=0.44),
+    ]
+    src = tmp_path / "ticks_close_align_v2.parquet"
+    pl.DataFrame(rows).write_parquet(src)
+
+    spot = build_spot_5m_bars(src)
+    opt_all = build_option_5m_features(src)
+    opt_cm = build_option_5m_features(src, continuous_cm_only=True)
+    assert opt_all.height == 2
+    assert opt_cm.height == 1
+
+    summary = build_daily_session_rv_and_atm_iv(spot, opt_all)
+    assert summary["atm_iv_median"][0] == pytest.approx(0.11)
+
+
+def test_load_clean_silver_daily_rv_excludes_partial_and_qa_fail_days(tmp_path: Path) -> None:
+    """Partial (<70 bar) or QA-FAIL sessions must be excluded from Silver daily RV."""
+    import json
+
+    from ml.data_processing import load_clean_silver_daily_rv
+
+    silver_root = tmp_path / "silver"
+    bronze_root = tmp_path / "bronze"
+    schema = {
+        "trade_date": pl.Date(),
+        "expiry_date": pl.Date(),
+        "spot_bars": pl.Int64(),
+        "realized_var_daily": pl.Float64(),
+        "realized_vol_ann": pl.Float64(),
+        "atm_iv_median": pl.Float64(),
+        "india_vix_median": pl.Float64(),
+        "rv_to_atm_iv_ratio": pl.Float64(),
+    }
+
+    days = [
+        ("2026-12-23", date(2026, 12, 23), 32, 1.14e-5, 0.0536, "FAIL"),  # half-day + FAIL
+        ("2026-12-24", date(2026, 12, 24), 75, 2.23e-5, 0.0750, "PASS"),  # full + PASS
+        ("2026-12-28", date(2026, 12, 28), 75, 3.21e-5, 0.0900, "FAIL"),  # full + FAIL
+        ("2026-12-29", date(2026, 12, 29), 30, 1.00e-5, 0.0500, "PASS"),  # partial <70 + PASS
+    ]
+    for d_str, d_val, n_bars, rv, rv_ann, qa_status in days:
+        s_dir = silver_root / f"date={d_str}"
+        b_dir = bronze_root / f"date={d_str}"
+        s_dir.mkdir(parents=True)
+        b_dir.mkdir(parents=True)
+        pl.DataFrame(
+            [
+                {
+                    "trade_date": d_val,
+                    "expiry_date": date(2026, 12, 29),
+                    "spot_bars": n_bars,
+                    "realized_var_daily": rv,
+                    "realized_vol_ann": rv_ann,
+                    "atm_iv_median": 0.12,
+                    "india_vix_median": 13.1,
+                    "rv_to_atm_iv_ratio": 0.70,
+                }
+            ],
+            schema=schema,
+        ).write_parquet(s_dir / "session_rv_atm_iv.parquet")
+        (b_dir / "quality_report.json").write_text(
+            json.dumps({"status": qa_status}),
+            encoding="utf-8",
+        )
+
+    strict_df = load_clean_silver_daily_rv(
+        silver_root, bronze_root=bronze_root, require_quality_pass=True
+    )
+    assert strict_df["trade_date"].to_list() == [date(2026, 12, 24)]
+
+    no_qa_df = load_clean_silver_daily_rv(
+        silver_root, bronze_root=bronze_root, require_quality_pass=False
+    )
+    assert no_qa_df["trade_date"].to_list() == [date(2026, 12, 24), date(2026, 12, 28)]
+
+
+

@@ -55,7 +55,7 @@ def main() -> int:
         .sort("timestamp_ist")
         .filter(
             (pl.col("timestamp_ist").dt.time() >= pl.time(9, 15))
-            & (pl.col("timestamp_ist").dt.time() <= pl.time(15, 30))
+            & (pl.col("timestamp_ist").dt.time() < pl.time(15, 30))
         )
     )
 
@@ -85,7 +85,7 @@ def main() -> int:
     daily_rv: list[float] = []
     for (trade_date,), grp in df_5m.group_by("trade_date", maintain_order=True):
         closes = grp["close"].to_list()
-        if len(closes) < 10:
+        if len(closes) < 40:
             continue
         rv = realized_variance_from_5m_prices(closes)
         if rv > 0.0:
