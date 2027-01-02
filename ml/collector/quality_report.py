@@ -8,12 +8,21 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections import deque
 from collections.abc import Sequence
 from datetime import date, datetime, time
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import polars as pl
+
+CM_CONTINUOUS_CLOSE_IST = time(15, 30, 0)
+SPOT_SPIKE_MEDIAN_JUMP_PCT = 0.010
+SPOT_SPIKE_FAST_JUMP_PCT = 0.005
+SPOT_SPIKE_WINDOW_SEC = 30.0
+SPOT_SPIKE_FAST_SEC = 2.0
+SPOT_SPIKE_CONFIRM_TICKS = 3
 
 
 def _parse_hhmm(raw: str) -> time:
@@ -93,6 +102,90 @@ def _load_gaps(gaps_path: Path) -> list[dict[str, Any]]:
         except json.JSONDecodeError:
             continue
     return gaps
+
+
+def _detect_spot_price_spikes(lf: pl.LazyFrame, cols: set[str]) -> tuple[int, int]:
+    """Count unconfirmed SPOT price spikes strictly inside CM continuous hours (<15:30:00).
+
+    Returns ``(unconfirmed_spike_count, post_1530_spot_rows)``. Uses only stdlib + Polars
+    column pruning so the collector package stays zero-internal-imports for EC2.
+    """
+    needed = ["received_at_ist", "instrument_kind", "ltp"]
+    if not set(needed).issubset(cols):
+        return 0, 0
+    spot_lf = lf.filter(
+        (pl.col("instrument_kind") == "SPOT") & (pl.col("ltp") > 0.0)
+    )
+    if "is_stale" in cols:
+        spot_lf = spot_lf.filter(~pl.col("is_stale"))
+
+    post_1530 = int(
+        spot_lf.filter(pl.col("received_at_ist").dt.time() >= CM_CONTINUOUS_CLOSE_IST)
+        .select(pl.len().alias("n"))
+        .collect(engine="streaming")["n"][0]
+        or 0
+    )
+    cm_df = (
+        spot_lf.filter(pl.col("received_at_ist").dt.time() < CM_CONTINUOUS_CLOSE_IST)
+        .select(["received_at_ist", "ltp"])
+        .sort("received_at_ist")
+        .collect(engine="streaming")
+    )
+    if cm_df.height < 2:
+        return 0, post_1530
+
+    ts_ns = cm_df["received_at_ist"].cast(pl.Datetime("ns")).to_numpy().astype("int64")
+    prices = cm_df["ltp"].to_numpy().astype(float)
+    win: deque[tuple[float, float]] = deque()
+    last_t: float | None = None
+    last_p: float | None = None
+    pending: list[tuple[float, float]] = []
+    spikes = 0
+
+    for idx in range(cm_df.height):
+        t_s = float(ts_ns[idx]) / 1_000_000_000.0
+        p = float(prices[idx])
+        while win and (t_s - win[0][0]) > SPOT_SPIKE_WINDOW_SEC:
+            win.popleft()
+        if last_t is None or last_p is None or last_p <= 0.0:
+            win.append((t_s, p))
+            last_t, last_p = t_s, p
+            continue
+
+        med_base = float(median(wp for _, wp in win)) if win else last_p
+        jump_med = med_base > 0.0 and abs(p - med_base) / med_base > SPOT_SPIKE_MEDIAN_JUMP_PCT
+        dt_prev = max(0.0, t_s - last_t)
+        jump_fast = (
+            dt_prev < SPOT_SPIKE_FAST_SEC
+            and abs(p - last_p) / last_p > SPOT_SPIKE_FAST_JUMP_PCT
+        )
+
+        if not (jump_med or jump_fast):
+            spikes += len(pending)
+            pending.clear()
+            win.append((t_s, p))
+            last_t, last_p = t_s, p
+            continue
+
+        if not pending or (
+            pending[-1][1] > 0.0
+            and abs(p - pending[-1][1]) / pending[-1][1] <= SPOT_SPIKE_FAST_JUMP_PCT
+        ):
+            pending.append((t_s, p))
+        else:
+            spikes += len(pending)
+            pending = [(t_s, p)]
+
+        if len(pending) >= SPOT_SPIKE_CONFIRM_TICKS:
+            for pt, pp in pending:
+                while win and (pt - win[0][0]) > SPOT_SPIKE_WINDOW_SEC:
+                    win.popleft()
+                win.append((pt, pp))
+                last_t, last_p = pt, pp
+            pending.clear()
+
+    spikes += len(pending)
+    return spikes, post_1530
 
 
 def _spread_stats_lazy(lf: pl.LazyFrame, cols: set[str]) -> dict[str, Any]:
@@ -279,6 +372,9 @@ def generate_quality_report(
         else {"count": 0}
     )
 
+    # 4b. Unconfirmed SPOT price spikes inside continuous CM hours (<15:30 IST)
+    spot_spike_count, post_1530_spot_rows = _detect_spot_price_spikes(lf, cols)
+
     raw_gaps = _load_gaps(day_dir / "gaps.jsonl")
     clipped_gaps, total_gap_sec = _clip_gaps_to_window(
         raw_gaps,
@@ -299,6 +395,8 @@ def generate_quality_report(
         reasons.append(f"gap_seconds_exceeded:{total_gap_sec}>{max_total_gap_seconds}")
     if missing_symbols:
         reasons.append(f"missing_expected_symbols:{len(missing_symbols)}")
+    if spot_spike_count > 0:
+        reasons.append(f"PRICE_SPIKE:spot_unconfirmed_jumps={spot_spike_count}")
 
     report = {
         "status": "PASS" if not reasons else "FAIL",
@@ -321,6 +419,8 @@ def generate_quality_report(
         "zero_ask_quotes": zero_ask,
         "stale_count": stale_count,
         "stale_rate": round(stale_rate, 6),
+        "spot_spike_count": spot_spike_count,
+        "post_1530_spot_rows": post_1530_spot_rows,
         "option_rows": opt_rows,
         "iv_solved_rows": iv_solved,
         "iv_solve_rate": round(iv_solve_rate, 6),

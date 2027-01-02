@@ -397,6 +397,106 @@ def test_quality_report_pass_and_fail(tmp_path: Path) -> None:
     assert any("missing_expected_symbols" in r for r in fail_rep["reasons"])
 
 
+def test_quality_report_flags_spot_spikes_and_ignores_post_1530(tmp_path: Path) -> None:
+    def _mk_row(ts: datetime, kind: str, ltp: float) -> dict[str, Any]:
+        row: dict[str, Any] = {k: None for k in collect.TICK_SCHEMA}
+        row.update(
+            {
+                "schema_version": "v2",
+                "pricing_model_version": "black76_v1.0",
+                "risk_free_rate": 0.065,
+                "received_at_ist": ts,
+                "received_at_ms": ts,
+                "received_epoch_ms": int(ts.timestamp() * 1000),
+                "exchange_time_ist": ts,
+                "has_exchange_time": True,
+                "quote_age_ms": 5,
+                "is_stale": False,
+                "trade_date": ts.date(),
+                "instrument_kind": kind,
+                "exchange_segment": "nse_cm" if kind == "SPOT" else "nse_fo",
+                "trading_symbol": "Nifty 50-IN" if kind == "SPOT" else "NIFTY26DEC25000CE",
+                "ltp": ltp,
+                "spot_at_tick": 25000.0,
+                "forward_price": 25040.0,
+                "india_vix_at_tick": 13.0,
+                "greeks_status": "not_option",
+            }
+        )
+        if kind == "OPTION":
+            row.update(
+                {
+                    "expiry_date": date(2026, 12, 29),
+                    "strike_price": 25000.0,
+                    "option_type": "CE",
+                    "lot_size": 65,
+                    "bid": 119.9,
+                    "ask": 120.1,
+                    "bid_p1": 119.9,
+                    "bid_q1": 100,
+                    "ask_p1": 120.1,
+                    "ask_q1": 100,
+                    "spread_pts": 0.2,
+                    "full_spread_bps": 16.67,
+                    "volume": 1000,
+                    "open_interest": 10000,
+                    "iv": 0.12,
+                    "delta": 0.5,
+                    "gamma": 0.001,
+                    "vega": 10.0,
+                    "theta_per_day": -11.0,
+                    "greeks_status": "OK",
+                }
+            )
+        return row
+
+    base_rows: list[dict[str, Any]] = []
+    cur = datetime(2026, 12, 31, 9, 15, 0)
+    market_end = datetime(2026, 12, 31, 15, 45, 0)
+    spot_cutoff = datetime(2026, 12, 31, 15, 30, 0)
+    while cur < market_end:
+        if cur < spot_cutoff:
+            base_rows.append(_mk_row(cur, "SPOT", 25000.0))
+        base_rows.append(_mk_row(cur, "OPTION", 120.0))
+        cur += timedelta(seconds=30)
+
+    # 4 genuine NSE CM post-close settlement ticks at 15:31 jumping +450 pts -> ignored cleanly
+    post_close = [
+        _mk_row(datetime(2026, 12, 31, 15, 31, i), "SPOT", 25450.0 + i) for i in range(4)
+    ]
+
+    day_post = tmp_path / "post_1530_only"
+    day_post.mkdir()
+    pl.DataFrame([*base_rows, *post_close], schema=collect.TICK_SCHEMA).write_parquet(
+        day_post / "ticks_v2.parquet"
+    )
+    rep_post = quality_report.generate_quality_report(day_post)
+    assert rep_post["status"] == "PASS", rep_post["reasons"]
+    assert rep_post["spot_spike_count"] == 0
+    assert rep_post["post_1530_spot_rows"] == 4
+
+    # Add 2 unconfirmed <15:30 flash ticks at 10:00:01-02 -> FAIL with PRICE_SPIKE
+    flash_spikes = [
+        _mk_row(datetime(2026, 12, 31, 10, 0, 1), "SPOT", 25320.0),
+        _mk_row(datetime(2026, 12, 31, 10, 0, 2), "SPOT", 25325.0),
+    ]
+    day_spike = tmp_path / "pre_1530_spike"
+    day_spike.mkdir()
+    spiky_rows = sorted(
+        [*base_rows, *post_close, *flash_spikes],
+        key=lambda r: r["received_at_ist"],
+    )
+    pl.DataFrame(spiky_rows, schema=collect.TICK_SCHEMA).write_parquet(
+        day_spike / "ticks_v2.parquet"
+    )
+    rep_spike = quality_report.generate_quality_report(day_spike)
+    assert rep_spike["status"] == "FAIL"
+    assert rep_spike["spot_spike_count"] == 2
+    assert rep_spike["post_1530_spot_rows"] == 4
+    assert any(r == "PRICE_SPIKE:spot_unconfirmed_jumps=2" for r in rep_spike["reasons"])
+
+
+
 def test_compact_day_merges_restarts_and_deletes_verified_parts(tmp_path: Path) -> None:
     now = datetime(2026, 12, 23, 10, 0, 0)
     r1: dict[str, Any] = {k: None for k in collect.TICK_SCHEMA}

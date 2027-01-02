@@ -22,11 +22,13 @@ import shutil
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from datetime import time as dt_time
 from pathlib import Path
 from typing import Any
 
 import polars as pl
 
+from ml.data_processing.kotak_v2 import CausalSpotSpikeGuard
 from ml.data_processing.live_volatility import (
     build_live_volatility_snapshot,
     discover_latest_stage1_har_rv_model,
@@ -385,6 +387,7 @@ class LivePartsTailer:
 
     def __init__(self, config: LiveTailerConfig) -> None:
         self.config = config
+        self._spot_guards: dict[str, CausalSpotSpikeGuard] = {}
 
     def load_state(self, trade_date: date) -> TailerState:
         td_str = trade_date.isoformat()
@@ -436,37 +439,49 @@ class LivePartsTailer:
             ts_str = ts.isoformat() if ts is not None else None
             ltp = _to_float(row.get("ltp"))
 
-            if kind == "SPOT" and not is_stale and ltp is not None and ltp > 0.0:
-                state.latest_spot = {
-                    "ltp": ltp,
-                    "received_at_ist": ts_str,
-                    "received_epoch_ms": ep_ms,
-                }
-                if ts is not None:
-                    b_start = _floor_5m_ist(ts)
-                    b_close = b_start + timedelta(minutes=5)
-                    b_key = b_start.isoformat()
-                    if b_key not in state.emitted_bar_starts:
-                        existing = state.open_bars.get(b_key)
-                        if existing is None:
-                            bucket = _OpenBarBucket(
-                                bar_start_ist=b_key,
-                                bar_close_ist=b_close.isoformat(),
-                                open=ltp,
-                                high=ltp,
-                                low=ltp,
-                                close=ltp,
-                                tick_count=1,
-                                first_epoch_ms=ep_ms,
-                                last_epoch_ms=ep_ms,
-                            )
-                            state.open_bars[b_key] = bucket.__dict__
-                        else:
-                            existing["high"] = max(float(existing["high"]), ltp)
-                            existing["low"] = min(float(existing["low"]), ltp)
-                            existing["close"] = ltp
-                            existing["tick_count"] = int(existing["tick_count"]) + 1
-                            existing["last_epoch_ms"] = max(int(existing["last_epoch_ms"]), ep_ms)
+            if kind == "SPOT" and not is_stale and ltp is not None and ltp > 0.0 and ts is not None:
+                # Hard-clip SPOT to CM continuous market hours (<15:30:00) so post-close index
+                # settlement sweeps (15:31-15:40) never poison live spot or 5m RV bars.
+                t_of_day = ts.time()
+                if dt_time(9, 15, 0) <= t_of_day < dt_time(15, 30, 0):
+                    guard = self._spot_guards.setdefault(state.trade_date, CausalSpotSpikeGuard())
+                    confirmed = guard.step(
+                        ts.timestamp(),
+                        ltp,
+                        (ts, ts_str, ep_ms, ltp),
+                    )
+                    for c_ts, c_ts_str, c_ep_ms, c_ltp in confirmed:
+                        state.latest_spot = {
+                            "ltp": c_ltp,
+                            "received_at_ist": c_ts_str,
+                            "received_epoch_ms": c_ep_ms,
+                        }
+                        b_start = _floor_5m_ist(c_ts)
+                        b_close = b_start + timedelta(minutes=5)
+                        b_key = b_start.isoformat()
+                        if b_key not in state.emitted_bar_starts:
+                            existing = state.open_bars.get(b_key)
+                            if existing is None:
+                                bucket = _OpenBarBucket(
+                                    bar_start_ist=b_key,
+                                    bar_close_ist=b_close.isoformat(),
+                                    open=c_ltp,
+                                    high=c_ltp,
+                                    low=c_ltp,
+                                    close=c_ltp,
+                                    tick_count=1,
+                                    first_epoch_ms=c_ep_ms,
+                                    last_epoch_ms=c_ep_ms,
+                                )
+                                state.open_bars[b_key] = bucket.__dict__
+                            else:
+                                existing["high"] = max(float(existing["high"]), c_ltp)
+                                existing["low"] = min(float(existing["low"]), c_ltp)
+                                existing["close"] = c_ltp
+                                existing["tick_count"] = int(existing["tick_count"]) + 1
+                                existing["last_epoch_ms"] = max(
+                                    int(existing["last_epoch_ms"]), c_ep_ms
+                                )
             elif kind == "VIX" and not is_stale and ltp is not None and ltp > 0.0:
                 state.latest_vix = {
                     "ltp": ltp,

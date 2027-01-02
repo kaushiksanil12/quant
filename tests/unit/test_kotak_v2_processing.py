@@ -157,3 +157,119 @@ def test_kotak_v2_end_to_end_silver_pipeline(tmp_path: Path) -> None:
     assert out.session_rv_atm_iv_path.exists()
     assert out.spot_5m_rows == 4
     assert out.option_5m_rows == 1
+
+
+def test_kotak_v2_clips_post_1530_spot_and_quarantines_unconfirmed_spikes(
+    tmp_path: Path,
+) -> None:
+    """Post-15:30 CM settlement sweeps and unconfirmed <15:30 flashes must not inflate Silver RV."""
+    import polars as pl
+
+    from ml.data_processing.kotak_v2 import (
+        build_option_5m_features,
+        quarantine_causal_spot_spikes,
+    )
+
+    base_src = _write_sample_v2(tmp_path / "base_v2.parquet")
+    base_df = pl.read_parquet(base_src)
+    base_day = base_df["received_at_ist"][0]
+
+    spot_tpl = base_df.filter(pl.col("instrument_kind") == "SPOT").head(1)
+    opt_tpl = base_df.filter(pl.col("instrument_kind") == "OPTION").head(1)
+    ts_dtype = base_df.schema["received_at_ist"]
+
+    def _clone_tick(
+        tpl: pl.DataFrame,
+        hh: int,
+        mm: int,
+        ss: int,
+        ltp: float,
+    ) -> pl.DataFrame:
+        ts = base_day.replace(hour=hh, minute=mm, second=ss, microsecond=0)
+        exprs: list[pl.Expr] = [
+            pl.lit(ts).cast(ts_dtype).alias("received_at_ist"),
+            pl.lit(ltp).cast(pl.Float64).alias("ltp"),
+        ]
+        if "stale_flag" in tpl.columns:
+            exprs.append(pl.lit(False).alias("stale_flag"))
+        if "is_stale" in tpl.columns:
+            exprs.append(pl.lit(False).alias("is_stale"))
+        if "minute_ist" in tpl.columns:
+            exprs.append(
+                pl.lit(ts.replace(second=0, microsecond=0))
+                .cast(tpl.schema["minute_ist"])
+                .alias("minute_ist")
+            )
+        if "received_at_ms" in tpl.columns:
+            ms_dtype = tpl.schema["received_at_ms"]
+            if ms_dtype.is_integer():
+                base_ms = int(tpl["received_at_ms"][0])
+                delta_ms = int((ts - tpl["received_at_ist"][0]).total_seconds() * 1000)
+                exprs.append(pl.lit(base_ms + delta_ms).cast(ms_dtype).alias("received_at_ms"))
+            else:
+                exprs.append(pl.lit(ts).cast(ms_dtype).alias("received_at_ms"))
+        return tpl.with_columns(exprs)
+
+    spot_points = [
+        # Bar 0 (09:15): clean baseline
+        (9, 15, 0, 25000.0),
+        (9, 15, 30, 25005.0),
+        # Bar 1 (09:20): clean drift
+        (9, 20, 0, 25010.0),
+        (9, 20, 30, 25012.0),
+        # Bar 2 (10:00): 2-tick unconfirmed >1% flash spike -> must be quarantined
+        (10, 0, 0, 25015.0),
+        (10, 0, 1, 25315.0),
+        (10, 0, 2, 25318.0),
+        (10, 0, 3, 25016.0),
+        (10, 0, 30, 25018.0),
+        # Bar 3 (10:05): 3 consecutive consistent ticks -> confirmed structural move
+        (10, 5, 0, 25020.0),
+        (10, 5, 5, 25420.0),
+        (10, 5, 6, 25421.0),
+        (10, 5, 7, 25422.0),
+        (10, 5, 30, 25425.0),
+        # Post-close CM settlement sweep (15:31) -> hard-clipped out
+        (15, 31, 0, 25870.0),
+        (15, 31, 1, 25871.0),
+        (15, 31, 2, 25872.0),
+        (15, 31, 3, 25873.0),
+    ]
+    rows = [_clone_tick(spot_tpl, h, m, s, p) for h, m, s, p in spot_points]
+    # Keep option ticks both before and after 15:30 to confirm option ETL is untouched
+    rows.append(_clone_tick(opt_tpl, 9, 15, 0, 120.0))
+    rows.append(_clone_tick(opt_tpl, 15, 35, 0, 122.0))
+
+    spike_src = tmp_path / "ticks_spike_v2.parquet"
+    pl.concat(rows).write_parquet(spike_src)
+
+    spot_bars = build_spot_5m_bars(spike_src)
+    assert spot_bars.height == 4
+    assert spot_bars["spot_high"][2] == 25018.0
+    assert spot_bars["spot_high"][3] == 25425.0
+    assert spot_bars["spot_high"].max() == 25425.0
+
+    # Opt-in diagnostic flags allow seeing unclipped post-15:30 bar
+    unclipped = build_spot_5m_bars(spike_src, include_post_1530_spot=True)
+    assert unclipped.height == 5
+    assert unclipped["spot_high"].max() == 25873.0
+
+    # Direct causal quarantine count check on <15:30 spot ticks
+    pre_close_spot = (
+        pl.read_parquet(spike_src)
+        .filter((pl.col("instrument_kind") == "SPOT") & (pl.col("received_at_ist").dt.hour() < 15))
+    )
+    filtered_spot, n_quarantined = quarantine_causal_spot_spikes(pre_close_spot)
+    assert n_quarantined == 2
+    assert filtered_spot["ltp"].max() == 25425.0
+
+    opt_bars = build_option_5m_features(spike_src)
+    assert opt_bars.height == 2
+
+    out = process_kotak_v2_day(spike_src, tmp_path / "silver_spike")
+    assert out.spot_5m_rows == 4
+    assert out.option_5m_rows == 2
+    rv_clean = pl.read_parquet(out.session_rv_atm_iv_path)
+    assert rv_clean.height == 1
+    assert out.spot_5m_path.exists()
+

@@ -31,12 +31,14 @@ from ml.data_processing.config import (
 )
 from ml.data_processing.kotak_v2 import (
     REQUIRED_KOTAK_V2_COLUMNS,
+    CausalSpotSpikeGuard,
     KotakV2ProcessingOutput,
     KotakV2SchemaError,
     build_daily_session_rv_and_atm_iv,
     build_option_5m_features,
     build_spot_5m_bars,
     process_kotak_v2_day,
+    quarantine_causal_spot_spikes,
     validate_kotak_v2_schema,
 )
 from ml.data_processing.pricing import (
@@ -56,6 +58,7 @@ __all__ = [
     "REQUIRED_KOTAK_V2_COLUMNS",
     "BhavcopyQualityReport",
     "Black76Greeks",
+    "CausalSpotSpikeGuard",
     "DataProcessingBackend",
     "DataProcessingService",
     "DataQualityGateError",
@@ -85,6 +88,7 @@ __all__ = [
     "interpolate_constant_maturity_total_variance",
     "load_processing_config",
     "process_kotak_v2_day",
+    "quarantine_causal_spot_spikes",
     "query_daily_features_duckdb",
     "resolve_data_processing_backend",
     "validate_kotak_v2_schema",

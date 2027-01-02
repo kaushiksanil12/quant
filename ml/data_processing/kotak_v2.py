@@ -12,15 +12,25 @@ Strictly enforces ``schema_version == "v2"`` so legacy 35-column rows can never 
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
+from datetime import time
 from math import log, sqrt
 from pathlib import Path
+from statistics import median
+from typing import Any
 
 import polars as pl
 
 TRADING_DAYS_PER_YEAR: float = 252.0
 CAS2_OPEN_MIN_IST: int = 9 * 60 + 15  # 09:15 IST
-CAS2_CLOSE_MIN_IST: int = 15 * 60 + 45  # 15:45 IST (NSE CAS 2.0, eff. 2026-12-07)
+CM_CLOSE_MIN_IST: int = 15 * 60 + 30  # 15:30 IST (NSE Cash Market continuous close)
+CAS2_CLOSE_MIN_IST: int = 15 * 60 + 45  # 15:45 IST (NSE CAS 2.0 F&O close, eff. 2026-12-07)
+SPOT_SPIKE_MEDIAN_JUMP_PCT: float = 0.010  # >1.0% vs rolling 30s median
+SPOT_SPIKE_FAST_JUMP_PCT: float = 0.005  # >0.5% within <2s
+SPOT_SPIKE_WINDOW_SEC: float = 30.0
+SPOT_SPIKE_FAST_SEC: float = 2.0
+SPOT_SPIKE_CONFIRM_TICKS: int = 3  # >=3 consecutive consistent ticks confirm true move
 
 REQUIRED_KOTAK_V2_COLUMNS: frozenset[str] = frozenset(
     {
@@ -144,17 +154,165 @@ def _compute_ofi_expr(levels: int = 3) -> pl.Expr:
     return expr
 
 
-def build_spot_5m_bars(source: str | Path) -> pl.DataFrame:
-    """Resample non-stale v2 SPOT ticks into causal 5-min bars with VIX, future & returns."""
-    validate_kotak_v2_schema(source)
-    lf = (
-        pl.scan_parquet(str(source))
-        .filter(
-            (pl.col("instrument_kind") == "SPOT")
-            & (~pl.col("is_stale"))
-            & (pl.col("ltp") > 0.0)
+class CausalSpotSpikeGuard:
+    """Strictly causal streaming spike quarantine for continuous SPOT index ticks.
+
+    Quarantines any tick jumping ``> 1.0%`` from the rolling 30-second accepted
+    median OR ``> 0.5%`` within ``< 2.0s`` unless confirmed by ``>= 3``
+    consecutive mutually-consistent ticks. Zero look-ahead.
+    """
+
+    def __init__(
+        self,
+        *,
+        median_jump_pct: float = SPOT_SPIKE_MEDIAN_JUMP_PCT,
+        fast_jump_pct: float = SPOT_SPIKE_FAST_JUMP_PCT,
+        window_sec: float = SPOT_SPIKE_WINDOW_SEC,
+        fast_sec: float = SPOT_SPIKE_FAST_SEC,
+        confirm_ticks: int = SPOT_SPIKE_CONFIRM_TICKS,
+    ) -> None:
+        self._med_pct = median_jump_pct
+        self._fast_pct = fast_jump_pct
+        self._win_sec = window_sec
+        self._fast_sec = fast_sec
+        self._confirm = max(1, confirm_ticks)
+        self._window: deque[tuple[float, float]] = deque()
+        self._last_ts: float | None = None
+        self._last_px: float | None = None
+        self._pending: list[tuple[float, float, Any]] = []
+        self.quarantined_count: int = 0
+
+    def step(self, ts_sec: float, price: float, payload: Any = None) -> list[Any]:
+        """Process one tick in time order; return list of newly accepted payloads."""
+        while self._window and (ts_sec - self._window[0][0]) > self._win_sec:
+            self._window.popleft()
+
+        if self._last_ts is None or self._last_px is None or self._last_px <= 0.0:
+            self._window.append((ts_sec, price))
+            self._last_ts = ts_sec
+            self._last_px = price
+            return [payload]
+
+        med_base = (
+            float(median(p for _, p in self._window)) if self._window else self._last_px
         )
-        .select(
+        jump_med = med_base > 0.0 and abs(price - med_base) / med_base > self._med_pct
+        dt_prev = max(0.0, ts_sec - self._last_ts)
+        jump_fast = (
+            dt_prev < self._fast_sec
+            and abs(price - self._last_px) / self._last_px > self._fast_pct
+        )
+
+        if not (jump_med or jump_fast):
+            if self._pending:
+                self.quarantined_count += len(self._pending)
+                self._pending.clear()
+            self._window.append((ts_sec, price))
+            self._last_ts = ts_sec
+            self._last_px = price
+            return [payload]
+
+        if not self._pending:
+            self._pending.append((ts_sec, price, payload))
+        else:
+            ref_px = self._pending[-1][1]
+            if ref_px > 0.0 and abs(price - ref_px) / ref_px <= self._fast_pct:
+                self._pending.append((ts_sec, price, payload))
+            else:
+                self.quarantined_count += len(self._pending)
+                self._pending = [(ts_sec, price, payload)]
+
+        if len(self._pending) >= self._confirm:
+            accepted = [item[2] for item in self._pending]
+            for pt, pp, _ in self._pending:
+                while self._window and (pt - self._window[0][0]) > self._win_sec:
+                    self._window.popleft()
+                self._window.append((pt, pp))
+                self._last_ts = pt
+                self._last_px = pp
+            self._pending.clear()
+            return accepted
+        return []
+
+    def finalize_drop_pending(self) -> int:
+        """Drop any unconfirmed buffered tail ticks at session end."""
+        dropped = len(self._pending)
+        if dropped > 0:
+            self.quarantined_count += dropped
+            self._pending.clear()
+        return dropped
+
+
+def quarantine_causal_spot_spikes(
+    spot_df: pl.DataFrame,
+    *,
+    median_jump_pct: float = SPOT_SPIKE_MEDIAN_JUMP_PCT,
+    fast_jump_pct: float = SPOT_SPIKE_FAST_JUMP_PCT,
+    confirm_ticks: int = SPOT_SPIKE_CONFIRM_TICKS,
+) -> tuple[pl.DataFrame, int]:
+    """Filter unconfirmed causal SPOT spikes from a sorted tick DataFrame."""
+    if spot_df.is_empty():
+        return spot_df, 0
+    ordered = spot_df.sort(["trade_date", "received_at_ist"])
+    ts_ns = ordered["received_at_ist"].cast(pl.Datetime("ns")).to_numpy().astype("int64")
+    prices = ordered["ltp"].to_numpy().astype(float)
+    tdates = ordered["trade_date"].to_list()
+
+    kept_indices: list[int] = []
+    quarantined = 0
+    cur_day = None
+    guard: CausalSpotSpikeGuard | None = None
+
+    for idx in range(ordered.height):
+        td = tdates[idx]
+        if td != cur_day or guard is None:
+            if guard is not None:
+                guard.finalize_drop_pending()
+                quarantined += guard.quarantined_count
+            cur_day = td
+            guard = CausalSpotSpikeGuard(
+                median_jump_pct=median_jump_pct,
+                fast_jump_pct=fast_jump_pct,
+                confirm_ticks=confirm_ticks,
+            )
+        t_sec = float(ts_ns[idx]) / 1_000_000_000.0
+        kept_indices.extend(guard.step(t_sec, float(prices[idx]), idx))
+
+    if guard is not None:
+        guard.finalize_drop_pending()
+        quarantined += guard.quarantined_count
+
+    if quarantined == 0:
+        return ordered, 0
+    return ordered[kept_indices], quarantined
+
+
+def build_spot_5m_bars(
+    source: str | Path,
+    *,
+    include_post_1530_spot: bool = False,
+    quarantine_spikes: bool = True,
+) -> pl.DataFrame:
+    """Resample non-stale CM-session SPOT ticks into causal 5m bars with spike quarantine.
+
+    Hard-clips SPOT ticks to regular Cash Equities continuous hours
+    (``[09:15:00, 15:29:59.999999]`` IST) by default so ``15:31-15:40`` NSE
+    post-close closing-price sweeps never corrupt intraday bars or daily RV.
+    """
+    validate_kotak_v2_schema(source)
+    lf = pl.scan_parquet(str(source)).filter(
+        (pl.col("instrument_kind") == "SPOT")
+        & (~pl.col("is_stale"))
+        & (pl.col("ltp") > 0.0)
+    )
+    if not include_post_1530_spot:
+        lf = lf.filter(
+            (pl.col("received_at_ist").dt.time() >= time(9, 15, 0))
+            & (pl.col("received_at_ist").dt.time() < time(15, 30, 0))
+        )
+
+    raw_spot = (
+        lf.select(
             [
                 "received_at_ist",
                 "trade_date",
@@ -165,9 +323,20 @@ def build_spot_5m_bars(source: str | Path) -> pl.DataFrame:
             ]
         )
         .sort("received_at_ist")
+        .collect(engine="streaming")
     )
+    if raw_spot.is_empty():
+        bars = raw_spot.rename({"received_at_ist": "bar_start_ist"}).clear()
+        return bars
+
+    if quarantine_spikes:
+        raw_spot, _ = quarantine_causal_spot_spikes(raw_spot)
+    if raw_spot.is_empty():
+        return pl.DataFrame()
+
     bars = (
-        lf.group_by_dynamic(
+        raw_spot.lazy()
+        .group_by_dynamic(
             "received_at_ist",
             every="5m",
             group_by="trade_date",
@@ -193,7 +362,8 @@ def build_spot_5m_bars(source: str | Path) -> pl.DataFrame:
     if bars.is_empty():
         return bars
 
-    span = float(CAS2_CLOSE_MIN_IST - CAS2_OPEN_MIN_IST)
+    close_min = CAS2_CLOSE_MIN_IST if include_post_1530_spot else CM_CLOSE_MIN_IST
+    span = float(close_min - CAS2_OPEN_MIN_IST)
     minutes_expr = (
         pl.col("bar_start_ist").dt.hour().cast(pl.Float64) * 60.0
         + pl.col("bar_start_ist").dt.minute().cast(pl.Float64)

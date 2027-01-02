@@ -342,3 +342,95 @@ def test_stage1_log_har_rv_bundle_is_display_only_no_gating(tmp_path: Path) -> N
     assert snap["cheapness_allow_entry"] is None
     assert snap["cheapness_reason"] == "display_only"
 
+
+def test_tailer_clips_post_1530_spot_and_quarantines_unconfirmed_spikes(
+    tmp_path: Path,
+) -> None:
+    """Live tailer must reject >=15:30 CM settlement sweeps and unconfirmed <15:30 spikes."""
+    import json
+    from datetime import date, datetime
+
+    import polars as pl
+
+    from backend.paper.live_tailer import LivePartsTailer, LiveTailerConfig
+
+    def _row(ts: datetime, kind: str, sym: str, ltp: float) -> dict[str, object]:
+        return {
+            "schema_version": "v2",
+            "received_at_ist": ts,
+            "received_epoch_ms": int(ts.timestamp() * 1000),
+            "is_stale": False,
+            "instrument_kind": kind,
+            "trading_symbol": sym,
+            "expiry_date": None if kind != "OPTION" else date(2026, 12, 29),
+            "strike_price": 25000.0 if kind == "OPTION" else None,
+            "option_type": "CE" if kind == "OPTION" else None,
+            "ltp": ltp,
+            "bid": ltp - 0.1 if kind == "OPTION" else 0.0,
+            "ask": ltp + 0.1 if kind == "OPTION" else 0.0,
+            "spread_pts": 0.2 if kind == "OPTION" else 0.0,
+            "full_spread_bps": None,
+            "spot_at_tick": 25010.0,
+            "forward_price": 25050.0,
+            "basis_pts": None,
+            "india_vix_at_tick": 13.0,
+            "volume": 1000,
+            "open_interest": 50000,
+            "iv": 0.12 if kind == "OPTION" else None,
+            "delta": 0.5 if kind == "OPTION" else None,
+            "gamma": 0.001 if kind == "OPTION" else None,
+            "vega": 10.0 if kind == "OPTION" else None,
+            "theta_per_day": -11.0 if kind == "OPTION" else None,
+            "greeks_status": "OK" if kind == "OPTION" else "not_option",
+        }
+
+    clean_rows = [
+        _row(datetime(2026, 12, 24, 9, 15, 0), "SPOT", "Nifty 50", 25000.0),
+        _row(datetime(2026, 12, 24, 9, 15, 30), "SPOT", "Nifty 50", 25005.0),
+        _row(datetime(2026, 12, 24, 9, 16, 0), "OPTION", "NIFTY26DEC25000CE", 120.0),
+        _row(datetime(2026, 12, 24, 9, 20, 0), "SPOT", "Nifty 50", 25010.0),
+        _row(datetime(2026, 12, 24, 10, 0, 0), "SPOT", "Nifty 50", 25015.0),
+        _row(datetime(2026, 12, 24, 10, 0, 3), "SPOT", "Nifty 50", 25016.0),
+        _row(datetime(2026, 12, 24, 10, 0, 30), "SPOT", "Nifty 50", 25018.0),
+        _row(datetime(2026, 12, 24, 15, 25, 0), "SPOT", "Nifty 50", 25020.0),
+    ]
+    spiky_rows = [
+        *clean_rows,
+        # Unconfirmed 2-tick flash spike inside 10:00 bar (>1% & <2s) -> must be quarantined
+        _row(datetime(2026, 12, 24, 10, 0, 1), "SPOT", "Nifty 50", 25315.0),
+        _row(datetime(2026, 12, 24, 10, 0, 2), "SPOT", "Nifty 50", 25318.0),
+        # Post-close CM settlement sweep >= 15:30:00 -> must be hard-clipped
+        _row(datetime(2026, 12, 24, 15, 31, 0), "SPOT", "Nifty 50", 25870.0),
+        _row(datetime(2026, 12, 24, 15, 31, 1), "SPOT", "Nifty 50", 25871.0),
+        _row(datetime(2026, 12, 24, 15, 31, 2), "SPOT", "Nifty 50", 25872.0),
+        _row(datetime(2026, 12, 24, 15, 31, 3), "SPOT", "Nifty 50", 25873.0),
+    ]
+
+    def _run(
+        name: str,
+        rows: list[dict[str, object]],
+    ) -> tuple[dict[str, object], dict[str, object]]:
+        cfg = LiveTailerConfig(
+            collector_data_dir=tmp_path / name / "collector",
+            live_state_dir=tmp_path / name / "state",
+            bar_close_grace_seconds=5.0,
+        )
+        parts_dir = cfg.day_dir(date(2026, 12, 24)) / "parts"
+        parts_dir.mkdir(parents=True, exist_ok=True)
+        sorted_rows = sorted(rows, key=lambda r: r["received_at_ist"])  # type: ignore[arg-type,return-value]
+        pl.DataFrame(sorted_rows).write_parquet(parts_dir / "part-0001.parquet")
+        tailer = LivePartsTailer(cfg)
+        _, market = tailer.poll_once(now_ist=datetime(2026, 12, 24, 15, 32, 0))
+        vol = json.loads((cfg.live_state_dir / "live_volatility.json").read_text(encoding="utf-8"))
+        return market, vol
+
+    m_clean, vol_clean = _run("clean", clean_rows)
+    m_spiky, vol_spiky = _run("spiky", spiky_rows)
+
+    assert m_spiky["spot"]["ltp"] == 25020.0  # type: ignore[index]
+    assert m_spiky["closed_spot_5m"] == m_clean["closed_spot_5m"]
+    for key in set(vol_clean) | set(vol_spiky):
+        if "updated" not in key and "timestamp" not in key:
+            assert vol_spiky[key] == vol_clean[key], f"Mismatch on live_volatility field {key}"
+
+
