@@ -37,9 +37,11 @@ from ml.data_processing.intraday_v2_dataset import (
 )
 
 OptionType = Literal["CE", "PE"]
+ExitMode = Literal["fixed", "dynamic_trailing"]
 ExitReason = Literal[
     "TARGET",
     "STOP",
+    "TRAILING_STOP",
     "TIMEOUT",
     "SESSION_CUTOFF",
     "DEGRADED_FEED_RECOVERY",
@@ -54,9 +56,14 @@ class PaperEngineConfig:
     """Configuration for single-position paper trading & noise-filtered 1m/5m entry."""
 
     state_dir: Path
-    # Fixed exit rules (Build Prompt v3)
+    # Fixed & dynamic lot-value exit rules
+    exit_mode: ExitMode = "fixed"
     target_pct: float = 0.30
     stop_pct: float = 0.12
+    trailing_activate_pct: float = 0.25
+    trailing_drawdown_pct: float = 0.06
+    trailing_min_lock_pct: float = 0.16
+    trailing_cap_target_pct: float | None = None
     max_hold_minutes: int = 30
     session_exit_cutoff_ist: str = "15:10"
     first_entry_time_ist: str = "09:45"
@@ -130,6 +137,40 @@ class OpenPaperPosition:
     prediction_id: str | None = None
     degraded_feed: bool = False
     degraded_since_ist: str | None = None
+    peak_bid: float | None = None
+    current_bid: float | None = None
+    current_lot_value_inr: float | None = None
+    peak_lot_value_inr: float | None = None
+    dynamic_stop_bid: float | None = None
+
+
+def compute_dynamic_exit_levels(
+    *,
+    entry_ask: float,
+    initial_stop_bid: float,
+    current_bid: float,
+    prev_peak_bid: float | None,
+    lot_size: int,
+    trailing_activate_pct: float,
+    trailing_drawdown_pct: float,
+    trailing_min_lock_pct: float,
+) -> dict[str, float]:
+    """Recalculate active stop floor and lot values from current/peak executable bid."""
+    peak_bid = max(current_bid, prev_peak_bid if prev_peak_bid is not None else current_bid)
+    peak_ret = (peak_bid - entry_ask) / entry_ask if entry_ask > 0.0 else 0.0
+    if peak_ret >= trailing_activate_pct:
+        locked_floor = entry_ask * (1.0 + trailing_min_lock_pct)
+        trail_floor = peak_bid * (1.0 - max(0.0, trailing_drawdown_pct))
+        dynamic_stop = max(initial_stop_bid, locked_floor, trail_floor)
+    else:
+        dynamic_stop = initial_stop_bid
+    return {
+        "current_bid": round(current_bid, 4),
+        "peak_bid": round(peak_bid, 4),
+        "current_lot_value_inr": round(current_bid * float(lot_size), 2),
+        "peak_lot_value_inr": round(peak_bid * float(lot_size), 2),
+        "dynamic_stop_bid": round(dynamic_stop, 4),
+    }
 
 
 @dataclass
@@ -431,6 +472,9 @@ class PaperOrderEngine:
             "hold_sec": round((exit_time_ist - entry_dt).total_seconds(), 3),
             "entry_ask": entry_ask,
             "exit_bid": exit_bid,
+            "peak_bid": pos.get("peak_bid"),
+            "peak_lot_value_inr": pos.get("peak_lot_value_inr"),
+            "dynamic_stop_bid": pos.get("dynamic_stop_bid"),
             "exit_reason": exit_reason,
             "exit_quote_source": exit_quote_source,
             "degraded_feed": bool(pos.get("degraded_feed", False)),
@@ -459,7 +503,10 @@ class PaperOrderEngine:
 
         cooldown_sec = (
             self.config.post_stop_cooldown_sec
-            if exit_reason == "STOP"
+            if (
+                exit_reason == "STOP"
+                or (exit_reason == "TRAILING_STOP" and net_base < 0.0)
+            )
             else self.config.post_exit_cooldown_sec
         )
         if cooldown_sec > 0:
@@ -470,25 +517,34 @@ class PaperOrderEngine:
         return trade_record
 
     def on_quote_tick(self, tick: OptionQuoteTick) -> dict[str, Any] | None:
-        """Check fixed exits & degraded-feed recovery exit tick-by-tick for open position."""
-        if not tick.is_stale and isfinite(tick.bid) and tick.bid > 0.0:
+        """Evaluate fixed or dynamic current-lot-value exits tick-by-tick for open position."""
+        pos = self.state.open_position
+        is_valid_tick = not tick.is_stale and isfinite(tick.bid) and tick.bid > 0.0
+        is_held_symbol = pos is not None and tick.trading_symbol == pos["trading_symbol"]
+
+        if is_valid_tick:
             self.state.last_tick_time_ist = tick.timestamp_ist.isoformat()
             self.state.last_valid_bid = float(tick.bid)
             self.state.last_valid_bid_symbol = tick.trading_symbol
-            # Persist latest valid bid while holding so a crash/restart recovers it.
-            if (
-                self.persist_on_tick
-                and self.state.open_position is not None
-                and tick.trading_symbol == self.state.open_position["trading_symbol"]
-            ):
+            if is_held_symbol and pos is not None:
+                dyn = compute_dynamic_exit_levels(
+                    entry_ask=float(pos["entry_ask"]),
+                    initial_stop_bid=float(pos["stop_bid"]),
+                    current_bid=float(tick.bid),
+                    prev_peak_bid=(
+                        float(pos["peak_bid"]) if pos.get("peak_bid") is not None else None
+                    ),
+                    lot_size=int(pos["lot_size"]),
+                    trailing_activate_pct=self.config.trailing_activate_pct,
+                    trailing_drawdown_pct=self.config.trailing_drawdown_pct,
+                    trailing_min_lock_pct=self.config.trailing_min_lock_pct,
+                )
+                pos.update(dyn)
+            # Persist latest valid bid & peak lot value while holding for crash recovery.
+            if self.persist_on_tick and is_held_symbol:
                 self._save_state()
 
-        pos = self.state.open_position
-        if pos is None:
-            return None
-        if tick.trading_symbol != pos["trading_symbol"]:
-            return None
-        if tick.is_stale or not isfinite(tick.bid) or tick.bid <= 0.0:
+        if pos is None or not is_held_symbol or not is_valid_tick:
             return None
 
         # Priority 1: If feed was lost while holding, exit on the first valid bid after recovery.
@@ -505,14 +561,27 @@ class PaperOrderEngine:
         max_exit_dt = datetime.fromisoformat(pos["max_exit_time_ist"])
 
         exit_reason: ExitReason | None = None
-        if tick.bid >= float(pos["target_bid"]):
-            exit_reason = "TARGET"
-        elif tick.bid <= float(pos["stop_bid"]):
-            exit_reason = "STOP"
-        elif tick.timestamp_ist >= sess_cutoff_dt:
-            exit_reason = "SESSION_CUTOFF"
-        elif tick.timestamp_ist >= max_exit_dt:
-            exit_reason = "TIMEOUT"
+        if self.config.exit_mode == "dynamic_trailing":
+            init_stop = float(pos["stop_bid"])
+            dyn_stop = float(pos.get("dynamic_stop_bid") or init_stop)
+            cap_pct = self.config.trailing_cap_target_pct
+            if cap_pct is not None and tick.bid >= float(pos["entry_ask"]) * (1.0 + cap_pct):
+                exit_reason = "TARGET"
+            elif tick.bid <= dyn_stop:
+                exit_reason = "TRAILING_STOP" if dyn_stop > init_stop else "STOP"
+            elif tick.timestamp_ist >= sess_cutoff_dt:
+                exit_reason = "SESSION_CUTOFF"
+            elif tick.timestamp_ist >= max_exit_dt:
+                exit_reason = "TIMEOUT"
+        else:
+            if tick.bid >= float(pos["target_bid"]):
+                exit_reason = "TARGET"
+            elif tick.bid <= float(pos["stop_bid"]):
+                exit_reason = "STOP"
+            elif tick.timestamp_ist >= sess_cutoff_dt:
+                exit_reason = "SESSION_CUTOFF"
+            elif tick.timestamp_ist >= max_exit_dt:
+                exit_reason = "TIMEOUT"
 
         if exit_reason is None:
             return None
@@ -637,6 +706,8 @@ class PaperOrderEngine:
             sess_cutoff_dt,
             candidate.timestamp_ist + timedelta(minutes=self.config.max_hold_minutes),
         )
+        init_stop = float(candidate.ask) * (1.0 - self.config.stop_pct)
+        init_bid = float(candidate.bid)
         pos = OpenPaperPosition(
             position_id=_make_position_id(
                 candidate.trade_date, candidate.trading_symbol, candidate.timestamp_ist
@@ -650,11 +721,16 @@ class PaperOrderEngine:
             entry_time_ist=candidate.timestamp_ist.isoformat(),
             entry_ask=float(candidate.ask),
             target_bid=float(candidate.ask) * (1.0 + self.config.target_pct),
-            stop_bid=float(candidate.ask) * (1.0 - self.config.stop_pct),
+            stop_bid=init_stop,
             max_exit_time_ist=max_exit_dt.isoformat(),
             expected_ev_base_inr=float(candidate.expected_ev_base_inr),
             model_id=candidate.model_id,
             prediction_id=candidate.prediction_id,
+            peak_bid=init_bid,
+            current_bid=init_bid,
+            current_lot_value_inr=round(init_bid * float(candidate.lot_size), 2),
+            peak_lot_value_inr=round(init_bid * float(candidate.lot_size), 2),
+            dynamic_stop_bid=round(init_stop, 4),
         )
         self.state.open_position = asdict(pos)
         self.state.daily_trade_count += 1

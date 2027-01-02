@@ -60,6 +60,7 @@ CANDIDATE_V3_RATIO_NAMES: tuple[str, ...] = (
     "vol_oi_turnover_5m",
     "basis_atr",
     "basis_bps",
+    "basis_change_5m_bps",
     "rel_iv_chg_5m",
     "iv_over_vix",
     "spread_bps",
@@ -71,6 +72,17 @@ CANDIDATE_V3_RATIO_NAMES: tuple[str, ...] = (
     "order_count_imbalance",
     "avg_order_size_log_ratio",
     "total_book_pressure",
+    "atm_iv_skew_pe_minus_ce",
+    "ce_minus_pe_turnover_imb",
+)
+
+SPARSE_V3_CONFLUENCE_FEATURES: tuple[str, ...] = (
+    "spot_return_15m",
+    "ofi_purity",
+    "oi_vol_conviction",
+    "vol_oi_turnover_5m",
+    "decay_30m_exact_frac",
+    "atm_iv_skew_pe_minus_ce",
 )
 
 
@@ -373,6 +385,8 @@ def compute_intraday_v3_features_at(
     risk_free_rate: float = DEFAULT_RISK_FREE_RATE,
     decay_horizon_minutes: float = DEFAULT_DECAY_HORIZON_MIN,
     stop_width_frac: float = DEFAULT_STOP_WIDTH_FRAC,
+    opp_latest_row: dict[str, Any] | None = None,
+    opp_prev_row: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute strictly causal ``intraday_v3`` dimensionless features at ``<= decision_time_ist``.
 
@@ -466,6 +480,24 @@ def compute_intraday_v3_features_at(
         basis_bps = float((basis_pts / spot_curr) * 10_000.0)
     else:
         basis_bps_reason = "missing_basis_or_spot"
+
+    # Intraday 5m change in futures basis (roll-safe momentum, no rollover jump).
+    prev_5m_ns = dec_ns - ofi_window_minutes * 60 * 1_000_000_000
+    spot_prev_5m = _lookup_price_at_or_before(spot_ts_ns, spot_ltp, prev_5m_ns)
+    fut_prev_5m = _lookup_price_at_or_before(fut_ts_ns, fut_ltp, prev_5m_ns)
+    basis_change_5m_bps: float | None = None
+    basis_change_5m_bps_reason: str | None = None
+    if (
+        basis_pts is not None
+        and spot_curr is not None
+        and spot_curr > 0.0
+        and spot_prev_5m is not None
+        and fut_prev_5m is not None
+    ):
+        prev_basis_pts = fut_prev_5m - spot_prev_5m
+        basis_change_5m_bps = float(((basis_pts - prev_basis_pts) / spot_curr) * 10_000.0)
+    else:
+        basis_change_5m_bps_reason = "missing_basis_5m_lookback"
 
     # 4. Volatility ratios (relative IV shock & IV / India VIX)
     curr_iv = _pos_float(opt_latest_row.get("iv")) if opt_latest_row else None
@@ -587,6 +619,40 @@ def compute_intraday_v3_features_at(
         None if total_book_pressure is not None else "missing_or_zero_total_book_qty"
     )
 
+    # 7. Cross-side CE vs PE chain ratios (optional opposite contract at same strike)
+    atm_iv_skew_pe_minus_ce: float | None = None
+    atm_iv_skew_reason: str | None = None
+    ce_minus_pe_turnover_imb: float | None = None
+    ce_minus_pe_turnover_imb_reason: str | None = None
+
+    opp_iv = _pos_float(opp_latest_row.get("iv")) if opp_latest_row else None
+    if curr_iv is not None and opp_iv is not None and opt_type in ("CE", "PE"):
+        if opt_type == "CE":
+            atm_iv_skew_pe_minus_ce = float(opp_iv - curr_iv)
+        else:
+            atm_iv_skew_pe_minus_ce = float(curr_iv - opp_iv)
+    else:
+        atm_iv_skew_reason = "missing_cross_side_iv"
+
+    opp_oi = _nonneg_float(opp_latest_row.get("open_interest")) if opp_latest_row else None
+    opp_cvol = _nonneg_float(opp_latest_row.get("volume")) if opp_latest_row else None
+    opp_pvol = _nonneg_float(opp_prev_row.get("volume")) if opp_prev_row else None
+    opp_turnover: float | None = None
+    if opp_oi is not None and opp_oi > 0.0 and opp_cvol is not None and opp_pvol is not None:
+        opp_turnover = float(max(0.0, opp_cvol - opp_pvol) / opp_oi)
+
+    if vol_oi_turnover_5m is not None and opp_turnover is not None and opt_type in ("CE", "PE"):
+        ce_to, pe_to = (
+            (vol_oi_turnover_5m, opp_turnover)
+            if opt_type == "CE"
+            else (opp_turnover, vol_oi_turnover_5m)
+        )
+        ce_minus_pe_turnover_imb = _signed_imbalance(ce_to, pe_to)
+        if ce_minus_pe_turnover_imb is None:
+            ce_minus_pe_turnover_imb_reason = "zero_combined_turnover"
+    else:
+        ce_minus_pe_turnover_imb_reason = "missing_cross_side_turnover"
+
     return {
         **base,
         "feature_version": FEATURE_VERSION,
@@ -603,6 +669,8 @@ def compute_intraday_v3_features_at(
         "basis_atr_reason": basis_atr_reason,
         "basis_bps": basis_bps,
         "basis_bps_reason": basis_bps_reason,
+        "basis_change_5m_bps": basis_change_5m_bps,
+        "basis_change_5m_bps_reason": basis_change_5m_bps_reason,
         "rel_iv_chg_5m": rel_iv_chg_5m,
         "rel_iv_chg_5m_reason": rel_iv_chg_5m_reason,
         "iv_over_vix": iv_over_vix,
@@ -623,4 +691,8 @@ def compute_intraday_v3_features_at(
         "avg_order_size_log_ratio_reason": avg_order_size_log_ratio_reason,
         "total_book_pressure": total_book_pressure,
         "total_book_pressure_reason": total_book_pressure_reason,
+        "atm_iv_skew_pe_minus_ce": atm_iv_skew_pe_minus_ce,
+        "atm_iv_skew_pe_minus_ce_reason": atm_iv_skew_reason,
+        "ce_minus_pe_turnover_imb": ce_minus_pe_turnover_imb,
+        "ce_minus_pe_turnover_imb_reason": ce_minus_pe_turnover_imb_reason,
     }

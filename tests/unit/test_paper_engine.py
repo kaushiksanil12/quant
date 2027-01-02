@@ -357,3 +357,51 @@ def test_dual_ce_pe_same_bar_picks_best_ev_and_confirms(tmp_path: Path) -> None:
     assert trades[0]["exit_reason"] == "TARGET"
 
 
+def test_dynamic_trailing_exit_tracks_current_lot_value_and_persists(tmp_path: Path) -> None:
+    cfg = PaperEngineConfig(
+        state_dir=tmp_path,
+        exit_mode="dynamic_trailing",
+        confirmation_bars=1,
+        stop_pct=0.12,
+        trailing_activate_pct=0.25,
+        trailing_drawdown_pct=0.06,
+        trailing_min_lock_pct=0.16,
+        trailing_cap_target_pct=None,
+    )
+    eng = PaperOrderEngine(cfg)
+    assert eng.evaluate_entry(_cand(10, 0, bid=99.8, ask=100.0), datetime(2026, 12, 24, 10, 0))[
+        "action"
+    ] == "ENTER"
+
+    # Below arm threshold (+15%): initial -12% stop (88.0) stays unchanged, lot value tracked.
+    assert eng.on_quote_tick(_tick(10, 2, 0, bid=115.0, ask=115.4)) is None
+    pos = eng.state.open_position
+    assert pos is not None
+    assert pos["peak_bid"] == 115.0
+    assert pos["peak_lot_value_inr"] == 115.0 * 65
+    assert pos["dynamic_stop_bid"] == 88.0
+
+    # Above +30% (140.0): uncapped runner does NOT cap at +30%; arms trail at 140 * 0.94 = 131.6.
+    assert eng.on_quote_tick(_tick(10, 5, 0, bid=140.0, ask=140.5)) is None
+    assert eng.state.open_position is not None
+    assert eng.state.open_position["peak_bid"] == 140.0
+    assert abs(eng.state.open_position["dynamic_stop_bid"] - 131.6) < 1e-6
+
+    # Restart before exit: recovered engine keeps peak_bid=140 and dynamic_stop_bid=131.6!
+    eng_restarted = PaperOrderEngine(cfg)
+    assert eng_restarted.state.open_position is not None
+    assert eng_restarted.state.open_position["peak_bid"] == 140.0
+    assert abs(eng_restarted.state.open_position["dynamic_stop_bid"] - 131.6) < 1e-6
+
+    # Pullback above stop holds (133.0 > 131.6); cross <= 131.6 triggers TRAILING_STOP > +30%!
+    assert eng_restarted.on_quote_tick(_tick(10, 6, 0, bid=133.0, ask=133.4)) is None
+    closed = eng_restarted.on_quote_tick(_tick(10, 7, 0, bid=131.5, ask=132.0))
+    assert closed is not None
+    assert closed["exit_reason"] == "TRAILING_STOP"
+    assert closed["exit_bid"] == 131.5
+    assert closed["peak_bid"] == 140.0
+    assert closed["peak_lot_value_inr"] == 140.0 * 65
+    assert closed["net_pnl_base_inr"] > 0.0
+
+
+

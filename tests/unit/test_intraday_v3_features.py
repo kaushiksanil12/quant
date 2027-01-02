@@ -298,3 +298,45 @@ def test_missing_inputs_fail_closed_and_exit_v3_ratios() -> None:
     assert isclose(exit_r["omega_leverage"], 100.0, rel_tol=1e-9)
     assert exit_r["decay_remaining_exact_frac"] is not None
     assert exit_r["decay_remaining_exact_frac"] > 0.0
+
+
+def test_cross_side_skew_turnover_and_basis_change_5m() -> None:
+    trade_dt = date(2026, 12, 24)
+    exp_dt = date(2026, 12, 29)
+    open_dt = datetime(2026, 12, 24, 9, 15, 0)
+    dec_dt = datetime(2026, 12, 24, 10, 0, 0)
+
+    ts_list = [open_dt + timedelta(seconds=30 * i) for i in range(180)]
+    ts_ns = np.array([int(np.datetime64(t, "ns").astype("int64")) for t in ts_list], dtype="int64")
+    spot = np.full(180, 25_000.0, dtype=np.float64)
+    # Basis rises by +25 pts over the last 5 minutes (+10 bps intraday change).
+    basis_ramp = np.linspace(30.0, 55.0, 180)
+    fut = spot + basis_ramp
+    fut_vol = np.arange(180, dtype=np.float64) * 100.0
+
+    opt_df = _make_opt_df(dec_dt - timedelta(minutes=6), n_ticks=13, step_sec=30)
+    latest = opt_df.filter(pl.col("received_at_ist") <= dec_dt).tail(1).to_dicts()[0]
+    opp_prev = {"open_interest": 100_000.0, "volume": 10_000.0, "iv": 0.16}
+    opp_latest = {"open_interest": 100_000.0, "volume": 11_000.0, "iv": 0.18}
+
+    res = compute_intraday_v3_features_at(
+        decision_time_ist=dec_dt,
+        trade_date=trade_dt,
+        expiry_date=exp_dt,
+        spot_ts_ns=ts_ns,
+        spot_ltp=spot,
+        fut_ts_ns=ts_ns,
+        fut_ltp=fut,
+        fut_vol=fut_vol,
+        opt_window_df=opt_df,
+        opt_latest_row=latest,
+        holidays={},
+        opp_latest_row=opp_latest,
+        opp_prev_row=opp_prev,
+    )
+    assert res["basis_change_5m_bps"] is not None and res["basis_change_5m_bps"] > 0.0
+    # Current CE IV is latest['iv'] (~0.152), peer PE IV is 0.18 -> positive skew.
+    assert isclose(res["atm_iv_skew_pe_minus_ce"], 0.18 - float(latest["iv"]), rel_tol=1e-9)
+    assert res["ce_minus_pe_turnover_imb"] is not None
+    assert -1.0 <= res["ce_minus_pe_turnover_imb"] <= 1.0
+
