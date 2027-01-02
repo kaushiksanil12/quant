@@ -367,4 +367,17 @@ def test_score_zero_ml_confluence_rules_a_b_c() -> None:
     assert score_zero_ml_confluence(row_pe, rule="rule_b") > 0.0
     assert score_zero_ml_confluence(row_pe, rule="rule_c") == -1.0
 
+    # min_oi_vol_conviction filters churn (0.005 < 0.01) while preserving default (>0.0)
+    row_churn = dict(row_pe, oi_vol_conviction=0.005, ce_minus_pe_turnover_imb=-0.20)
+    assert score_zero_ml_confluence(row_churn, rule="rule_c") > 0.0
+    assert score_zero_ml_confluence(row_churn, rule="rule_c", min_oi_vol_conviction=0.01) == -1.0
+    assert (
+        score_zero_ml_confluence(
+            dict(row_churn, oi_vol_conviction=0.01),
+            rule="rule_c",
+            min_oi_vol_conviction=0.01,
+        )
+        > 0.0
+    )
+
 

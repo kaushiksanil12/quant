@@ -97,6 +97,7 @@ def score_zero_ml_confluence(
     min_book_pressure: float = 0.05,
     max_decay_30m_frac: float = 0.05,
     min_vol_oi_turnover_5m: float = 0.10,
+    min_oi_vol_conviction: float = 0.0,
 ) -> float:
     """Return strictly causal zero-ML confluence score (> 0 selects entry; <= 0 skips)."""
     rule_key = rule.strip().lower()
@@ -130,7 +131,10 @@ def score_zero_ml_confluence(
 
     conv = _finite_float(row.get("oi_vol_conviction"))
     turn = _finite_float(row.get("vol_oi_turnover_5m"))
-    if conv is None or turn is None or conv <= 0.0 or turn < min_vol_oi_turnover_5m:
+    conv_fail = (
+        conv <= 0.0 if min_oi_vol_conviction <= 0.0 else conv < min_oi_vol_conviction
+    ) if conv is not None else True
+    if turn is None or conv_fail or turn < min_vol_oi_turnover_5m:
         return -1.0
     if rule_key == "rule_b":
         return float(score)

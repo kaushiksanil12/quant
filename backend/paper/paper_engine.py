@@ -35,6 +35,7 @@ from ml.data_processing.intraday_v2_dataset import (
     load_intraday_cost_schedules,
     resolve_intraday_cost_schedule,
 )
+from ml.data_processing.intraday_v3_features import score_zero_ml_confluence
 
 OptionType = Literal["CE", "PE"]
 ExitMode = Literal["fixed", "dynamic_trailing"]
@@ -166,6 +167,7 @@ class PaperStrategyPreset:
     stop_pct: float = 0.12
     target_pct: float = 0.30
     api_flow_exit_mode: ApiFlowExitMode = "none"
+    min_oi_vol_conviction: float = 0.0
     description: str = ""
 
 
@@ -224,7 +226,54 @@ PAPER_STRATEGY_PRESETS: dict[str, PaperStrategyPreset] = {
         api_flow_exit_mode="ofi_neg_2m",
         description="Rule C + -12% floor + ofi_neg_2m (2-scan reversed OFI) API flow exit.",
     ),
+    "rule_c_4": PaperStrategyPreset(
+        name="rule_c_4",
+        entry_rule="rule_c",
+        api_flow_exit_mode="none",
+        min_oi_vol_conviction=0.01,
+        description="Rule C with >=1% OI/volume conviction filter (drops churn); -12%/+30%.",
+    ),
+    "rule_c_5": PaperStrategyPreset(
+        name="rule_c_5",
+        entry_rule="rule_c",
+        api_flow_exit_mode="ce_pe_turn_flip",
+        min_oi_vol_conviction=0.01,
+        description="Rule C + >=1% OI conviction + -12% floor + ce_pe_turn_flip API flow exit.",
+    ),
+    "rule_c_6": PaperStrategyPreset(
+        name="rule_c_6",
+        entry_rule="rule_c",
+        api_flow_exit_mode="ce_pe_or_ofi_flip",
+        min_oi_vol_conviction=0.01,
+        description="Rule C + >=1% OI conviction + -12% floor + ce_pe_or_ofi_flip API exit.",
+    ),
 }
+
+_STRATEGY_PRESET_ALIASES: dict[str, str] = {
+    "rule_c_conv": "rule_c_4",
+}
+
+
+def resolve_strategy_preset(preset_name: str) -> PaperStrategyPreset:
+    """Resolve a canonical preset or documented alias (e.g. ``rule_c_conv`` -> ``rule_c_4``)."""
+    raw_key = preset_name.strip().lower()
+    key = _STRATEGY_PRESET_ALIASES.get(raw_key, raw_key)
+    if key not in PAPER_STRATEGY_PRESETS:
+        raise ValueError(
+            f"Unknown strategy preset {preset_name!r}; expected one of "
+            f"{sorted(list(PAPER_STRATEGY_PRESETS) + list(_STRATEGY_PRESET_ALIASES))}."
+        )
+    return PAPER_STRATEGY_PRESETS[key]
+
+
+def score_strategy_preset(preset_name: str, row: dict[str, Any]) -> float:
+    """Score one causal feature row under a named ``PAPER_STRATEGY_PRESETS`` profile."""
+    preset = resolve_strategy_preset(preset_name)
+    return score_zero_ml_confluence(
+        row,
+        rule=preset.entry_rule,
+        min_oi_vol_conviction=preset.min_oi_vol_conviction,
+    )
 
 
 def build_preset_engine_config(
@@ -235,13 +284,7 @@ def build_preset_engine_config(
     daily_max_loss_base_inr: float = 1500.0,
 ) -> PaperEngineConfig:
     """Construct a ``PaperEngineConfig`` from ``PAPER_STRATEGY_PRESETS``."""
-    key = preset_name.strip().lower()
-    if key not in PAPER_STRATEGY_PRESETS:
-        raise ValueError(
-            f"Unknown strategy preset {preset_name!r}; expected one of "
-            f"{sorted(PAPER_STRATEGY_PRESETS)}."
-        )
-    preset = PAPER_STRATEGY_PRESETS[key]
+    preset = resolve_strategy_preset(preset_name)
     return PaperEngineConfig(
         state_dir=state_dir,
         exit_mode=preset.exit_mode,

@@ -13,6 +13,8 @@ from backend.paper.paper_engine import (
     PaperEngineConfig,
     PaperOrderEngine,
     build_preset_engine_config,
+    resolve_strategy_preset,
+    score_strategy_preset,
     select_best_candidate_per_scan,
     simulate_sequential_paper_trades,
 )
@@ -603,6 +605,31 @@ def test_api_flow_exit_ce_pe_turn_flip_ofi_neg_2m_and_presets(tmp_path: Path) ->
     )
     assert len(hard_trades) == 1
     assert hard_trades[0]["exit_reason"] == "STOP"
+
+    # 4. rule_c_4 / rule_c_conv aliases & rule_c_5 conviction scoring parity
+    p_c4 = resolve_strategy_preset("rule_c_4")
+    p_alias = resolve_strategy_preset("rule_c_conv")
+    assert p_c4 == p_alias
+    assert p_c4.min_oi_vol_conviction == 0.01
+    assert p_c4.stop_pct == 0.12
+    assert PAPER_STRATEGY_PRESETS["rule_c_5"].api_flow_exit_mode == "ce_pe_turn_flip"
+    cfg_conv = build_preset_engine_config("rule_c_conv", state_dir=tmp_path / "conv")
+    assert cfg_conv.stop_pct == 0.12 and cfg_conv.api_flow_exit_mode == "none"
+
+    churn_row = {
+        "option_type": "PE",
+        "spot_return_15m": -0.0020,
+        "ofi_purity": 0.08,
+        "book_pressure": 0.12,
+        "decay_30m_exact_frac": 0.02,
+        "oi_vol_conviction": 0.005,
+        "vol_oi_turnover_5m": 0.40,
+        "ce_minus_pe_turnover_imb": -0.20,
+    }
+    assert score_strategy_preset("rule_c", churn_row) > 0.0
+    assert score_strategy_preset("rule_c_4", churn_row) == -1.0
+    assert score_strategy_preset("rule_c_conv", churn_row) == -1.0
+    assert score_strategy_preset("rule_c_5", dict(churn_row, oi_vol_conviction=0.02)) > 0.0
 
 
 
