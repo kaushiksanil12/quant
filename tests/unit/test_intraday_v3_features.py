@@ -16,6 +16,7 @@ from ml.data_processing.intraday_v3_features import (
     compute_exit_v3_ratios,
     compute_intraday_v3_features_at,
     compute_normalized_ofi_for_contract,
+    score_zero_ml_confluence,
 )
 
 
@@ -339,4 +340,31 @@ def test_cross_side_skew_turnover_and_basis_change_5m() -> None:
     assert isclose(res["atm_iv_skew_pe_minus_ce"], 0.18 - float(latest["iv"]), rel_tol=1e-9)
     assert res["ce_minus_pe_turnover_imb"] is not None
     assert -1.0 <= res["ce_minus_pe_turnover_imb"] <= 1.0
+
+
+def test_score_zero_ml_confluence_rules_a_b_c() -> None:
+    row_pe = {
+        "option_type": "PE",
+        "spot_return_15m": -0.0020,  # +20 bps aligned PE momentum
+        "ofi_purity": 0.08,
+        "book_pressure": 0.12,
+        "decay_30m_exact_frac": 0.02,
+        "oi_vol_conviction": 0.0,  # fails rule_b
+        "vol_oi_turnover_5m": 0.15,
+        "ce_minus_pe_turnover_imb": -0.20,  # PE > CE -> aligned for PE
+    }
+    assert score_zero_ml_confluence(row_pe, rule="rule_a") > 0.0
+    assert score_zero_ml_confluence(row_pe, rule="rule_b") == -1.0
+    assert score_zero_ml_confluence(row_pe, rule="rule_c") == -1.0
+
+    # Raising conviction activates rule_b and rule_c
+    row_pe["oi_vol_conviction"] = 0.05
+    assert score_zero_ml_confluence(row_pe, rule="rule_b") > 0.0
+    assert score_zero_ml_confluence(row_pe, rule="rule_c") > 0.0
+
+    # Opposite CE/PE turnover blocks rule_c while preserving rule_b
+    row_pe["ce_minus_pe_turnover_imb"] = 0.15
+    assert score_zero_ml_confluence(row_pe, rule="rule_b") > 0.0
+    assert score_zero_ml_confluence(row_pe, rule="rule_c") == -1.0
+
 

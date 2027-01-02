@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from math import isfinite, log, sqrt
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import polars as pl
@@ -84,6 +84,61 @@ SPARSE_V3_CONFLUENCE_FEATURES: tuple[str, ...] = (
     "decay_30m_exact_frac",
     "atm_iv_skew_pe_minus_ce",
 )
+
+ZeroMlRuleName = Literal["rule_a", "rule_b", "rule_c"]
+
+
+def score_zero_ml_confluence(
+    row: dict[str, Any],
+    *,
+    rule: str = "rule_c",
+    min_aligned_mom_15m: float = 0.0005,
+    min_ofi_purity: float = 0.02,
+    min_book_pressure: float = 0.05,
+    max_decay_30m_frac: float = 0.05,
+    min_vol_oi_turnover_5m: float = 0.10,
+) -> float:
+    """Return strictly causal zero-ML confluence score (> 0 selects entry; <= 0 skips)."""
+    rule_key = rule.strip().lower()
+    if rule_key not in ("rule_a", "rule_b", "rule_c"):
+        raise ValueError(f"Unsupported zero-ML confluence rule {rule!r}")
+
+    opt_type = str(row.get("option_type") or "").upper()
+    if opt_type not in ("CE", "PE"):
+        return -1.0
+    sgn = 1.0 if opt_type == "CE" else -1.0
+
+    r15 = _finite_float(row.get("spot_return_15m"))
+    ofi_p = _finite_float(row.get("ofi_purity"))
+    bp = _finite_float(row.get("book_pressure"))
+    dec = _finite_float(row.get("decay_30m_exact_frac"))
+    if r15 is None or ofi_p is None or bp is None or dec is None:
+        return -1.0
+
+    aligned_mom = sgn * r15
+    if (
+        dec > max_decay_30m_frac
+        or aligned_mom < min_aligned_mom_15m
+        or ofi_p <= min_ofi_purity
+        or bp <= min_book_pressure
+    ):
+        return -1.0
+
+    score = aligned_mom * 10_000.0 + ofi_p * 100.0
+    if rule_key == "rule_a":
+        return float(score)
+
+    conv = _finite_float(row.get("oi_vol_conviction"))
+    turn = _finite_float(row.get("vol_oi_turnover_5m"))
+    if conv is None or turn is None or conv <= 0.0 or turn < min_vol_oi_turnover_5m:
+        return -1.0
+    if rule_key == "rule_b":
+        return float(score)
+
+    to_imb = _finite_float(row.get("ce_minus_pe_turnover_imb"))
+    if to_imb is None or (sgn * to_imb) <= 0.0:
+        return -1.0
+    return float(score)
 
 
 def _pos_float(val: Any) -> float | None:

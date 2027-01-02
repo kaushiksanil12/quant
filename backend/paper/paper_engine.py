@@ -38,10 +38,13 @@ from ml.data_processing.intraday_v2_dataset import (
 
 OptionType = Literal["CE", "PE"]
 ExitMode = Literal["fixed", "dynamic_trailing"]
+ApiFlowExitMode = Literal["none", "ce_pe_turn_flip", "ofi_neg_2m", "ce_pe_or_ofi_flip"]
 ExitReason = Literal[
     "TARGET",
     "STOP",
     "TRAILING_STOP",
+    "API_CE_PE_TURN_FLIP",
+    "API_OFI_NEG_2M",
     "TIMEOUT",
     "SESSION_CUTOFF",
     "DEGRADED_FEED_RECOVERY",
@@ -60,6 +63,9 @@ class PaperEngineConfig:
     exit_mode: ExitMode = "fixed"
     target_pct: float = 0.30
     stop_pct: float = 0.12
+    api_flow_exit_mode: ApiFlowExitMode = "none"
+    api_ofi_exit_threshold: float = -0.02
+    api_ofi_confirm_scans: int = 2
     trailing_activate_pct: float = 0.25
     trailing_drawdown_pct: float = 0.06
     trailing_min_lock_pct: float = 0.16
@@ -103,6 +109,9 @@ class EntryCandidate:
     model_id: str | None = None
     prediction_id: str | None = None
     is_stale: bool = False
+    book_pressure: float | None = None
+    ofi_purity: float | None = None
+    ce_minus_pe_turnover_imb: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +151,106 @@ class OpenPaperPosition:
     current_lot_value_inr: float | None = None
     peak_lot_value_inr: float | None = None
     dynamic_stop_bid: float | None = None
+    pending_api_exit_reason: ExitReason | None = None
+    api_ofi_reversal_streak: int = 0
+    api_last_flow_scan_ist: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PaperStrategyPreset:
+    """Named confluence + exit strategy profile for controlled benchmark evaluation."""
+
+    name: str
+    entry_rule: Literal["rule_a", "rule_b", "rule_c"]
+    exit_mode: ExitMode = "fixed"
+    stop_pct: float = 0.12
+    target_pct: float = 0.30
+    api_flow_exit_mode: ApiFlowExitMode = "none"
+    description: str = ""
+
+
+PAPER_STRATEGY_PRESETS: dict[str, PaperStrategyPreset] = {
+    "rule_a": PaperStrategyPreset(
+        name="rule_a",
+        entry_rule="rule_a",
+        api_flow_exit_mode="none",
+        description="Zero-ML momentum + OFI purity + book pressure + low decay; -12%/+30%.",
+    ),
+    "rule_b": PaperStrategyPreset(
+        name="rule_b",
+        entry_rule="rule_b",
+        api_flow_exit_mode="none",
+        description="Rule A + OI conviction + turnover candidate pool; -12%/+30%.",
+    ),
+    "rule_b_1": PaperStrategyPreset(
+        name="rule_b_1",
+        entry_rule="rule_b",
+        api_flow_exit_mode="ce_pe_or_ofi_flip",
+        description="Rule B + -12% floor + ce_pe_turn_flip or ofi_neg_2m API flow exit.",
+    ),
+    "rule_b_2": PaperStrategyPreset(
+        name="rule_b_2",
+        entry_rule="rule_b",
+        api_flow_exit_mode="ce_pe_turn_flip",
+        description="Rule B + -12% floor + ce_pe_turn_flip API flow exit.",
+    ),
+    "rule_b_3": PaperStrategyPreset(
+        name="rule_b_3",
+        entry_rule="rule_b",
+        api_flow_exit_mode="ofi_neg_2m",
+        description="Rule B + -12% floor + ofi_neg_2m (2-scan reversed OFI) API flow exit.",
+    ),
+    "rule_c": PaperStrategyPreset(
+        name="rule_c",
+        entry_rule="rule_c",
+        api_flow_exit_mode="none",
+        description="Frozen Zero-ML shadow benchmark (Rule B + CE/PE turnover imb); -12%/+30%.",
+    ),
+    "rule_c_1": PaperStrategyPreset(
+        name="rule_c_1",
+        entry_rule="rule_c",
+        api_flow_exit_mode="ce_pe_or_ofi_flip",
+        description="Rule C + -12% floor + ce_pe_turn_flip or ofi_neg_2m API flow exit.",
+    ),
+    "rule_c_2": PaperStrategyPreset(
+        name="rule_c_2",
+        entry_rule="rule_c",
+        api_flow_exit_mode="ce_pe_turn_flip",
+        description="Rule C + -12% floor + ce_pe_turn_flip API flow exit.",
+    ),
+    "rule_c_3": PaperStrategyPreset(
+        name="rule_c_3",
+        entry_rule="rule_c",
+        api_flow_exit_mode="ofi_neg_2m",
+        description="Rule C + -12% floor + ofi_neg_2m (2-scan reversed OFI) API flow exit.",
+    ),
+}
+
+
+def build_preset_engine_config(
+    preset_name: str,
+    *,
+    state_dir: Path,
+    daily_max_trades: int = 5,
+    daily_max_loss_base_inr: float = 1500.0,
+) -> PaperEngineConfig:
+    """Construct a ``PaperEngineConfig`` from ``PAPER_STRATEGY_PRESETS``."""
+    key = preset_name.strip().lower()
+    if key not in PAPER_STRATEGY_PRESETS:
+        raise ValueError(
+            f"Unknown strategy preset {preset_name!r}; expected one of "
+            f"{sorted(PAPER_STRATEGY_PRESETS)}."
+        )
+    preset = PAPER_STRATEGY_PRESETS[key]
+    return PaperEngineConfig(
+        state_dir=state_dir,
+        exit_mode=preset.exit_mode,
+        target_pct=preset.target_pct,
+        stop_pct=preset.stop_pct,
+        api_flow_exit_mode=preset.api_flow_exit_mode,
+        daily_max_trades=daily_max_trades,
+        daily_max_loss_base_inr=daily_max_loss_base_inr,
+    )
 
 
 def compute_dynamic_exit_levels(
@@ -506,6 +615,10 @@ class PaperOrderEngine:
             if (
                 exit_reason == "STOP"
                 or (exit_reason == "TRAILING_STOP" and net_base < 0.0)
+                or (
+                    exit_reason in ("API_CE_PE_TURN_FLIP", "API_OFI_NEG_2M")
+                    and net_base < 0.0
+                )
             )
             else self.config.post_exit_cooldown_sec
         )
@@ -554,6 +667,15 @@ class PaperOrderEngine:
                 exit_bid=tick.bid,
                 exit_reason="DEGRADED_FEED_RECOVERY",
                 exit_quote_source="RECOVERY_BID",
+            )
+
+        # Priority 2: Armed live API order-flow reversal exit (keeps -12% hard floor).
+        pending_api_reason = pos.get("pending_api_exit_reason")
+        if pending_api_reason in ("API_CE_PE_TURN_FLIP", "API_OFI_NEG_2M"):
+            return self._close_position(
+                exit_time_ist=tick.timestamp_ist,
+                exit_bid=tick.bid,
+                exit_reason=pending_api_reason,
             )
 
         td = date.fromisoformat(pos["trade_date"])
@@ -757,16 +879,100 @@ class PaperOrderEngine:
         return {"action": "ENTER", "reason": "confirmed", "position": asdict(pos)}
 
 
+    def update_open_position_flow(
+        self,
+        *,
+        scan_time_ist: datetime,
+        trading_symbol: str,
+        book_pressure: float | None = None,
+        ofi_purity: float | None = None,
+        ce_minus_pe_turnover_imb: float | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate causal live API flow reversal for the currently held option position."""
+        mode = self.config.api_flow_exit_mode
+        pos = self.state.open_position
+        if mode == "none" or pos is None or str(pos["trading_symbol"]) != trading_symbol:
+            return {"armed": False, "reason": "not_applicable"}
+
+        entry_dt = datetime.fromisoformat(str(pos["entry_time_ist"]))
+        scan_iso = scan_time_ist.isoformat()
+        if scan_time_ist <= entry_dt or pos.get("api_last_flow_scan_ist") == scan_iso:
+            return {"armed": bool(pos.get("pending_api_exit_reason")), "reason": "stale_scan"}
+
+        pos["api_last_flow_scan_ist"] = scan_iso
+        if pos.get("pending_api_exit_reason") is not None:
+            return {
+                "armed": True,
+                "reason": str(pos["pending_api_exit_reason"]),
+            }
+
+        sgn = 1.0 if str(pos["option_type"]).upper() == "CE" else -1.0
+        armed_reason: ExitReason | None = None
+
+        if mode in ("ce_pe_turn_flip", "ce_pe_or_ofi_flip"):
+            bp_neg = (
+                book_pressure is not None
+                and isfinite(book_pressure)
+                and float(book_pressure) < 0.0
+            )
+            turn_flip = (
+                ce_minus_pe_turnover_imb is not None
+                and isfinite(ce_minus_pe_turnover_imb)
+                and (sgn * float(ce_minus_pe_turnover_imb)) < 0.0
+            )
+            if bp_neg and turn_flip:
+                armed_reason = "API_CE_PE_TURN_FLIP"
+
+        if armed_reason is None and mode in ("ofi_neg_2m", "ce_pe_or_ofi_flip"):
+            if (
+                ofi_purity is not None
+                and isfinite(ofi_purity)
+                and float(ofi_purity) < self.config.api_ofi_exit_threshold
+            ):
+                streak = int(pos.get("api_ofi_reversal_streak") or 0) + 1
+            else:
+                streak = 0
+            pos["api_ofi_reversal_streak"] = streak
+            if streak >= max(1, self.config.api_ofi_confirm_scans):
+                armed_reason = "API_OFI_NEG_2M"
+
+        if armed_reason is not None:
+            pos["pending_api_exit_reason"] = armed_reason
+            _append_jsonl(
+                self._events_path,
+                {
+                    "event": "API_FLOW_EXIT_ARMED",
+                    "timestamp_ist": scan_iso,
+                    "position_id": pos["position_id"],
+                    "trading_symbol": trading_symbol,
+                    "exit_reason": armed_reason,
+                    "book_pressure": book_pressure,
+                    "ofi_purity": ofi_purity,
+                    "ce_minus_pe_turnover_imb": ce_minus_pe_turnover_imb,
+                },
+            )
+        self._save_state()
+        return {"armed": armed_reason is not None, "reason": armed_reason or "hold"}
+
     def evaluate_scan(
         self,
         candidates: Sequence[EntryCandidate],
         now_ist: datetime,
     ) -> dict[str, Any]:
-        """Evaluate all candidates from ONE closed scan bar, picking the single best EV side.
-
-        Prevents simultaneous CE+PE positive-EV candidates from ping-ponging and resetting
-        ``confirmation_bars >= 2`` within the same bar.
-        """
+        """Evaluate one closed scan bar: update held API flow state, then evaluate best entry."""
+        pos = self.state.open_position
+        if pos is not None and self.config.api_flow_exit_mode != "none":
+            held_sym = str(pos["trading_symbol"])
+            for cand in candidates:
+                if cand.trading_symbol == held_sym:
+                    self.update_open_position_flow(
+                        scan_time_ist=cand.timestamp_ist,
+                        trading_symbol=cand.trading_symbol,
+                        book_pressure=cand.book_pressure,
+                        ofi_purity=cand.ofi_purity,
+                        ce_minus_pe_turnover_imb=cand.ce_minus_pe_turnover_imb,
+                    )
+                    break
         best = _pick_best_candidate(candidates)
         return self.evaluate_entry(best, now_ist)
 
@@ -810,18 +1016,20 @@ def simulate_sequential_paper_trades(
     closed: list[dict[str, Any]] = []
     tick_idx = 0
     ticks_sorted = sorted(ticks, key=lambda t: t.timestamp_ist)
-    cands_sorted = select_best_candidate_per_scan(candidates)
+    grouped: dict[datetime, list[EntryCandidate]] = {}
+    for cand in candidates:
+        grouped.setdefault(cand.timestamp_ist, []).append(cand)
 
-    for cand in cands_sorted:
+    for ts in sorted(grouped):
         while (
             tick_idx < len(ticks_sorted)
-            and ticks_sorted[tick_idx].timestamp_ist <= cand.timestamp_ist
+            and ticks_sorted[tick_idx].timestamp_ist <= ts
         ):
             res = engine.on_quote_tick(ticks_sorted[tick_idx])
             if res is not None:
                 closed.append(res)
             tick_idx += 1
-        engine.evaluate_entry(cand, cand.timestamp_ist)
+        engine.evaluate_scan(grouped[ts], ts)
 
     while tick_idx < len(ticks_sorted):
         res = engine.on_quote_tick(ticks_sorted[tick_idx])

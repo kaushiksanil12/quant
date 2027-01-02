@@ -7,10 +7,12 @@ from datetime import date, datetime
 from pathlib import Path
 
 from backend.paper.paper_engine import (
+    PAPER_STRATEGY_PRESETS,
     EntryCandidate,
     OptionQuoteTick,
     PaperEngineConfig,
     PaperOrderEngine,
+    build_preset_engine_config,
     select_best_candidate_per_scan,
     simulate_sequential_paper_trades,
 )
@@ -402,6 +404,206 @@ def test_dynamic_trailing_exit_tracks_current_lot_value_and_persists(tmp_path: P
     assert closed["peak_bid"] == 140.0
     assert closed["peak_lot_value_inr"] == 140.0 * 65
     assert closed["net_pnl_base_inr"] > 0.0
+
+
+def test_api_flow_exit_ce_pe_turn_flip_ofi_neg_2m_and_presets(tmp_path: Path) -> None:
+    """API flow exits enforce -12% floor, restart safety, and held-symbol scan lookup."""
+    assert "rule_c" in PAPER_STRATEGY_PRESETS
+    assert "rule_c_1" in PAPER_STRATEGY_PRESETS
+    assert "rule_b_1" in PAPER_STRATEGY_PRESETS
+    cfg_c1 = build_preset_engine_config("rule_c_1", state_dir=tmp_path / "preset_c1")
+    assert cfg_c1.stop_pct == 0.12
+    assert cfg_c1.api_flow_exit_mode == "ce_pe_or_ofi_flip"
+
+    # 1. ce_pe_or_ofi_flip (rule_c_1): restart-safe arming on PE when bp < 0 & CE turnover > PE.
+    eng = PaperOrderEngine(
+        PaperEngineConfig(
+            state_dir=tmp_path / "s1",
+            confirmation_bars=1,
+            stop_pct=0.12,
+            api_flow_exit_mode="ce_pe_or_ofi_flip",
+        )
+    )
+    pe_enter = EntryCandidate(
+        timestamp_ist=datetime(2026, 12, 24, 10, 0),
+        trade_date=TD,
+        trading_symbol="NIFTY26DEC25500PE",
+        option_type="PE",
+        expiry_date=EXP,
+        strike_price=25500.0,
+        lot_size=65,
+        bid=99.8,
+        ask=100.0,
+        expected_ev_base_inr=100.0,
+        book_pressure=0.2,
+        ofi_purity=0.15,
+        ce_minus_pe_turnover_imb=-0.3,
+    )
+    assert eng.evaluate_entry(pe_enter, pe_enter.timestamp_ist)["action"] == "ENTER"
+
+    # bp < 0 alone does NOT flip if PE turnover still leads (-0.25 -> favourable for PE)
+    r_hold = eng.update_open_position_flow(
+        scan_time_ist=datetime(2026, 12, 24, 10, 1),
+        trading_symbol="NIFTY26DEC25500PE",
+        book_pressure=-0.05,
+        ofi_purity=0.05,
+        ce_minus_pe_turnover_imb=-0.25,
+    )
+    assert r_hold["armed"] is False
+
+    # bp < 0 AND CE turnover > PE (+0.15) arms API_CE_PE_TURN_FLIP immediately.
+    r_arm = eng.update_open_position_flow(
+        scan_time_ist=datetime(2026, 12, 24, 10, 2),
+        trading_symbol="NIFTY26DEC25500PE",
+        book_pressure=-0.08,
+        ofi_purity=0.01,
+        ce_minus_pe_turnover_imb=0.15,
+    )
+    assert r_arm == {"armed": True, "reason": "API_CE_PE_TURN_FLIP"}
+
+    # Restart preserves armed pending_api_exit_reason; next valid bid closes cleanly above -12%.
+    eng_restarted = PaperOrderEngine(
+        PaperEngineConfig(
+            state_dir=tmp_path / "s1",
+            confirmation_bars=1,
+            stop_pct=0.12,
+            api_flow_exit_mode="ce_pe_or_ofi_flip",
+        )
+    )
+    closed = eng_restarted.on_quote_tick(
+        _tick(10, 2, 1, sym="NIFTY26DEC25500PE", bid=97.0, ask=97.3)
+    )
+    assert closed is not None
+    assert closed["exit_reason"] == "API_CE_PE_TURN_FLIP"
+    assert closed["exit_bid"] == 97.0
+
+    # 2. Sequential replay tests ofi_neg_2m (streak resets on positive scan) & -12% hard stop.
+    cands = [
+        EntryCandidate(
+            timestamp_ist=datetime(2026, 12, 24, 10, 5),
+            trade_date=TD,
+            trading_symbol="NIFTY26DEC25500CE",
+            option_type="CE",
+            expiry_date=EXP,
+            strike_price=25500.0,
+            lot_size=65,
+            bid=99.8,
+            ask=100.0,
+            expected_ev_base_inr=120.0,
+            book_pressure=0.2,
+            ofi_purity=0.15,
+            ce_minus_pe_turnover_imb=0.3,
+        ),
+        # Held CE scan has ev=-1.0 AND peer PE has higher ev=-0.5 -> still delivers CE flow!
+        EntryCandidate(
+            timestamp_ist=datetime(2026, 12, 24, 10, 6),
+            trade_date=TD,
+            trading_symbol="NIFTY26DEC25500PE",
+            option_type="PE",
+            expiry_date=EXP,
+            strike_price=25500.0,
+            lot_size=65,
+            bid=99.8,
+            ask=100.0,
+            expected_ev_base_inr=-0.5,
+        ),
+        EntryCandidate(
+            timestamp_ist=datetime(2026, 12, 24, 10, 6),
+            trade_date=TD,
+            trading_symbol="NIFTY26DEC25500CE",
+            option_type="CE",
+            expiry_date=EXP,
+            strike_price=25500.0,
+            lot_size=65,
+            bid=99.0,
+            ask=99.3,
+            expected_ev_base_inr=-1.0,
+            book_pressure=0.05,
+            ofi_purity=-0.05,
+            ce_minus_pe_turnover_imb=0.2,
+        ),
+        # Scan at 10:07 has positive ofi_purity -> resets streak back to 0!
+        EntryCandidate(
+            timestamp_ist=datetime(2026, 12, 24, 10, 7),
+            trade_date=TD,
+            trading_symbol="NIFTY26DEC25500CE",
+            option_type="CE",
+            expiry_date=EXP,
+            strike_price=25500.0,
+            lot_size=65,
+            bid=99.5,
+            ask=99.8,
+            expected_ev_base_inr=-1.0,
+            book_pressure=0.05,
+            ofi_purity=0.01,
+            ce_minus_pe_turnover_imb=0.2,
+        ),
+        # Scans at 10:08 and 10:09 trigger 2 consecutive reversed OFI checks -> API_OFI_NEG_2M
+        EntryCandidate(
+            timestamp_ist=datetime(2026, 12, 24, 10, 8),
+            trade_date=TD,
+            trading_symbol="NIFTY26DEC25500CE",
+            option_type="CE",
+            expiry_date=EXP,
+            strike_price=25500.0,
+            lot_size=65,
+            bid=98.0,
+            ask=98.3,
+            expected_ev_base_inr=-1.0,
+            book_pressure=0.05,
+            ofi_purity=-0.03,
+            ce_minus_pe_turnover_imb=0.2,
+        ),
+        EntryCandidate(
+            timestamp_ist=datetime(2026, 12, 24, 10, 9),
+            trade_date=TD,
+            trading_symbol="NIFTY26DEC25500CE",
+            option_type="CE",
+            expiry_date=EXP,
+            strike_price=25500.0,
+            lot_size=65,
+            bid=96.5,
+            ask=96.8,
+            expected_ev_base_inr=-1.0,
+            book_pressure=0.05,
+            ofi_purity=-0.04,
+            ce_minus_pe_turnover_imb=0.2,
+        ),
+    ]
+    ticks = [
+        _tick(10, 6, 30, bid=99.0, ask=99.3),
+        _tick(10, 7, 30, bid=99.5, ask=99.8),
+        _tick(10, 8, 30, bid=98.0, ask=98.3),
+        _tick(10, 9, 1, bid=96.2, ask=96.5),
+    ]
+    trades = simulate_sequential_paper_trades(
+        candidates=cands,
+        ticks=ticks,
+        config=PaperEngineConfig(
+            state_dir=tmp_path / "s2",
+            confirmation_bars=1,
+            stop_pct=0.12,
+            api_flow_exit_mode="ce_pe_or_ofi_flip",
+        ),
+    )
+    assert len(trades) == 1
+    assert trades[0]["exit_reason"] == "API_OFI_NEG_2M"
+    assert trades[0]["exit_bid"] == 96.2
+
+    # 3. Hard -12% catastrophe floor still fires if price hits -12% before flow triggers.
+    hard_trades = simulate_sequential_paper_trades(
+        candidates=cands[:1],
+        ticks=[_tick(10, 5, 30, bid=87.9, ask=88.2)],
+        config=PaperEngineConfig(
+            state_dir=tmp_path / "s3",
+            confirmation_bars=1,
+            stop_pct=0.12,
+            api_flow_exit_mode="ce_pe_or_ofi_flip",
+        ),
+    )
+    assert len(hard_trades) == 1
+    assert hard_trades[0]["exit_reason"] == "STOP"
+
 
 
 

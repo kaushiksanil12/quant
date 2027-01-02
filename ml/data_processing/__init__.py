@@ -29,6 +29,10 @@ from ml.data_processing.config import (
     ProcessingServiceConfig,
     load_processing_config,
 )
+from ml.data_processing.intraday_v3_features import (
+    ZeroMlRuleName,
+    score_zero_ml_confluence,
+)
 from ml.data_processing.kotak_v2 import (
     REQUIRED_KOTAK_V2_COLUMNS,
     CausalSpotSpikeGuard,
@@ -69,6 +73,7 @@ __all__ = [
     "LiquidityFilterSchema",
     "ProcessingServiceConfig",
     "SpotVsBlack76Divergence",
+    "ZeroMlRuleName",
     "black76_greeks",
     "black76_price",
     "build_daily_features_with_report",
@@ -93,6 +98,7 @@ __all__ = [
     "quarantine_causal_spot_spikes",
     "query_daily_features_duckdb",
     "resolve_data_processing_backend",
+    "score_zero_ml_confluence",
     "validate_kotak_v2_schema",
     "write_daily_features_parquet",
 ]
